@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { clientIpFrom } from "../../lib/auth/client-ip";
 import { safeRedirectPath } from "../../lib/auth/constants";
 import { INTEGRITY_CHECKS } from "../../lib/integrity/checks";
 import { isCalendarDay } from "../../lib/time";
@@ -41,5 +42,20 @@ describe("integrity checks", () => {
       assert.doesNotMatch(c.sql, /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE)\b/i, c.id);
       assert.ok(!c.sql.includes(";"), c.id);
     }
+  });
+});
+
+describe("client IP for the login limit (Stage 11 follow-up)", () => {
+  it("uses the address the nearest proxy saw, not one the client typed in", () => {
+    // Client sends "X-Forwarded-For: 1.2.3.4"; the proxy appends the real address.
+    assert.equal(clientIpFrom("1.2.3.4, 203.0.113.7", null), "203.0.113.7");
+    assert.equal(clientIpFrom("203.0.113.7", null), "203.0.113.7"); // hosts that replace the header (Vercel)
+    assert.equal(clientIpFrom(" 10.0.0.1 ,  198.51.100.2 ", null), "198.51.100.2");
+  });
+  it("falls back to X-Real-IP, then to nothing", () => {
+    assert.equal(clientIpFrom(null, "198.51.100.9"), "198.51.100.9");
+    assert.equal(clientIpFrom("", ""), null);
+    assert.equal(clientIpFrom(null, null), null);
+    assert.equal(clientIpFrom("x".repeat(100), null)?.length, 64);
   });
 });

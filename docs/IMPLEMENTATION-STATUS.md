@@ -30,18 +30,17 @@ Full details: [STAGE-11-AUDIT-REPORT.md](STAGE-11-AUDIT-REPORT.md).
 | | |
 |---|---|
 | Findings | 14: 0 critical, 1 high, 4 medium, 9 low / informational |
-| Fixed | 6: open redirect after login (high); impossible dates accepted in 8 modules; missing CSP / HSTS; no ledger reconciliation (added 19 integrity checks); malformed "balance seen" value; Stage 10 date parser |
-| Needs owner approval | Trigram search indexes (migration); client-IP header on the chosen host; audit-logging report exports |
-| Remaining (low) | Prisma CLI advisories (tooling only); CSP without script restrictions (by design); direct-SQL e2e fixtures without ledger rows; 36 px touch targets (Stage 12) |
+| Fixed | 10: open redirect after login (high); impossible dates accepted in 8 modules; missing CSP / HSTS; no ledger reconciliation (added 19 integrity checks); malformed "balance seen" value; Stage 10 date parser; then, in the follow-up: Prisma CLI advisories (npm overrides, audit 0); client IP for the login limit; 44 px touch targets; audit log entry for every report export |
+| Decided, no change | Search index (measured 96 ms at 200,000 invoices: revisit at ~200,000); strict script CSP (would make every page dynamic); direct-SQL e2e fixtures (test shortcuts) |
 | Database changes | None |
 | Secrets | None exposed (working tree and all 37 commits scanned) |
-| Tests | `tsc` and ESLint clean; unit **122/122**; e2e **153/153**; production build passes; `db:check` and `db:integrity` (19/19) on the live database |
+| Tests | `tsc` and ESLint clean; unit **124/124**; e2e **154/154**; production build passes; `npm audit` 0; `db:check` and `db:integrity` (19/19) on the live database |
 | Integrity | Over all e2e data, 0 application-created rows break any rule; reports equal SQL totals |
-| Android readiness | Layouts and all 66 routes fit a phone; Stage 12 needs native print, Bluetooth, share and download handling (report section 14) |
+| Android readiness | All 66 routes fit a touch phone with 44 px controls; Stage 12 needs native print, Bluetooth, share and download handling (report section 14) |
 
 ### Code changed
 
-`lib/auth/constants.ts` (redirect), `lib/time.ts` + 9 query / validation files (calendar days), `next.config.ts` (headers), `lib/finance/shop-actions.ts` (balance-seen check), `lib/integrity/checks.ts`, `scripts/integrity.ts`, `package.json` (`db:integrity`), `tests/unit/audit.test.ts`, `tests/e2e/zz-integrity.spec.ts`.
+`lib/auth/constants.ts` (redirect), `lib/time.ts` + 9 query / validation files (calendar days), `next.config.ts` (headers), `lib/finance/shop-actions.ts` (balance-seen check), `lib/integrity/checks.ts`, `scripts/integrity.ts`, `package.json` (`db:integrity`, overrides), `tests/unit/audit.test.ts`, `tests/e2e/zz-integrity.spec.ts`; follow-up: `lib/auth/client-ip.ts`, `lib/auth/request-meta.ts`, `app/api/export/report/route.ts`, `app/globals.css`.
 
 ---
 

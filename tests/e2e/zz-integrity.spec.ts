@@ -149,62 +149,74 @@ test.describe("stage 11 integrity audit", () => {
     await expect(total(page, "out")).toHaveText(rs(sql!.cash_out));
   });
 
-  test("every page opens without errors and fits a phone screen", async ({ page }) => {
-    test.setTimeout(600_000);
-    const id = async (sql: string) => (await queryOne<{ id: string }>(sql))?.id;
-    const r = {
-      delivery: await id("SELECT id::text FROM deliveries ORDER BY created_at LIMIT 1"),
-      expense: await id("SELECT id::text FROM expenses LIMIT 1"),
-      grn: await id("SELECT id::text FROM goods_received_notes WHERE status = 'CONFIRMED' LIMIT 1"),
-      stockAdjustment: await id("SELECT id::text FROM stock_adjustments LIMIT 1"),
-      batch: await id("SELECT id::text FROM stock_batches WHERE status = 'ACTIVE' LIMIT 1"),
-      product: await id("SELECT id::text FROM products LIMIT 1"),
-      shopAdjustment: await id("SELECT id::text FROM shop_balance_adjustments LIMIT 1"),
-      payment: await id("SELECT id::text FROM customer_payments LIMIT 1"),
-      shop: await id("SELECT id::text FROM shops LIMIT 1"),
-      supplierPayment: await id("SELECT id::text FROM supplier_payments LIMIT 1"),
-      supplier: await id("SELECT id::text FROM suppliers LIMIT 1"),
-      purchase: await id("SELECT id::text FROM purchases WHERE status = 'DRAFT' LIMIT 1"),
-      anyPurchase: await id("SELECT id::text FROM purchases LIMIT 1"),
-    };
-    for (const [k, value] of Object.entries(r)) expect(value, `no ${k} in the test data`).toBeTruthy();
-    const routes = [
-      "/dashboard", "/account", "/settings",
-      "/products", "/products/new", "/products/categories", `/products/${r.product}`, `/products/${r.product}/edit`,
-      "/suppliers", "/suppliers/new", `/suppliers/${r.supplier}`, `/suppliers/${r.supplier}/edit`,
-      "/shops", "/shops/new", `/shops/${r.shop}`, `/shops/${r.shop}/edit`,
-      "/purchases", "/purchases/new", `/purchases/${r.anyPurchase}`, `/purchases/${r.purchase}/edit`,
-      "/grn", "/grn/new", `/grn/${r.grn}`,
-      "/inventory", "/inventory/batches", `/inventory/batches/${r.batch}`, "/inventory/movements", "/inventory/low-stock", `/inventory/products/${r.product}`,
-      "/inventory/adjustments", "/inventory/adjustments/new", `/inventory/adjustments/${r.stockAdjustment}`, "/inventory/reports",
-      "/deliveries", "/deliveries/new", `/deliveries/${r.delivery}`, `/deliveries/${r.delivery}/invoice`, `/deliveries/${r.delivery}/receipt`, "/invoices",
-      "/payments", "/payments/receivables", "/payments/collect", "/payments/received", `/payments/received/${r.payment}`, `/payments/received/${r.payment}/receipt`,
-      `/payments/shops/${r.shop}`, `/payments/shops/${r.shop}/statement`, "/payments/adjustments", "/payments/adjustments/new",
-      `/payments/adjustments/${r.shopAdjustment}`, `/payments/adjustments/${r.shopAdjustment}/note`,
-      "/payments/payables", `/payments/suppliers/${r.supplier}`, "/payments/pay-supplier", "/payments/supplier-payments",
-      `/payments/supplier-payments/${r.supplierPayment}`, `/payments/supplier-payments/${r.supplierPayment}/voucher`,
-      "/payments/cashbook", "/payments/cashbook/new",
-      "/expenses", "/expenses/new", "/expenses/categories", `/expenses/${r.expense}`,
-      "/reports", "/reports/view?report=sales-lines&period=this-year", "/reports/view?report=batch-stock",
-    ];
-    await login(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    const problems: string[] = [];
-    const timings: string[] = [];
-    for (const path of routes) {
-      const started = Date.now();
-      const response = await page.goto(path);
-      await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
-      const ms = Date.now() - started;
-      timings.push(`${String(ms).padStart(5)} ms  ${path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "[id]")}`);
-      if (!response || response.status() >= 400) problems.push(`${path}: HTTP ${response?.status()}`);
-      if (await page.getByText(/This page could not be found|Application error|Something went wrong/i).count()) problems.push(`${path}: error page`);
-      if ((await page.getByRole("heading", { level: 1 }).count()) === 0) problems.push(`${path}: no page heading`);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      if (overflow > 0) problems.push(`${path}: ${overflow}px wider than the phone screen`);
-    }
-    console.log(`Page load times (production build, phone viewport, test database on Neon):\n${timings.join("\n")}`);
-    expect(problems).toEqual([]);
+  test.describe("on a touch-screen phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test("every page opens without errors and fits a phone screen", async ({ page }) => {
+      test.setTimeout(600_000);
+      const id = async (sql: string) => (await queryOne<{ id: string }>(sql))?.id;
+      const r = {
+        delivery: await id("SELECT id::text FROM deliveries ORDER BY created_at LIMIT 1"),
+        expense: await id("SELECT id::text FROM expenses LIMIT 1"),
+        grn: await id("SELECT id::text FROM goods_received_notes WHERE status = 'CONFIRMED' LIMIT 1"),
+        stockAdjustment: await id("SELECT id::text FROM stock_adjustments LIMIT 1"),
+        batch: await id("SELECT id::text FROM stock_batches WHERE status = 'ACTIVE' LIMIT 1"),
+        product: await id("SELECT id::text FROM products LIMIT 1"),
+        shopAdjustment: await id("SELECT id::text FROM shop_balance_adjustments LIMIT 1"),
+        payment: await id("SELECT id::text FROM customer_payments LIMIT 1"),
+        shop: await id("SELECT id::text FROM shops LIMIT 1"),
+        supplierPayment: await id("SELECT id::text FROM supplier_payments LIMIT 1"),
+        supplier: await id("SELECT id::text FROM suppliers LIMIT 1"),
+        purchase: await id("SELECT id::text FROM purchases WHERE status = 'DRAFT' LIMIT 1"),
+        anyPurchase: await id("SELECT id::text FROM purchases LIMIT 1"),
+      };
+      for (const [k, value] of Object.entries(r)) expect(value, `no ${k} in the test data`).toBeTruthy();
+      const routes = [
+        "/dashboard", "/account", "/settings",
+        "/products", "/products/new", "/products/categories", `/products/${r.product}`, `/products/${r.product}/edit`,
+        "/suppliers", "/suppliers/new", `/suppliers/${r.supplier}`, `/suppliers/${r.supplier}/edit`,
+        "/shops", "/shops/new", `/shops/${r.shop}`, `/shops/${r.shop}/edit`,
+        "/purchases", "/purchases/new", `/purchases/${r.anyPurchase}`, `/purchases/${r.purchase}/edit`,
+        "/grn", "/grn/new", `/grn/${r.grn}`,
+        "/inventory", "/inventory/batches", `/inventory/batches/${r.batch}`, "/inventory/movements", "/inventory/low-stock", `/inventory/products/${r.product}`,
+        "/inventory/adjustments", "/inventory/adjustments/new", `/inventory/adjustments/${r.stockAdjustment}`, "/inventory/reports",
+        "/deliveries", "/deliveries/new", `/deliveries/${r.delivery}`, `/deliveries/${r.delivery}/invoice`, `/deliveries/${r.delivery}/receipt`, "/invoices",
+        "/payments", "/payments/receivables", "/payments/collect", "/payments/received", `/payments/received/${r.payment}`, `/payments/received/${r.payment}/receipt`,
+        `/payments/shops/${r.shop}`, `/payments/shops/${r.shop}/statement`, "/payments/adjustments", "/payments/adjustments/new",
+        `/payments/adjustments/${r.shopAdjustment}`, `/payments/adjustments/${r.shopAdjustment}/note`,
+        "/payments/payables", `/payments/suppliers/${r.supplier}`, "/payments/pay-supplier", "/payments/supplier-payments",
+        `/payments/supplier-payments/${r.supplierPayment}`, `/payments/supplier-payments/${r.supplierPayment}/voucher`,
+        "/payments/cashbook", "/payments/cashbook/new",
+        "/expenses", "/expenses/new", "/expenses/categories", `/expenses/${r.expense}`,
+        "/reports", "/reports/view?report=sales-lines&period=this-year", "/reports/view?report=batch-stock",
+      ];
+      await login(page);
+      const problems: string[] = [];
+      const timings: string[] = [];
+      for (const path of routes) {
+        const started = Date.now();
+        const response = await page.goto(path);
+        await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
+        const ms = Date.now() - started;
+        timings.push(`${String(ms).padStart(5)} ms  ${path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "[id]")}`);
+        if (!response || response.status() >= 400) problems.push(`${path}: HTTP ${response?.status()}`);
+        if (await page.getByText(/This page could not be found|Application error|Something went wrong/i).count()) problems.push(`${path}: error page`);
+        if ((await page.getByRole("heading", { level: 1 }).count()) === 0) problems.push(`${path}: no page heading`);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (overflow > 0) problems.push(`${path}: ${overflow}px wider than the phone screen`);
+      }
+      // Touch screens get finger-sized controls (44 px), checked on the busiest phone form.
+      await page.goto("/deliveries/new");
+      const small = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-slot="button"], [data-slot="input"], [data-slot="native-select"]')]
+          .filter((el) => el.offsetParent !== null)
+          .map((el) => ({ slot: el.dataset.slot, text: (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30), h: Math.round(el.getBoundingClientRect().height) }))
+          .filter((el) => el.h < 44),
+      );
+      if (small.length) problems.push(`/deliveries/new: controls under 44 px on a touch screen: ${JSON.stringify(small)}`);
+      console.log(`Page load times (production build, phone viewport, test database on Neon):\n${timings.join("\n")}`);
+      expect(problems).toEqual([]);
+    });
   });
 
   test("Sinhala prints with the embedded Noto Sans Sinhala font on GRNs and reports", async ({ page }) => {
@@ -222,6 +234,22 @@ test.describe("stage 11 integrity audit", () => {
       await page.emulateMedia({ media: "screen" });
     }
     expect(grn, "a confirmed GRN with a Sinhala product name").toBeTruthy();
+  });
+
+  test("each report export is recorded in the audit log (who, which report, filters; never the figures)", async ({ page }) => {
+    await login(page);
+    await view(page, `report=batch-stock&product=${ids.product}`);
+    const event = page.waitForEvent("download");
+    await v(page.getByTestId("csv-export")).click();
+    await event;
+    const entry = await queryOne<{ action: string; entity_id: string; after: Record<string, string>; email: string }>(
+      `SELECT a.action, a.entity_id, a.after, u.email FROM audit_logs a JOIN users u ON u.id = a.actor_id WHERE a.action = 'report.export' ORDER BY a.occurred_at DESC LIMIT 1`,
+    );
+    expect(entry?.entity_id).toBe("reports:batch-stock");
+    expect(entry?.email).toBe(process.env.E2E_OWNER_EMAIL);
+    expect(entry?.after).toMatchObject({ scope: "reports", format: "csv", report: "batch-stock", product: ids.product });
+    expect(entry?.after.fileName).toMatch(/\.csv$/);
+    expect(JSON.stringify(entry?.after)).not.toContain("5600"); // the log never holds report figures
   });
 
   test("security headers are sent", async ({ page }) => {

@@ -13,8 +13,9 @@ The application was audited module by module against the code, the database and 
 | | Count |
 |---|---|
 | Findings | **14** (0 critical, 1 high, 4 medium, 9 low / informational) |
-| Fixed in this stage | **6** (the high one, 3 medium, 2 low) |
-| Remaining, documented | **8** (1 medium and 2 low need the owner's approval; 5 low / informational, incl. Android work for Stage 12) |
+| Fixed | **10** (6 in the audit, 4 in the follow-up the owner asked for) |
+| Decided, no code change | **3**, each with the business reasoning in section 16 (search index measured and not needed yet; strict script CSP; test fixtures) |
+| Informational | **1** (no `CLAUDE.md`) |
 | Database changes | **None** (no migration) |
 | Secrets exposed | **None** (git history of all 37 commits scanned for every `.env.local` value: no hit) |
 
@@ -44,13 +45,13 @@ The application was audited module by module against the code, the database and 
 | A11-04 | Medium (integrity tooling) | Finance, stock | No way to prove that cached balances (batch remaining, invoice paid / reduced, purchase paid, cashbook) still match their records. | Not built in earlier stages. | `lib/integrity/checks.ts` (19 rules), `npm run db:integrity` (read-only transaction, safe on production) and an e2e run over all suite data. | `lib/integrity/checks.ts`, `scripts/integrity.ts`, `package.json`, `tests/e2e/zz-integrity.spec.ts` | Ran on the live DB (19/19) and on all e2e data | **Fixed** |
 | A11-05 | Low | Balance adjustments | A tampered "balance seen" field made the save fail with a generic error and an error log instead of the normal "balance changed" message. | The value was parsed as a decimal without a format check. | Treat a malformed value as "balance changed". Nothing was ever saved wrongly. | `lib/finance/shop-actions.ts` | Code review | **Fixed** |
 | A11-06 | Low | Reports (Stage 10) | Same impossible-date issue in the new period parser. | As A11-02. | Fixed in Stage 10, now uses the shared check. | `lib/reports/period.ts` | Unit | **Fixed** |
-| A11-07 | Medium (performance, future) | Search | Searches use `ILIKE '%text%'` (product names in English / Sinhala, shops, invoice numbers), a full scan per search. Fine at a single distributor's volume today. | No trigram index. | Add `pg_trgm` GIN indexes on the searched columns when invoices reach tens of thousands. Needs a migration and a PostgreSQL extension. | migration | — | **Needs approval** |
-| A11-08 | Low (security) | Dependencies | `npm audit`: 4 "high" advisories, all inside the Prisma **CLI** tooling (`effect` ReDoS, `mysql2` SQL injection in MySQL mode). Not loaded by the running app; we use PostgreSQL. | Upstream. | Update Prisma when a release drops them. No runtime exposure. | `package.json` | `npm audit` | Remaining |
-| A11-09 | Low (security) | Login rate limit | The per-IP limit uses the first `X-Forwarded-For` value. On hosts that append to (rather than overwrite) that header, an attacker could vary it. The per-account limit (5 failures) is unaffected. | Host-dependent header trust. | Confirm on the production host (Vercel overwrites the header); otherwise read the host's trusted client-IP header. | `lib/auth/request-meta.ts` | — | **Needs approval** (depends on hosting choice) |
-| A11-10 | Low (security) | All pages | CSP does not restrict script sources. | A strict `script-src` needs a per-request nonce, which makes every cached page dynamic (slower, more database load). React escapes all output and no page uses raw HTML, so the XSS surface is small. | Keep; revisit if third-party scripts are ever added. | — | — | Remaining (by design) |
-| A11-11 | Low (test quality) | e2e fixtures | Several specs insert ready-made records directly with SQL (e.g. `INV-PAY-…`, `B-RPT-…`) without the stock movements / GRN / cashbook rows the app writes, so those fixture rows don't satisfy the ledger rules. | Shortcuts to set up scenarios quickly. | The integrity test checks every **app-created** row strictly and lists fixture rows separately. Making the fixtures ledger-complete would change other specs' expectations; do it when those specs are next touched. | `tests/e2e/*.spec.ts` | `zz-integrity.spec.ts` | Remaining |
-| A11-12 | Low (UX / Android) | All pages | Many buttons and inputs are 36 px high; Android recommends 48 dp touch targets. | Desktop-first sizing (shadcn defaults). | Increase control height on touch devices in Stage 12. | `components/ui/*` | — | Remaining (Stage 12) |
-| A11-13 | Low | Audit log | Viewing and exporting reports is not recorded in the audit log. | Read-only actions were not audited. | Add an `report.export` audit entry if wanted. | `app/api/export/report/route.ts` | — | **Needs approval** (owner preference) |
+| A11-07 | Medium (performance, future) | Search | Searches use `ILIKE '%text%'` (product names in English / Sinhala, shops, invoice numbers), a full scan per search. Fine at a single distributor's volume today. | No trigram index. | Add `pg_trgm` GIN indexes on the searched columns when invoices reach tens of thousands. Needs a migration and a PostgreSQL extension. | migration | — | **Decided** (measured, see 16) |
+| A11-08 | Low (security) | Dependencies | `npm audit`: 4 "high" advisories, all inside the Prisma **CLI** tooling (`effect` ReDoS, `mysql2` SQL injection in MySQL mode). Not loaded by the running app; we use PostgreSQL. | Upstream. | Update Prisma when a release drops them. No runtime exposure. | `package.json` | `npm audit` | **Fixed** (follow-up) |
+| A11-09 | Low (security) | Login rate limit | The per-IP limit uses the first `X-Forwarded-For` value. On hosts that append to (rather than overwrite) that header, an attacker could vary it. The per-account limit (5 failures) is unaffected. | Host-dependent header trust. | Confirm on the production host (Vercel overwrites the header); otherwise read the host's trusted client-IP header. | `lib/auth/request-meta.ts` | — | **Fixed** (follow-up) |
+| A11-10 | Low (security) | All pages | CSP does not restrict script sources. | A strict `script-src` needs a per-request nonce, which makes every cached page dynamic (slower, more database load). React escapes all output and no page uses raw HTML, so the XSS surface is small. | Keep; revisit if third-party scripts are ever added. | — | — | **Kept** (business decision, see 16) |
+| A11-11 | Low (test quality) | e2e fixtures | Several specs insert ready-made records directly with SQL (e.g. `INV-PAY-…`, `B-RPT-…`) without the stock movements / GRN / cashbook rows the app writes, so those fixture rows don't satisfy the ledger rules. | Shortcuts to set up scenarios quickly. | The integrity test checks every **app-created** row strictly and lists fixture rows separately. Making the fixtures ledger-complete would change other specs' expectations; do it when those specs are next touched. | `tests/e2e/*.spec.ts` | `zz-integrity.spec.ts` | **Kept** (business decision, see 16) |
+| A11-12 | Low (UX / Android) | All pages | Many buttons and inputs are 36 px high; Android recommends 48 dp touch targets. | Desktop-first sizing (shadcn defaults). | Increase control height on touch devices in Stage 12. | `components/ui/*` | — | **Fixed** (follow-up) |
+| A11-13 | Low | Audit log | Viewing and exporting reports is not recorded in the audit log. | Read-only actions were not audited. | Add an `report.export` audit entry if wanted. | `app/api/export/report/route.ts` | — | **Fixed** (follow-up) |
 | A11-14 | Info | Process | The brief asks to read `CLAUDE.md`; the repository has `AGENTS.md` (Next.js agent instructions) and no `CLAUDE.md`. | — | None needed; noted. | — | — | Noted |
 
 No **critical** finding: no data loss, no wrong financial calculation, no broken core workflow and no exposed secret was found.
@@ -145,7 +146,7 @@ Server-side only configuration; upload checks size (≤ 5 MB) and the **actual**
 | Unit tests | `npm run test:unit` | **Pass: 122/122** (6 new: redirect sanitizer, calendar days, integrity-check safety) |
 | End-to-end | `npm run test:e2e` (production build, disposable `e2e_` schema on Neon, Edge) | **Pass: 153/153** in 23.2 min (6 new in `zz-integrity.spec.ts`) |
 | Secret scans | working tree + all 37 commits | **0 hits** |
-| Dependency audit | `npm audit` | 4 high in Prisma CLI tooling only (A11-08) |
+| Dependency audit | `npm audit` | 4 high in Prisma CLI tooling only (A11-08); **0 after the follow-up** |
 
 **Integrity over all e2e data** (the suite buys, receives, delivers, voids, pays, adjusts and reverses through the UI before this runs): **0 rows created by the application break any of the 19 rules.** 34 rows break S1–S4 / P1–P2 / P4, all of them records that other specs insert directly with SQL as fixtures (`INV-PAY-…`, `B-RCP-…`, `PUR-TEST-…`, `GRN-RPT-…`; finding A11-11), not app data.
 
@@ -167,8 +168,7 @@ The production build (`next build`, Next.js 16.5.3 with Turbopack) **succeeds** 
 
 ## 13. Remaining issues and limits
 
-- A11-07, A11-09, A11-13: need the owner's decision (see table).
-- A11-08, A11-10, A11-11, A11-12: documented, low risk.
+- All findings are fixed or decided (section 16). Kept by decision: A11-07 (until ~200,000 invoices), A11-10, A11-11.
 - **Not tested:** physical 58 / 80 mm printers (Bluetooth printing is tested against a simulated BLE printer), real phones (tested in a phone-sized browser), a production host (headers / HTTPS / IP header depend on it), very large data volumes.
 
 ## 14. Android readiness (for Stage 12, not started)
@@ -183,14 +183,30 @@ The app is server-rendered (Server Actions, live database), so the Android app m
 | CSV / Excel download (`<a download>`) | Works | Ignored unless handled | Download handler or Filesystem + Share |
 | Product photo upload (`<input type=file>`) | Works | Works via Capacitor's file chooser (camera or gallery) | Camera permission in the manifest |
 | Session cookie (`__Host-`, Secure) | Works | Works on the HTTPS origin | Load the HTTPS URL only |
-| Touch targets | 36 px controls | Small for fingers | Larger controls on touch (A11-12) |
+| Touch targets | 44 px on touch screens (A11-12, fixed) | Same | None |
 | Back button, status bar, safe areas | n/a | Needs handling | `@capacitor/app` back handling, viewport-fit |
 
 No other desktop-only interaction blocks Capacitor (no hover-only actions; dialogs and menus work by touch; layouts tested at phone width).
 
 ## 15. Recommended next actions
 
-1. Decide on A11-07 (trigram search indexes), A11-09 (hosting and client-IP header) and A11-13 (audit report exports).
-2. Choose the production host (HTTPS) before Stage 12; the Android shell loads that URL.
+1. Choose the production host (HTTPS) before Stage 12; the Android shell loads that URL.
 3. Run `npm run db:integrity` after go-live, e.g. monthly or after any manual database work.
 4. Stage 12: implement the Android changes in section 14.
+
+## 16. Follow-up: remaining items resolved (owner's request "fix the remaining with the best solution for the business")
+
+Each remaining item was weighed against how the business runs day to day: one owner, deliveries and collections done on a phone at the shop, a few hundred products and shops, invoices growing every day, everything on one Neon database.
+
+| ID | What was done | Business reasoning |
+|---|---|---|
+| A11-07 search speed | **Measured, no index now.** On a throwaway schema with 200,000 invoice-like rows (about five years at 100 invoices a day) the app's search (`ILIKE '%…%'` on invoice number and shop name, newest 20) takes a median **96 ms** on the database. Today, with a few thousand rows, it is 1–2 ms. Products and shops (hundreds of rows) are too small for an index to be used at all. | A trigram index needs the `pg_trgm` extension installed on the production database and a migration, for a gain nobody would notice for years. **Revisit when invoices pass ~200,000 or a search takes more than about 0.3 s**; the fix then is a GIN `gin_trgm_ops` index on `deliveries.invoice_number` and `shop_name_snapshot`. The extension was not installed, not even temporarily. |
+| A11-08 tooling advisories | **Fixed.** npm `overrides` lift `effect` to 3.22.6 and `mysql2` to 3.25.0 (the first fixed releases in the same major versions, both over two weeks old) inside the Prisma CLI. `npm audit`: **0 vulnerabilities**. Prisma validate / generate, all migrations on a throwaway schema (empty diff) and the full suite pass. | Removes the warnings without waiting for a Prisma release; remove the overrides when Prisma ships the fixes. |
+| A11-09 login limit IP | **Fixed.** The per-IP limit now uses the **last** `X-Forwarded-For` entry (added by the nearest proxy, which a client can't forge), then `X-Real-IP`. Same result on Vercel (single entry); correct on hosts that append. | Works on any host the owner picks, so the hosting decision doesn't depend on it. The per-account limit was already safe. |
+| A11-12 touch targets | **Fixed.** On touch screens (`pointer: coarse`) buttons, inputs, selects and menu items are at least **44 px** high (icon buttons 44 × 44); desktop layouts unchanged. Tested on an emulated touch phone: every route still fits the screen, every control on the new-delivery form is ≥ 44 px. | Deliveries and payments are entered on a phone at the shop; a mis-tap can pick the wrong batch or amount. Done now rather than waiting for the Android app, because the phone browser is used today. |
+| A11-13 export audit | **Fixed.** Every successful export (CSV or Excel, any report) writes a `report.export` audit entry: owner, time, IP, report, period and filters, file name and size — never the figures. Report *views* are not logged. | Exports take buying costs, profit and every shop's balance out of the system as files; if the account were ever misused, this shows what left and when. Logging every page view would bury the log in noise. |
+| A11-10 strict script CSP | **Kept.** | A nonce-based policy makes every page render per request: slower pages on mobile data and more database load (cost), to block a kind of attack the app already resists (React escaping, no raw HTML, no third-party scripts). Revisit only if third-party scripts are ever added. |
+| A11-11 e2e fixtures | **Kept.** | They are test shortcuts, not business data; the integrity test already checks every app-created record strictly (0 failures). Rewriting other specs' fixtures risks breaking verified tests for no effect on the business. |
+
+Follow-up test results: `tsc` and ESLint clean; unit **124/124**; e2e **154/154** (25.7 min; every route on an emulated touch phone, median 0.7 s, slowest 1.7 s); integrity over all e2e data: **0 application rows** break any rule; production build passes; `npm audit` 0 vulnerabilities; no database change.
+
