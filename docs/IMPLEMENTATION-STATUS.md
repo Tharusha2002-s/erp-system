@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 8 (Shop deliveries and invoices): **complete**, except that its additive migration is waiting for approval to be applied to the live database. Stage 9 (Payments) not started.
+**Current stage:** Stage 8 (Shop deliveries and invoices): **complete** (migration applied to the live database). Stage 9 (Payments) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -43,7 +43,7 @@ Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS
 
 ### Database changes
 
-Migration **`20261223210000_deliveries_invoices`**, additive only, verified on a throwaway schema (applies cleanly after the five existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Not yet applied to the live database:** that step is held for your approval.
+Migration **`20261223210000_deliveries_invoices`**, additive only, verified on a throwaway schema (applies cleanly after the five existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Applied to the live database** on 2026-12-23 after approval (`db:check`: 6 migrations, 30 tables).
 
 | Change | Purpose |
 |---|---|
@@ -92,7 +92,6 @@ All Stage 2–7 tests still pass.
 
 ### Remaining work and known limitations
 
-- **Live database migration:** `20261223210000_deliveries_invoices` must be applied (`npx prisma migrate deploy`) before deliveries can be saved on your own data. It is held for your approval.
 - **Business details on the invoice** come from Business Settings, which has no edit screen until Stage 12; until then the invoice header shows "Retail Distribution" with no address or phone.
 - **PDF** is the browser's Print → Save as PDF (Sinhala shaped correctly, font embedded). A one-click server-generated PDF file and Android share come later (decision T57).
 - **Later payments**, payment allocation across invoices, invoice adjustments (discounts, write-offs, returns credit) and the shop account view are Stage 9. Until then a delivery can be voided only if its only payment was the one taken at delivery.
