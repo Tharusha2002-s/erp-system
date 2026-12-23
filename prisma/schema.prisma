@@ -1,7 +1,7 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
 // Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving,
-// inventory_adjustments, deliveries_invoices, payments_finance, payments_finance_series).
+// inventory_adjustments, deliveries_invoices, payments_finance, payments_finance_series, business_profile).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -277,6 +277,9 @@ model BusinessSettings {
   logoPublicId            String?  @map("logo_public_id")
   invoiceFooterNote       String?  @map("invoice_footer_note")
   showShopProfitOnInvoice Boolean  @default(true) @map("show_shop_profit_on_invoice")
+  signatoryName           String?  @map("signatory_name") /// printed under the receipt signature line (Stage 9 receipts)
+  signatoryTitle          String?  @map("signatory_title") /// e.g. "Warehouse Manager"
+  receiptPaperMm          Int      @default(80) @map("receipt_paper_mm") /// thermal receipt width: 58 or 80 (CHECK)
   updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("business_settings")
