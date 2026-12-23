@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 7 (Inventory and batches): **complete**, except that its additive migration is waiting for approval to be applied to the live database. Stage 8 (Deliveries) not started.
+**Current stage:** Stage 7 (Inventory and batches): **complete** (migration applied to the live database). Stage 8 (Deliveries) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -44,7 +44,7 @@ Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS
 
 ### Database changes
 
-Migration **`20261223200000_inventory_adjustments`**, additive only, verified on a throwaway schema (applied cleanly after the four existing migrations, no difference from `schema.prisma`) and used by the whole e2e run. **Not yet applied to the live database:** that step was held for your approval.
+Migration **`20261223200000_inventory_adjustments`**, additive only, verified on a throwaway schema (applied cleanly after the four existing migrations, no difference from `schema.prisma`) and used by the whole e2e run. **Applied to the live database** on 2026-12-23 after approval (`db:check`: 5 migrations, 30 tables).
 
 | Change | Purpose |
 |---|---|
@@ -99,7 +99,6 @@ Stage 2–6 tests all still pass (one GRN test now simulates used stock with a p
 
 ### Remaining work and known limitations
 
-- **Live database migration:** `20261223200000_inventory_adjustments` must be applied (`npx prisma migrate deploy`) before adjustments work on your own data; it was blocked pending your approval.
 - **Batch granularity** follows the SRS (one per purchase line; decision T38). If you want a separate batch for every GRN receipt instead, that is a schema redesign to approve first.
 - **Supplier returns** are recorded as stock decreases only; the supplier credit belongs to the Payments stage.
 - **Expiry dates and stock transfers** are not in the SRS and were not built.
