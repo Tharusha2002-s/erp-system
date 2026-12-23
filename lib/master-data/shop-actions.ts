@@ -39,6 +39,8 @@ export async function createShop(_prev: ShopFormState, formData: FormData): Prom
     return { error: GENERIC_ERROR };
   }
   revalidateShops(id);
+  // Created from the delivery form: carry on with the delivery for this shop.
+  if (formData.get("then") === "delivery") redirect(`/deliveries/new?shop=${id}&notice=shop-created`);
   redirect(`/shops/${id}?notice=shop-created`);
 }
 

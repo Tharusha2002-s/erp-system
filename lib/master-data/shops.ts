@@ -5,7 +5,6 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 import { PAGE_SIZE, type ListParams, type RawSearchParams, first, parseListParams, statusWhere } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { fromDbDate } from "@/lib/time";
 
 export const SHOP_SORTS = ["name", "city", "updated"] as const;
 export type ShopSort = (typeof SHOP_SORTS)[number];
@@ -109,15 +108,7 @@ export async function getShop(id: string) {
     include: { _count: { select: { deliveries: true, customerPayments: true } } },
   });
   if (!shop) return null;
-  const [balance, recentInvoices] = await Promise.all([
-    receivables([id]),
-    prisma.delivery.findMany({
-      where: { shopId: id },
-      orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
-      take: 5,
-      select: { id: true, invoiceNumber: true, deliveryDate: true, totalAmount: true, paymentStatus: true, status: true },
-    }),
-  ]);
+  const balance = await receivables([id]);
   const { _count, ...fields } = shop;
   return {
     ...fields,
@@ -126,14 +117,6 @@ export async function getShop(id: string) {
     outstanding: balance.get(id)?.outstanding ?? "0.00",
     counts: { deliveries: _count.deliveries, payments: _count.customerPayments },
     inUse: _count.deliveries > 0 || _count.customerPayments > 0,
-    recentInvoices: recentInvoices.map((d) => ({
-      id: d.id,
-      number: d.invoiceNumber,
-      date: fromDbDate(d.deliveryDate),
-      total: d.totalAmount.toFixed(2),
-      paymentStatus: d.paymentStatus,
-      status: d.status,
-    })),
   };
 }
 export type ShopDetail = NonNullable<Awaited<ReturnType<typeof getShop>>>;

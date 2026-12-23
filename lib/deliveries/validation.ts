@@ -1,0 +1,215 @@
+import { compare, parseFixed, toPlainString as fmt } from "@/lib/fixed-decimal";
+import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/validation";
+import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
+
+/**
+ * Server-side validation of the delivery form (SRS 7.4). The browser's
+ * figures are never trusted: quantities, prices and every total are parsed and
+ * recalculated here from the batch data the server loaded (and locked).
+ * Errors are keyed "shopId", "deliveryDate", "lines.2.quantity"...
+ */
+
+export const MAX_LINES = 100;
+const MAX_MONEY = parseFixed("999999999999.99", 2)!; // NUMERIC(14,2)
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export type LineInput = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string };
+
+/** What the server knows about a submitted batch (read inside the transaction). */
+export type DeliveryBatchInfo = {
+  id: string;
+  number: string;
+  productId: string;
+  status: "PENDING_RECEIPT" | "ACTIVE" | "VOIDED";
+  available: string;
+  unitCost: string;
+  recommendedPrice: string;
+  /** First receipt day in the business time zone (YYYY-MM-DD), null if never received. */
+  receivedDay: string | null;
+  product: { nameEn: string; isActive: boolean; allowsDecimal: boolean };
+};
+
+export type ValidDeliveryLine = {
+  batchId: string;
+  productId: string;
+  quantity: string; // 3 dp
+  distributorPrice: string; // 2 dp
+  retailPrice: string; // 2 dp
+  unitCost: string; // 4 dp, from the batch
+  recommendedPrice: string; // 2 dp, from the batch
+  lineTotal: string;
+  lineCost: string;
+  shopProfit: string;
+};
+
+export type ValidDelivery = {
+  requestId: string;
+  shopId: string;
+  deliveryDate: string;
+  invoiceNote: string | null;
+  internalNotes: string | null;
+  lines: ValidDeliveryLine[];
+  total: string;
+  cogs: string;
+  shopProfit: string;
+  payment: { amount: string; method: PaymentMethodValue | null; reference: string | null };
+};
+
+type Errors = Record<string, string[]>;
+
+const text = (value: FormDataEntryValue | null) => (typeof value === "string" ? value.normalize("NFC").trim() : "");
+
+/** The submitted allocation lines (JSON from the form), or null if unreadable. */
+export function parseDeliveryLines(raw: string): LineInput[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw || "[]");
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map((item) => {
+      const line = (item ?? {}) as Record<string, unknown>;
+      const str = (key: string) => (typeof line[key] === "string" ? (line[key] as string).trim() : "");
+      return { batchId: str("batchId"), quantity: str("quantity"), distributorPrice: str("distributorPrice"), retailPrice: str("retailPrice") };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Batch ids worth loading for validation (valid UUIDs only). */
+export function submittedBatchIds(formData: FormData): string[] {
+  const lines = parseDeliveryLines(text(formData.get("lines"))) ?? [];
+  return [...new Set(lines.map((l) => l.batchId).filter((id) => UUID_RE.test(id)))];
+}
+
+export function validateDelivery(
+  formData: FormData,
+  context: { today: string; shop: { isActive: boolean } | null; batches: Map<string, DeliveryBatchInfo> },
+): { ok: true; value: ValidDelivery } | { ok: false; errors: Errors } {
+  const errors: Errors = {};
+  const fail = (key: string, message: string) => {
+    (errors[key] ??= []).push(message);
+  };
+
+  const requestId = text(formData.get("requestId"));
+  if (!UUID_RE.test(requestId)) fail("form", "This form has expired. Reload the page and try again.");
+
+  const shopId = text(formData.get("shopId"));
+  if (!shopId) fail("shopId", "Choose the shop you're delivering to.");
+  else if (!UUID_RE.test(shopId) || !context.shop) fail("shopId", "Choose a valid shop.");
+  else if (!context.shop.isActive) fail("shopId", "This shop is inactive. Reactivate it before delivering.");
+
+  const deliveryDate = text(formData.get("deliveryDate"));
+  const validDate = DAY_RE.test(deliveryDate) && !Number.isNaN(Date.parse(`${deliveryDate}T00:00:00Z`));
+  if (!validDate) fail("deliveryDate", "Enter the delivery date.");
+  else if (deliveryDate > context.today) fail("deliveryDate", "The delivery date can't be in the future.");
+
+  const invoiceNote = text(formData.get("invoiceNote"));
+  if (invoiceNote.length > 500) fail("invoiceNote", "Use 500 characters or fewer.");
+  const internalNotes = text(formData.get("internalNotes"));
+  if (internalNotes.length > 1000) fail("internalNotes", "Use 1,000 characters or fewer.");
+
+  const lines = parseDeliveryLines(text(formData.get("lines")));
+  const valid: ValidDeliveryLine[] = [];
+  const figures: AllocationFigures[] = [];
+  if (!lines) {
+    fail("lines", "The delivery lines couldn't be read. Reload the page and try again.");
+  } else if (lines.length === 0) {
+    fail("lines", "Add at least one product and choose the batch to deliver from.");
+  } else if (lines.length > MAX_LINES) {
+    fail("lines", `A delivery can have at most ${MAX_LINES} batch lines.`);
+  } else {
+    const seen = new Set<string>();
+    lines.forEach((line, index) => {
+      const key = (field: string) => `lines.${index}.${field}`;
+      const batch = UUID_RE.test(line.batchId) ? context.batches.get(line.batchId) : undefined;
+      if (!batch) {
+        fail(key("batchId"), "Choose a batch to deliver from.");
+        return;
+      }
+      if (seen.has(batch.id)) {
+        fail(key("batchId"), `Batch ${batch.number} is already on this delivery. Change its quantity instead.`);
+        return;
+      }
+      seen.add(batch.id);
+      if (!batch.product.isActive) {
+        fail(key("batchId"), `${batch.product.nameEn} is inactive and can't be delivered.`);
+        return;
+      }
+      if (batch.status !== "ACTIVE") {
+        fail(key("batchId"), `Batch ${batch.number} has no received stock.`);
+        return;
+      }
+      if (validDate && batch.receivedDay && deliveryDate < batch.receivedDay) {
+        fail("deliveryDate", `Batch ${batch.number} was received on ${batch.receivedDay}; the delivery can't be dated earlier.`);
+      }
+
+      const quantity = parseFixed(line.quantity, 3, 11);
+      const available = parseFixed(batch.available, 3, 11)!;
+      if (!quantity || quantity.units === 0n) fail(key("quantity"), "Enter a quantity greater than 0 (up to 3 decimals).");
+      else if (!batch.product.allowsDecimal && quantity.units % 1000n !== 0n) fail(key("quantity"), "This product's unit only allows whole numbers.");
+      else if (compare(quantity, available) > 0) fail(key("quantity"), `Only ${trimZeros(batch.available)} available in batch ${batch.number}.`);
+
+      const distributor = parseFixed(line.distributorPrice, 2, 12);
+      if (!distributor || distributor.units === 0n) fail(key("distributorPrice"), "Enter your selling price per unit (more than 0, up to 2 decimals).");
+      const retail = parseFixed(line.retailPrice, 2, 12);
+      if (!retail || retail.units === 0n) fail(key("retailPrice"), "Enter the shop's retail price per unit (more than 0, up to 2 decimals).");
+
+      const cost = parseFixed(batch.unitCost, 4, 10)!;
+      if (quantity && quantity.units > 0n && distributor && distributor.units > 0n && retail && retail.units > 0n && !errors[key("quantity")]) {
+        const f = figuresOf(quantity, distributor, retail, cost);
+        if (compare(f.total, MAX_MONEY) > 0 || compare(f.cost, MAX_MONEY) > 0) {
+          fail(key("quantity"), "This line total is too large.");
+          return;
+        }
+        figures.push(f);
+        valid.push({
+          batchId: batch.id,
+          productId: batch.productId,
+          quantity: fmt(quantity),
+          distributorPrice: fmt(distributor),
+          retailPrice: fmt(retail),
+          unitCost: fmt(cost),
+          recommendedPrice: batch.recommendedPrice,
+          lineTotal: fmt(f.total),
+          lineCost: fmt(f.cost),
+          shopProfit: fmt(f.shopProfit),
+        });
+      }
+    });
+  }
+
+  const totals = deliveryTotals(figures);
+  if (compare(totals.total, MAX_MONEY) > 0) fail("lines", "The invoice total is too large.");
+
+  // Amount received now (SRS 7.4 step 10, FR-PAY-01): full, partial or nothing.
+  const amountRaw = text(formData.get("amountReceived")) || "0";
+  const amount = parseFixed(amountRaw, 2, 12);
+  if (!amount) fail("amountReceived", "Enter an amount of 0 or more (up to 2 decimals).");
+  else if (compare(amount, totals.total) > 0 && Object.keys(errors).length === 0) fail("amountReceived", "The amount received can't be more than the invoice total.");
+  const methodRaw = text(formData.get("paymentMethod"));
+  const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
+  if (amount && amount.units > 0n && !method) fail("paymentMethod", "Choose how the shop paid.");
+  const reference = text(formData.get("paymentReference"));
+  if (reference.length > 100) fail("paymentReference", "Use 100 characters or fewer.");
+
+  if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      requestId,
+      shopId,
+      deliveryDate,
+      invoiceNote: invoiceNote || null,
+      internalNotes: internalNotes || null,
+      lines: valid,
+      total: fmt(totals.total),
+      cogs: fmt(totals.cost),
+      shopProfit: fmt(totals.shopProfit),
+      payment: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: amount.units > 0n ? reference || null : null },
+    },
+  };
+}
+
+function trimZeros(value: string): string {
+  return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+}

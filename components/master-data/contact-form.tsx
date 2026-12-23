@@ -42,6 +42,7 @@ function ContactFormInner({
   statusDescription,
   submitLabel,
   cancelHref,
+  hidden,
 }: {
   action: (state: FormState, formData: FormData) => Promise<FormState>;
   sections: ContactSection[];
@@ -50,6 +51,8 @@ function ContactFormInner({
   statusDescription: string;
   submitLabel: string;
   cancelHref: string;
+  /** Extra hidden fields, e.g. where to continue after saving. */
+  hidden?: Record<string, string>;
 }) {
   const { state, pending, onSubmit } = useFormAction(action, {} as FormState);
   const fid = useFieldIds();
@@ -58,6 +61,9 @@ function ContactFormInner({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
       <FormAlert error={state.error} fieldErrorCount={Object.keys(errors).length} />
+      {Object.entries(hidden ?? {}).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
 
       {sections.map((section) => (
         <FormSection key={section.title} title={section.title} description={section.description}>

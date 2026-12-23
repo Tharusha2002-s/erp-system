@@ -1,5 +1,5 @@
 /**
- * Exact decimal arithmetic on non-negative values using BigInt fixed point.
+ * Exact decimal arithmetic using BigInt fixed point (parsing accepts non-negative input only).
  * Shared by the browser (live totals) and the server (authoritative totals),
  * so both always produce the same figures; PostgreSQL CHECKs verify them.
  * Never use JavaScript floats for money.
@@ -23,15 +23,20 @@ export function parseFixed(input: string, maxScale: number, maxIntegerDigits = 1
   return { units: BigInt(intDigits + frac.padEnd(maxScale, "0")), scale: maxScale };
 }
 
-/** Changes scale, rounding half-up (values are non-negative). */
+/**
+ * Changes scale, rounding half away from zero: exactly what PostgreSQL's
+ * round(numeric) does, so CHECK formulas match for negative values too
+ * (a shop margin or a profit can be below zero).
+ */
 export function rescale(value: Fixed, scale: number): Fixed {
   if (scale === value.scale) return value;
   if (scale > value.scale) return { units: value.units * POW10(scale - value.scale), scale };
   const divisor = POW10(value.scale - scale);
+  if (value.units < 0n) return { units: -((-value.units + divisor / 2n) / divisor), scale };
   return { units: (value.units + divisor / 2n) / divisor, scale };
 }
 
-/** a x b, rounded half-up to `scale` (PostgreSQL round() gives the same result for positives). */
+/** a x b, rounded half away from zero to `scale` (same as PostgreSQL round()). */
 export function multiply(a: Fixed, b: Fixed, scale: number): Fixed {
   return rescale({ units: a.units * b.units, scale: a.scale + b.scale }, scale);
 }
@@ -72,4 +77,13 @@ export function toPlainString(value: Fixed): string {
 /** Line total = round(quantity x unit cost, 2): quantity 3 dp, cost 4 dp. */
 export function lineTotal(quantity: Fixed, unitCost: Fixed): Fixed {
   return multiply(quantity, unitCost, 2);
+}
+
+/** Parses a database decimal that may be negative ("-12.50"). */
+export function parseSignedFixed(input: string, maxScale: number, maxIntegerDigits = 12): Fixed | null {
+  const text = input.trim();
+  const negative = text.startsWith("-");
+  const value = parseFixed(negative ? text.slice(1) : text, maxScale, maxIntegerDigits);
+  if (!value) return null;
+  return negative ? { units: -value.units, scale: value.scale } : value;
 }

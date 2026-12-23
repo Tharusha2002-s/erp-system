@@ -1,14 +1,17 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText } from "lucide-react";
+import { FileText, Truck } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { ShopRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
-import { ActiveBadge, PaymentStatusBadge, RecordStatusBadge } from "@/components/status-badge";
+import { ActiveBadge, DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getBusinessContext } from "@/lib/business-context";
-import { formatCalendarDate, formatDateTime, formatMoney } from "@/lib/format";
+import { getShopDeliveryHistory } from "@/lib/deliveries/queries";
+import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 import { getShop } from "@/lib/master-data/shops";
 import { isUuid } from "@/lib/master-data/validation";
 
@@ -27,7 +30,7 @@ export default function ShopPage({ params }: PageProps<"/shops/[id]">) {
 async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params"] }) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [shop, { currency }] = await Promise.all([getShop(id), getBusinessContext()]);
+  const [shop, history, { currency }] = await Promise.all([getShop(id), getShopDeliveryHistory(id), getBusinessContext()]);
   if (!shop) notFound();
 
   return (
@@ -37,7 +40,19 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
         title={shop.name}
         badge={<ActiveBadge active={shop.isActive} />}
         subtitle={shop.city && <p className="text-sm text-muted-foreground">{shop.city}</p>}
-        actions={<ShopRecordActions id={shop.id} name={shop.name} isActive={shop.isActive} inUse={shop.inUse} />}
+        actions={
+          <div className="flex flex-wrap gap-2 md:justify-end">
+            {shop.isActive && (
+              <Button asChild className="h-9 px-3">
+                <Link href={`/deliveries/new?shop=${shop.id}`}>
+                  <Truck aria-hidden />
+                  New delivery
+                </Link>
+              </Button>
+            )}
+            <ShopRecordActions id={shop.id} name={shop.name} isActive={shop.isActive} inUse={shop.inUse} />
+          </div>
+        }
       />
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
@@ -90,27 +105,45 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
       <Card>
         <CardHeader>
           <CardTitle>
-            <h3>Recent invoices</h3>
+            <h3>Delivery history</h3>
           </CardTitle>
+          <CardDescription>
+            {history.total === 0
+              ? "Invoices for this shop appear here after its first delivery."
+              : `${history.total} invoice${history.total === 1 ? "" : "s"}${history.total > history.rows.length ? `, latest ${history.rows.length} shown` : ""}`}
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          {shop.recentInvoices.length === 0 ? (
+        <CardContent className="flex flex-col gap-3">
+          {history.rows.length === 0 ? (
             <EmptyState icon={FileText} title="No invoices yet" description="Deliveries to this shop and their invoices will be listed here." compact />
           ) : (
             <ul className="divide-y" data-testid="shop-invoices">
-              {shop.recentInvoices.map((invoice) => (
-                <li key={invoice.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                  <div className="flex min-w-0 flex-col">
-                    <span className="text-sm font-medium">{invoice.number}</span>
+              {history.rows.map((invoice) => (
+                <li key={invoice.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between" data-testid="shop-invoice">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <Link href={`/deliveries/${invoice.id}`} className="text-sm font-medium hover:underline">
+                      {invoice.number}
+                    </Link>
                     <span className="text-xs text-muted-foreground">{formatCalendarDate(invoice.date)}</span>
+                    <span className="text-xs text-muted-foreground" data-testid="shop-invoice-products">
+                      {invoice.products.map((p) => `${p.name} × ${formatQuantity(p.quantity)} ${p.unit}`).join(", ")}
+                    </span>
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
+                  <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
                     <span className="text-sm font-medium tabular-nums">{formatMoney(invoice.total, currency)}</span>
-                    {invoice.status === "VOIDED" ? <RecordStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={invoice.paymentStatus} />}
+                    {invoice.status === "VOIDED" ? <DeliveryStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={invoice.paymentStatus} />}
+                    {invoice.status === "POSTED" && Number(invoice.outstanding) > 0 && (
+                      <span className="text-xs text-muted-foreground tabular-nums">{formatMoney(invoice.outstanding, currency)} due</span>
+                    )}
                   </div>
                 </li>
               ))}
             </ul>
+          )}
+          {history.total > 0 && (
+            <Link href={`/invoices?shop=${shop.id}`} className="self-start text-sm font-medium text-muted-foreground hover:text-foreground hover:underline">
+              All invoices for this shop →
+            </Link>
           )}
         </CardContent>
       </Card>

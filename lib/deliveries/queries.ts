@@ -1,0 +1,713 @@
+import "server-only";
+
+import { verifySession } from "@/lib/auth/dal";
+import { getBusinessContext } from "@/lib/business-context";
+import { Prisma } from "@/lib/generated/prisma/client";
+import type { PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
+import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
+import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
+import { prisma } from "@/lib/prisma";
+import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
+import { type CustomerLine, deliveryVoidBlock } from "./rules";
+
+/**
+ * Delivery / invoice queries. Every export verifies the session.
+ *
+ * PRIVACY (SRS 5.3, FR-INV-04): getCustomerInvoice() is the ONLY query behind
+ * the shop-facing invoice. It selects shop-facing columns explicitly and never
+ * reads buying prices, cost, profit, batches, suppliers or internal notes, so
+ * they can't leak into the printed page, its PDF or its page data.
+ */
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ZERO = new Prisma.Decimal(0);
+const PAYMENT_STATUSES: PaymentStatus[] = ["UNPAID", "PARTIALLY_PAID", "PAID"];
+
+const idParam = (raw: RawSearchParams, key: string) => (UUID_RE.test(first(raw, key)) ? first(raw, key) : "");
+const dayParam = (raw: RawSearchParams, key: string) => (DAY_RE.test(first(raw, key)) ? first(raw, key) : "");
+
+// =================================================================== list ===
+
+export type DeliveryListParams = {
+  q: string;
+  shop: string;
+  product: string;
+  status: RecordStatus | "";
+  payment: PaymentStatus | "";
+  from: string;
+  to: string;
+  page: number;
+};
+
+export function parseDeliveryListParams(raw: RawSearchParams): DeliveryListParams {
+  const status = first(raw, "status") as RecordStatus;
+  const payment = first(raw, "payment") as PaymentStatus;
+  return {
+    q: first(raw, "q").normalize("NFC").trim().slice(0, 100),
+    shop: idParam(raw, "shop"),
+    product: idParam(raw, "product"),
+    status: status === "POSTED" || status === "VOIDED" ? status : "",
+    payment: PAYMENT_STATUSES.includes(payment) ? payment : "",
+    from: dayParam(raw, "from"),
+    to: dayParam(raw, "to"),
+    page: Math.min(Math.max(Number.parseInt(first(raw, "page"), 10) || 1, 1), 10_000),
+  };
+}
+
+export type DeliveryRow = {
+  id: string;
+  number: string;
+  shop: { id: string; name: string };
+  date: string;
+  createdAt: string;
+  products: number;
+  quantity: string;
+  total: string;
+  paid: string;
+  outstanding: string;
+  paymentStatus: PaymentStatus;
+  status: RecordStatus;
+};
+
+function deliveryWhere(params: DeliveryListParams): Prisma.DeliveryWhereInput {
+  const and: Prisma.DeliveryWhereInput[] = [];
+  if (params.q) {
+    and.push({
+      OR: [
+        { invoiceNumber: { contains: params.q, mode: "insensitive" } },
+        { shopNameSnapshot: { contains: params.q, mode: "insensitive" } },
+        { shop: { name: { contains: params.q, mode: "insensitive" } } },
+      ],
+    });
+  }
+  if (params.shop) and.push({ shopId: params.shop });
+  if (params.product) and.push({ lines: { some: { productId: params.product } } });
+  if (params.status) and.push({ status: params.status });
+  if (params.payment) and.push({ paymentStatus: params.payment, status: "POSTED" });
+  if (params.from) and.push({ deliveryDate: { gte: toDbDate(params.from) } });
+  if (params.to) and.push({ deliveryDate: { lte: toDbDate(params.to) } });
+  return { AND: and };
+}
+
+export async function listDeliveries(params: DeliveryListParams) {
+  await verifySession();
+  const where = deliveryWhere(params);
+  const total = await prisma.delivery.count({ where });
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(params.page, pageCount);
+  const deliveries = await prisma.delivery.findMany({
+    where,
+    orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
+    skip: (page - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
+    select: {
+      id: true,
+      invoiceNumber: true,
+      shopId: true,
+      shopNameSnapshot: true,
+      deliveryDate: true,
+      createdAt: true,
+      totalAmount: true,
+      paidAmount: true,
+      adjustedAmount: true,
+      paymentStatus: true,
+      status: true,
+    },
+  });
+  const lines = await prisma.deliveryLine.findMany({
+    where: { deliveryId: { in: deliveries.map((d) => d.id) } },
+    select: { deliveryId: true, productId: true, quantity: true },
+  });
+  const perDelivery = new Map<string, { products: Set<string>; quantity: Prisma.Decimal }>();
+  for (const line of lines) {
+    const entry = perDelivery.get(line.deliveryId) ?? { products: new Set<string>(), quantity: ZERO };
+    entry.products.add(line.productId);
+    entry.quantity = entry.quantity.plus(line.quantity);
+    perDelivery.set(line.deliveryId, entry);
+  }
+  const rows: DeliveryRow[] = deliveries.map((d) => {
+    const agg = perDelivery.get(d.id);
+    return {
+      id: d.id,
+      number: d.invoiceNumber,
+      shop: { id: d.shopId, name: d.shopNameSnapshot },
+      date: fromDbDate(d.deliveryDate),
+      createdAt: d.createdAt.toISOString(),
+      products: agg?.products.size ?? 0,
+      quantity: (agg?.quantity ?? ZERO).toString(),
+      total: d.totalAmount.toFixed(2),
+      paid: d.paidAmount.toFixed(2),
+      outstanding: d.status === "VOIDED" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
+      paymentStatus: d.paymentStatus,
+      status: d.status,
+    };
+  });
+  return { rows, total, pageCount, page };
+}
+
+/** Names for active filter chips (shop / product). */
+export async function getDeliveryFilterNames(params: { shop: string; product: string }) {
+  await verifySession();
+  const [shop, product] = await Promise.all([
+    params.shop ? prisma.shop.findUnique({ where: { id: params.shop }, select: { name: true } }) : null,
+    params.product ? prisma.product.findUnique({ where: { id: params.product }, select: { nameEn: true } }) : null,
+  ]);
+  return { shop: shop?.name ?? null, product: product?.nameEn ?? null };
+}
+
+export async function listShopFilterOptions() {
+  await verifySession();
+  return prisma.shop.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, isActive: true }, take: 500 });
+}
+
+/** Tiles on the delivery page (owner only): this month in the business time zone. */
+export async function getDeliverySummary() {
+  await verifySession();
+  const { timezone } = await getBusinessContext();
+  const today = calendarDateIn(timezone);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const [month, open, voided] = await Promise.all([
+    prisma.delivery.aggregate({
+      where: { status: "POSTED", deliveryDate: { gte: toDbDate(monthStart), lte: toDbDate(today) } },
+      _count: true,
+      _sum: { totalAmount: true, cogsAmount: true },
+    }),
+    prisma.delivery.aggregate({
+      where: { status: "POSTED", paymentStatus: { not: "PAID" } },
+      _count: true,
+      _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
+    }),
+    prisma.delivery.count({ where: { status: "VOIDED", deliveryDate: { gte: toDbDate(monthStart), lte: toDbDate(today) } } }),
+  ]);
+  const sales = month._sum.totalAmount ?? ZERO;
+  const cogs = month._sum.cogsAmount ?? ZERO;
+  const outstanding = (open._sum.totalAmount ?? ZERO).minus(open._sum.paidAmount ?? ZERO).minus(open._sum.adjustedAmount ?? ZERO);
+  return {
+    monthStart,
+    today,
+    invoices: month._count,
+    sales: sales.toFixed(2),
+    cogs: cogs.toFixed(2),
+    profit: sales.minus(cogs).toFixed(2),
+    openInvoices: open._count,
+    outstanding: outstanding.toFixed(2),
+    voided,
+  };
+}
+
+// ============================================================ shop / form ===
+
+export type DeliveryShopOption = {
+  id: string;
+  name: string;
+  ownerName: string | null;
+  phone: string | null;
+  address: string | null;
+  city: string | null;
+  outstanding: string;
+  openInvoices: number;
+};
+
+/** Outstanding per shop from real posted invoices (SRS 5.2). */
+async function outstandingByShop(shopIds: string[]) {
+  if (shopIds.length === 0) return new Map<string, { outstanding: string; openInvoices: number }>();
+  const rows = await prisma.delivery.groupBy({
+    by: ["shopId"],
+    where: { shopId: { in: shopIds }, status: "POSTED", paymentStatus: { not: "PAID" } },
+    _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
+    _count: true,
+  });
+  return new Map(
+    rows.map((r) => [
+      r.shopId,
+      {
+        outstanding: (r._sum.totalAmount ?? ZERO).minus(r._sum.paidAmount ?? ZERO).minus(r._sum.adjustedAmount ?? ZERO).toFixed(2),
+        openInvoices: r._count,
+      },
+    ]),
+  );
+}
+
+const SHOP_SELECT = { id: true, name: true, ownerName: true, phone: true, address: true, city: true } as const;
+
+/** Active shops matching a search (name, owner, city, phone). */
+export async function searchShopsForDelivery(q: string): Promise<DeliveryShopOption[]> {
+  await verifySession();
+  const query = q.normalize("NFC").trim().slice(0, 100);
+  const shops = await prisma.shop.findMany({
+    where: {
+      isActive: true,
+      ...(query
+        ? {
+            OR: [
+              { name: { contains: query, mode: "insensitive" } },
+              { ownerName: { contains: query, mode: "insensitive" } },
+              { city: { contains: query, mode: "insensitive" } },
+              { phone: { contains: query } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: { name: "asc" },
+    take: 20,
+    select: SHOP_SELECT,
+  });
+  const balances = await outstandingByShop(shops.map((s) => s.id));
+  return shops.map((s) => ({ ...s, ...(balances.get(s.id) ?? { outstanding: "0.00", openInvoices: 0 }) }));
+}
+
+export type DeliveryProductOption = {
+  id: string;
+  nameEn: string;
+  nameSi: string | null;
+  sku: string | null;
+  unit: string;
+  allowsDecimal: boolean;
+  imageUrl: string | null;
+  available: string;
+  batches: number;
+};
+
+/**
+ * Active products that have stock to deliver (Σ remaining of ACTIVE batches
+ * > 0), searched by English or Sinhala name or code (FR-PROD-10).
+ */
+export async function searchProductsForDelivery(q: string): Promise<DeliveryProductOption[]> {
+  await verifySession();
+  const query = q.normalize("NFC").trim().slice(0, 100);
+  const products = await prisma.product.findMany({
+    where: {
+      isActive: true,
+      stockBatches: { some: { status: "ACTIVE", remainingQuantity: { gt: 0 } } },
+      ...(query
+        ? {
+            OR: [
+              { nameEn: { contains: query, mode: "insensitive" } },
+              { nameSi: { contains: query, mode: "insensitive" } },
+              { sku: { contains: query, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: { nameEn: "asc" },
+    take: 30,
+    select: { id: true, nameEn: true, nameSi: true, sku: true, imageUrl: true, unit: { select: { symbol: true, allowsDecimal: true } } },
+  });
+  const stock = await prisma.stockBatch.groupBy({
+    by: ["productId"],
+    where: { productId: { in: products.map((p) => p.id) }, status: "ACTIVE", remainingQuantity: { gt: 0 } },
+    _sum: { remainingQuantity: true },
+    _count: true,
+  });
+  const byProduct = new Map(stock.map((s) => [s.productId, s]));
+  return products.map((p) => ({
+    id: p.id,
+    nameEn: p.nameEn,
+    nameSi: p.nameSi,
+    sku: p.sku,
+    unit: p.unit.symbol,
+    allowsDecimal: p.unit.allowsDecimal,
+    imageUrl: p.imageUrl,
+    available: (byProduct.get(p.id)?._sum.remainingQuantity ?? ZERO).toString(),
+    batches: byProduct.get(p.id)?._count ?? 0,
+  }));
+}
+
+export type DeliveryFormPrefill = {
+  shop: DeliveryShopOption | null;
+  products: { product: DeliveryProductOption; batches: SelectableBatch[]; allocations: { batchId: string; quantity: string; distributorPrice: string; retailPrice: string }[] }[];
+  invoiceNote: string;
+  fromNumber: string | null;
+};
+
+/**
+ * Context for /deliveries/new: today, an optional pre-selected shop (?shop=)
+ * and, for corrections, the lines of a VOIDED invoice to start from (?from=),
+ * limited to what the batches still hold.
+ */
+export async function getDeliveryFormContext(input: { shopId: string; fromId: string }) {
+  await verifySession();
+  const { timezone, currency } = await getBusinessContext();
+  const today = calendarDateIn(timezone);
+  const prefill: DeliveryFormPrefill = { shop: null, products: [], invoiceNote: "", fromNumber: null };
+
+  let shopId = UUID_RE.test(input.shopId) ? input.shopId : "";
+  if (UUID_RE.test(input.fromId)) {
+    const from = await prisma.delivery.findUnique({
+      where: { id: input.fromId },
+      select: {
+        invoiceNumber: true,
+        status: true,
+        shopId: true,
+        invoiceNote: true,
+        lines: { orderBy: { lineNo: "asc" }, select: { productId: true, batchId: true, quantity: true, distributorUnitPrice: true, shopRetailUnitPrice: true } },
+      },
+    });
+    if (from && from.status === "VOIDED") {
+      shopId = from.shopId;
+      prefill.fromNumber = from.invoiceNumber;
+      prefill.invoiceNote = from.invoiceNote ?? "";
+      const productIds = [...new Set(from.lines.map((l) => l.productId))];
+      const options = await productOptions(productIds);
+      for (const productId of productIds) {
+        const product = options.get(productId);
+        if (!product) continue; // inactive or out of stock now
+        const batches = await listSelectableBatches(productId, "available");
+        const allocations = from.lines
+          .filter((l) => l.productId === productId)
+          .flatMap((l) => {
+            const batch = batches.find((b) => b.id === l.batchId);
+            if (!batch) return [];
+            const quantity = Prisma.Decimal.min(l.quantity, new Prisma.Decimal(batch.available));
+            return [{ batchId: l.batchId, quantity: quantity.toString(), distributorPrice: l.distributorUnitPrice.toFixed(2), retailPrice: l.shopRetailUnitPrice.toFixed(2) }];
+          });
+        prefill.products.push({ product, batches, allocations });
+      }
+    }
+  }
+  if (shopId) {
+    const shop = await prisma.shop.findUnique({ where: { id: shopId }, select: { ...SHOP_SELECT, isActive: true } });
+    if (shop?.isActive) {
+      const balance = (await outstandingByShop([shop.id])).get(shop.id) ?? { outstanding: "0.00", openInvoices: 0 };
+      prefill.shop = { id: shop.id, name: shop.name, ownerName: shop.ownerName, phone: shop.phone, address: shop.address, city: shop.city, ...balance };
+    }
+  }
+  return { today, currency, prefill };
+}
+
+async function productOptions(ids: string[]): Promise<Map<string, DeliveryProductOption>> {
+  if (ids.length === 0) return new Map();
+  const products = await prisma.product.findMany({
+    where: { id: { in: ids }, isActive: true, stockBatches: { some: { status: "ACTIVE", remainingQuantity: { gt: 0 } } } },
+    select: { id: true, nameEn: true, nameSi: true, sku: true, imageUrl: true, unit: { select: { symbol: true, allowsDecimal: true } } },
+  });
+  const stock = await prisma.stockBatch.groupBy({
+    by: ["productId"],
+    where: { productId: { in: ids }, status: "ACTIVE", remainingQuantity: { gt: 0 } },
+    _sum: { remainingQuantity: true },
+    _count: true,
+  });
+  const byProduct = new Map(stock.map((s) => [s.productId, s]));
+  return new Map(
+    products.map((p) => [
+      p.id,
+      {
+        id: p.id,
+        nameEn: p.nameEn,
+        nameSi: p.nameSi,
+        sku: p.sku,
+        unit: p.unit.symbol,
+        allowsDecimal: p.unit.allowsDecimal,
+        imageUrl: p.imageUrl,
+        available: (byProduct.get(p.id)?._sum.remainingQuantity ?? ZERO).toString(),
+        batches: byProduct.get(p.id)?._count ?? 0,
+      },
+    ]),
+  );
+}
+
+// ======================================================= internal detail ===
+
+/** The OWNER's view of a delivery: every batch allocation with its cost and profit. */
+export async function getDelivery(id: string) {
+  await verifySession();
+  if (!UUID_RE.test(id)) return null;
+  const delivery = await prisma.delivery.findUnique({
+    where: { id },
+    include: {
+      shop: { select: { id: true, name: true, isActive: true } },
+      createdBy: { select: { name: true } },
+      voidedBy: { select: { name: true } },
+      lines: {
+        orderBy: { lineNo: "asc" },
+        include: {
+          product: { select: { unit: { select: { symbol: true } } } },
+          batch: { select: { id: true, batchNumber: true, supplier: { select: { name: true } }, purchaseLine: { select: { purchase: { select: { id: true, purchaseNumber: true } } } } } },
+          stockMovements: { orderBy: { createdAt: "asc" }, select: { id: true, movementType: true, quantityChange: true, balanceAfter: true, movementDate: true, createdAt: true } },
+        },
+      },
+      allocations: {
+        orderBy: { payment: { createdAt: "asc" } },
+        select: {
+          amount: true,
+          payment: {
+            select: {
+              id: true,
+              receiptNumber: true,
+              paymentDate: true,
+              amount: true,
+              method: true,
+              reference: true,
+              status: true,
+              _count: { select: { allocations: true } },
+            },
+          },
+        },
+      },
+      _count: { select: { adjustments: { where: { status: "POSTED" } } } },
+    },
+  });
+  if (!delivery) return null;
+  const business = await getBusinessContext();
+
+  const sharedPayments = delivery.allocations.filter((a) => a.payment.status === "POSTED" && a.payment._count.allocations > 1).map((a) => a.payment.receiptNumber);
+  const voidBlock = deliveryVoidBlock({ status: delivery.status, sharedPayments, adjustments: delivery._count.adjustments });
+
+  const movements: { id: string; type: StockMovementType; change: string; after: string; day: string; at: string; batch: string; product: string }[] = [];
+  for (const line of delivery.lines) {
+    for (const m of line.stockMovements) {
+      movements.push({
+        id: m.id,
+        type: m.movementType,
+        change: m.quantityChange.toString(),
+        after: m.balanceAfter.toString(),
+        day: fromDbDate(m.movementDate),
+        at: m.createdAt.toISOString(),
+        batch: line.batch.batchNumber,
+        product: line.productNameEnSnapshot,
+      });
+    }
+  }
+  movements.sort((a, b) => a.at.localeCompare(b.at));
+
+  const cogs = delivery.cogsAmount;
+  const profit = delivery.totalAmount.minus(cogs);
+  return {
+    id: delivery.id,
+    number: delivery.invoiceNumber,
+    status: delivery.status,
+    date: fromDbDate(delivery.deliveryDate),
+    createdAt: delivery.createdAt.toISOString(),
+    createdBy: delivery.createdBy.name,
+    voided: delivery.voidedAt ? { at: delivery.voidedAt.toISOString(), by: delivery.voidedBy?.name ?? "", reason: delivery.voidReason ?? "" } : null,
+    shop: {
+      id: delivery.shop.id,
+      currentName: delivery.shop.name,
+      name: delivery.shopNameSnapshot,
+      ownerName: delivery.shopOwnerNameSnapshot,
+      phone: delivery.shopPhoneSnapshot,
+      address: delivery.shopAddressSnapshot,
+    },
+    invoiceNote: delivery.invoiceNote,
+    internalNotes: delivery.internalNotes,
+    totals: {
+      total: delivery.totalAmount.toFixed(2),
+      cogs: cogs.toFixed(2),
+      profit: profit.toFixed(2),
+      shopProfit: delivery.shopPotentialProfit.toFixed(2),
+      paid: delivery.paidAmount.toFixed(2),
+      adjusted: delivery.adjustedAmount.toFixed(2),
+      outstanding: delivery.status === "VOIDED" ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
+      quantity: delivery.lines.reduce((sum, l) => sum.plus(l.quantity), ZERO).toString(),
+    },
+    paymentStatus: delivery.paymentStatus,
+    lines: delivery.lines.map((l) => ({
+      id: l.id,
+      lineNo: l.lineNo,
+      productId: l.productId,
+      nameEn: l.productNameEnSnapshot,
+      nameSi: l.productNameSiSnapshot,
+      displayName: l.invoiceDisplayNameSnapshot,
+      sku: l.skuSnapshot,
+      unitName: l.unitNameSnapshot,
+      unit: l.product.unit.symbol,
+      batch: { id: l.batch.id, number: l.batch.batchNumber, supplier: l.batch.supplier.name, purchase: l.batch.purchaseLine.purchase },
+      quantity: l.quantity.toString(),
+      unitCost: l.unitCostSnapshot.toString(),
+      recommendedPrice: l.recommendedUnitPriceSnapshot.toFixed(2),
+      distributorPrice: l.distributorUnitPrice.toFixed(2),
+      retailPrice: l.shopRetailUnitPrice.toFixed(2),
+      lineTotal: l.lineTotal.toFixed(2),
+      lineCost: l.lineCost.toFixed(2),
+      profit: l.lineTotal.minus(l.lineCost).toFixed(2),
+      shopProfit: l.shopPotentialProfit.toFixed(2),
+    })),
+    payments: delivery.allocations.map((a) => ({
+      id: a.payment.id,
+      number: a.payment.receiptNumber,
+      date: fromDbDate(a.payment.paymentDate),
+      amount: a.amount.toFixed(2),
+      method: a.payment.method as PaymentMethod,
+      reference: a.payment.reference,
+      status: a.payment.status,
+    })),
+    movements,
+    canVoid: voidBlock === null,
+    voidBlock: delivery.status === "VOIDED" ? null : voidBlock,
+    currency: business.currency,
+    timezone: business.timezone,
+  };
+}
+
+export type DeliveryDetail = NonNullable<Awaited<ReturnType<typeof getDelivery>>>;
+
+// ======================================================= customer invoice ===
+
+export type CustomerInvoice = {
+  number: string;
+  date: string;
+  status: RecordStatus;
+  business: {
+    name: string;
+    address: string | null;
+    phone: string | null;
+    email: string | null;
+    registrationNo: string | null;
+    footerNote: string | null;
+    logoUrl: string | null;
+  };
+  showShopProfit: boolean;
+  shop: { name: string; ownerName: string | null; phone: string | null; address: string | null };
+  lines: CustomerLine[];
+  total: string;
+  shopProfit: string;
+  paid: string;
+  adjusted: string;
+  outstanding: string;
+  paymentStatus: PaymentStatus;
+  note: string | null;
+  currency: string;
+};
+
+/**
+ * The shop-facing invoice (SRS 4.9, 7.5). Selects ONLY what the shop may see:
+ * never buying price, batch cost, COGS, profit, batch, supplier or internal
+ * notes (FR-INV-04, SRS 5.3).
+ */
+export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | null> {
+  await verifySession();
+  if (!UUID_RE.test(id)) return null;
+  const [delivery, settings, { currency }] = await Promise.all([
+    prisma.delivery.findUnique({
+      where: { id },
+      select: {
+        invoiceNumber: true,
+        deliveryDate: true,
+        status: true,
+        shopNameSnapshot: true,
+        shopOwnerNameSnapshot: true,
+        shopPhoneSnapshot: true,
+        shopAddressSnapshot: true,
+        totalAmount: true,
+        shopPotentialProfit: true,
+        paidAmount: true,
+        adjustedAmount: true,
+        paymentStatus: true,
+        invoiceNote: true,
+        lines: {
+          orderBy: { lineNo: "asc" },
+          select: {
+            productId: true,
+            invoiceDisplayNameSnapshot: true,
+            productNameEnSnapshot: true,
+            unitNameSnapshot: true,
+            quantity: true,
+            distributorUnitPrice: true,
+            shopRetailUnitPrice: true,
+            lineTotal: true,
+            shopPotentialProfit: true,
+          },
+        },
+      },
+    }),
+    prisma.businessSettings.findUnique({
+      where: { id: 1 },
+      select: { businessName: true, addressLine: true, phone: true, email: true, registrationNo: true, invoiceFooterNote: true, logoUrl: true, showShopProfitOnInvoice: true },
+    }),
+    getBusinessContext(),
+  ]);
+  if (!delivery) return null;
+  return {
+    number: delivery.invoiceNumber,
+    date: fromDbDate(delivery.deliveryDate),
+    status: delivery.status,
+    business: {
+      name: settings?.businessName ?? "Retail Distribution",
+      address: settings?.addressLine ?? null,
+      phone: settings?.phone ?? null,
+      email: settings?.email ?? null,
+      registrationNo: settings?.registrationNo ?? null,
+      footerNote: settings?.invoiceFooterNote ?? null,
+      logoUrl: settings?.logoUrl ?? null,
+    },
+    showShopProfit: settings?.showShopProfitOnInvoice ?? true,
+    shop: { name: delivery.shopNameSnapshot, ownerName: delivery.shopOwnerNameSnapshot, phone: delivery.shopPhoneSnapshot, address: delivery.shopAddressSnapshot },
+    lines: delivery.lines.map((l) => ({
+      productId: l.productId,
+      displayName: l.invoiceDisplayNameSnapshot,
+      nameEn: l.productNameEnSnapshot,
+      unit: l.unitNameSnapshot,
+      quantity: l.quantity.toString(),
+      distributorPrice: l.distributorUnitPrice.toFixed(2),
+      retailPrice: l.shopRetailUnitPrice.toFixed(2),
+      lineTotal: l.lineTotal.toFixed(2),
+      shopProfit: l.shopPotentialProfit.toFixed(2),
+    })),
+    total: delivery.totalAmount.toFixed(2),
+    shopProfit: delivery.shopPotentialProfit.toFixed(2),
+    paid: delivery.paidAmount.toFixed(2),
+    adjusted: delivery.adjustedAmount.toFixed(2),
+    outstanding: delivery.status === "VOIDED" ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
+    paymentStatus: delivery.paymentStatus,
+    note: delivery.invoiceNote,
+    currency,
+  };
+}
+
+// ======================================================== shop history ===
+
+/** Recent deliveries for a shop page: invoice, date, products and quantities, total, payment. */
+export async function getShopDeliveryHistory(shopId: string, take = 10) {
+  await verifySession();
+  if (!UUID_RE.test(shopId)) return { rows: [], total: 0 };
+  const [deliveries, total] = await Promise.all([
+    prisma.delivery.findMany({
+      where: { shopId },
+      orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
+      take,
+      select: {
+        id: true,
+        invoiceNumber: true,
+        deliveryDate: true,
+        totalAmount: true,
+        paidAmount: true,
+        adjustedAmount: true,
+        paymentStatus: true,
+        status: true,
+        lines: { orderBy: { lineNo: "asc" }, select: { productId: true, productNameEnSnapshot: true, quantity: true, product: { select: { unit: { select: { symbol: true } } } } } },
+      },
+    }),
+    prisma.delivery.count({ where: { shopId } }),
+  ]);
+  const rows = deliveries.map((d) => {
+    const products = new Map<string, { name: string; quantity: Prisma.Decimal; unit: string }>();
+    for (const l of d.lines) {
+      const p = products.get(l.productId) ?? { name: l.productNameEnSnapshot, quantity: ZERO, unit: l.product.unit.symbol };
+      p.quantity = p.quantity.plus(l.quantity);
+      products.set(l.productId, p);
+    }
+    return {
+      id: d.id,
+      number: d.invoiceNumber,
+      date: fromDbDate(d.deliveryDate),
+      products: [...products.values()].map((p) => ({ name: p.name, quantity: p.quantity.toString(), unit: p.unit })),
+      total: d.totalAmount.toFixed(2),
+      outstanding: d.status === "VOIDED" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
+      paymentStatus: d.paymentStatus,
+      status: d.status,
+    };
+  });
+  return { rows, total };
+}
+
+/** Products that appear on at least one invoice (product filter on /invoices). */
+export async function listDeliveredProductOptions() {
+  await verifySession();
+  return prisma.product.findMany({
+    where: { deliveryLines: { some: {} } },
+    orderBy: { nameEn: "asc" },
+    take: 500,
+    select: { id: true, nameEn: true, sku: true },
+  });
+}

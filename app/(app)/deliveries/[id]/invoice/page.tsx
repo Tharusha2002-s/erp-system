@@ -1,0 +1,46 @@
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import { InvoiceDocument } from "@/components/deliveries/invoice-document";
+import { PrintButton } from "@/components/inventory/print-button";
+import { DetailSkeleton } from "@/components/page-parts";
+import { getCustomerInvoice } from "@/lib/deliveries/queries";
+
+export const metadata: Metadata = { title: "Invoice" };
+
+/**
+ * The shop's invoice / receipt, ready to print or save as PDF (FR-INV-05).
+ * Built ONLY from getCustomerInvoice(), which never reads costs or profit.
+ */
+export default function InvoicePage({ params }: PageProps<"/deliveries/[id]/invoice">) {
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+      <Suspense fallback={<DetailSkeleton />}>
+        <Invoice params={params} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function Invoice({ params }: { params: PageProps<"/deliveries/[id]/invoice">["params"] }) {
+  const { id } = await params;
+  const invoice = await getCustomerInvoice(id);
+  if (!invoice) notFound();
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <Link href={`/deliveries/${id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="size-4" aria-hidden />
+          Back to {invoice.number}
+        </Link>
+        <div className="flex items-center gap-3">
+          <p className="hidden text-xs text-muted-foreground sm:block">Shop copy: selling prices only, no costs.</p>
+          <PrintButton />
+        </div>
+      </div>
+      <InvoiceDocument invoice={invoice} />
+    </>
+  );
+}

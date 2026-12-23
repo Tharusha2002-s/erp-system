@@ -24,6 +24,7 @@ const NOTICES: Record<string, string> = {
   "purchase-updated": "Purchase saved.",
   "grn-created": "GRN confirmed. Accepted quantities were added to stock.",
   "adjustment-created": "Stock adjusted. The change was recorded in the batch's movement history.",
+  "delivery-created": "Delivery confirmed. Stock was taken from the chosen batches and the invoice is ready to print.",
   "grn-created-uncredited":
     "GRN confirmed. Part of the deduction for damaged/rejected or short goods exceeds what is still owed to the supplier; settle it with them (Payments stage).",
 };

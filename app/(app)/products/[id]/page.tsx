@@ -114,6 +114,9 @@ async function ProductDetail({ params }: { params: PageProps<"/products/[id]">["
               <Link href={`/inventory/products/${product.id}`} className="w-fit text-sm font-medium hover:underline">
                 Batches and stock movements →
               </Link>
+              <Link href={`/invoices?product=${product.id}`} className="w-fit text-sm font-medium hover:underline">
+                Delivery and invoice history →
+              </Link>
             </CardContent>
           </Card>
 

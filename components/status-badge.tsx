@@ -1,4 +1,4 @@
-import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, Clock, FilePen, PackageCheck, PackageMinus, PackageOpen, PackageX, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, Clock, FilePen, PackageCheck, PackageMinus, PackageOpen, PackageX, Truck, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 import { BATCH_STATE_LABEL, type BatchState, STOCK_STATUS_LABEL, type StockStatus } from "@/lib/inventory/rules";
@@ -46,6 +46,11 @@ export function RecordStatusBadge({ status }: { status: RecordStatus }) {
   ) : (
     <StatusBadge icon={CheckCircle2} tone="good" label="Completed" />
   );
+}
+
+/** Delivery lifecycle: a posted delivery is "Delivered"; a cancelled one "Voided". */
+export function DeliveryStatusBadge({ status }: { status: RecordStatus }) {
+  return status === "VOIDED" ? <StatusBadge icon={Ban} tone="neutral" label="Voided" /> : <StatusBadge icon={Truck} tone="good" label="Delivered" />;
 }
 
 export function StockLevelBadge({ outOfStock }: { outOfStock: boolean }) {
