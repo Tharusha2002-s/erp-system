@@ -15,9 +15,24 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 9 | Payments and finance: shop collections and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | 4.8, 4.10, 4.11, 7.6–7.8, 8.1–8.2 (finance) | Done |
 | 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile settings, Excel export | 4.9, 4.12, 6, App. D | Done (requested after Stage 9) |
 | 10 | **Reports & analytics: dashboard (KPIs, 9 charts), 14 report categories / 43 reports, period presets, per-report filters, CSV / Excel / print-PDF** | 4.13, 8.1–8.2 | **Done** |
-| 11 | Audit log views, remaining settings (numbering, units) | 4.1, 4.12 | Next (not started) |
-| 12 | Android APK (Capacitor) | 2.3 | Planned |
+| 11 | **Testing, security audit and performance: full audit, fixes, integrity checks, phone and Sinhala PDF sweeps ([report](STAGE-11-AUDIT-REPORT.md))** | 5, 6 | **Done** |
+| 12 | Android APK (Capacitor shell for the hosted site; native print, Bluetooth, share, downloads) | 2.3 | Next (not started) |
+| later | Audit log views, remaining settings (numbering, units) | 4.1, 4.12 | Planned |
 ---
+
+## Stage 11: Audit (implemented)
+
+Full audit of Stages 1–10 against code, database and tests; findings, fixes and remaining items are in [STAGE-11-AUDIT-REPORT.md](STAGE-11-AUDIT-REPORT.md).
+
+| Added | Purpose |
+|---|---|
+| `lib/integrity/checks.ts`, `scripts/integrity.ts` (`npm run db:integrity`) | 19 read-only reconciliation rules (stock, sales, receivables, purchases, cash) |
+| `tests/e2e/zz-integrity.spec.ts` | Runs last: owner's two-batch example, integrity over all suite data, reports vs SQL, every route on a phone, Sinhala PDFs, headers, open redirect |
+| `tests/unit/audit.test.ts` | Redirect sanitizer, calendar days, integrity-check safety |
+
+### Hand-off to Stage 12 (Android)
+
+See section 14 of the audit report: Capacitor shell loading the HTTPS site; native print, BLE printing (reuse `lib/printing/escpos.ts`), share and file downloads; larger touch targets; back-button handling.
 
 ## Stage 10: Reports & analytics (implemented)
 

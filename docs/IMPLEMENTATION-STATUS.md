@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-24
-**Current stage:** Stage 10 (Reports & analytics): **complete**. No database changes in this stage. Stage 11 has not been started.
+**Current stage:** Stage 11 (testing, security audit and performance): **complete** ([audit report](STAGE-11-AUDIT-REPORT.md)). No database changes. Stage 12 (Android) has not been started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -16,9 +16,32 @@
 | 9 | Payments and finance: shop payments and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | Done |
 | 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile, Excel export of all reports | Done |
 | 10 | Reports & analytics: dashboard with KPIs and charts, 14 report categories (43 reports), period presets and filters, CSV / Excel / print-PDF | **Done** |
-| 11+ | Audit views, remaining settings, Android APK | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 11 | Complete testing, security audit and performance review; fixes; integrity checks | **Done** |
+| 12+ | Android APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 11 summary: Testing, security audit and performance
+
+Full details: [STAGE-11-AUDIT-REPORT.md](STAGE-11-AUDIT-REPORT.md).
+
+| | |
+|---|---|
+| Findings | 14: 0 critical, 1 high, 4 medium, 9 low / informational |
+| Fixed | 6: open redirect after login (high); impossible dates accepted in 8 modules; missing CSP / HSTS; no ledger reconciliation (added 19 integrity checks); malformed "balance seen" value; Stage 10 date parser |
+| Needs owner approval | Trigram search indexes (migration); client-IP header on the chosen host; audit-logging report exports |
+| Remaining (low) | Prisma CLI advisories (tooling only); CSP without script restrictions (by design); direct-SQL e2e fixtures without ledger rows; 36 px touch targets (Stage 12) |
+| Database changes | None |
+| Secrets | None exposed (working tree and all 37 commits scanned) |
+| Tests | `tsc` and ESLint clean; unit **122/122**; e2e **153/153**; production build passes; `db:check` and `db:integrity` (19/19) on the live database |
+| Integrity | Over all e2e data, 0 application-created rows break any rule; reports equal SQL totals |
+| Android readiness | Layouts and all 66 routes fit a phone; Stage 12 needs native print, Bluetooth, share and download handling (report section 14) |
+
+### Code changed
+
+`lib/auth/constants.ts` (redirect), `lib/time.ts` + 9 query / validation files (calendar days), `next.config.ts` (headers), `lib/finance/shop-actions.ts` (balance-seen check), `lib/integrity/checks.ts`, `scripts/integrity.ts`, `package.json` (`db:integrity`), `tests/unit/audit.test.ts`, `tests/e2e/zz-integrity.spec.ts`.
 
 ---
 
