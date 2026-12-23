@@ -1,0 +1,209 @@
+/**
+ * Data integrity checks (Stage 11 audit). Each check is one read-only query
+ * that returns the rows BREAKING a rule, so an empty result means the rule
+ * holds. They recompute every cached quantity and amount from the underlying
+ * records (stock movements, GRN lines, allocations, cashbook entries).
+ *
+ * Table names are unqualified: the runner sets search_path to the schema to
+ * check. Run with `npm run db:integrity` (read-only transaction) or from the
+ * e2e suite (tests/e2e/zz-integrity.spec.ts) over everything the suite created.
+ */
+
+export type IntegrityCheck = { id: string; area: "stock" | "sales" | "receivables" | "purchases" | "cash"; rule: string; sql: string };
+
+/** Reductions still in force: not a reversal themselves and not reversed. */
+const ACTIVE_REDUCTIONS = `
+  SELECT a.id FROM shop_balance_adjustments a
+  WHERE a.direction = 'REDUCTION' AND a.type <> 'REVERSAL'
+    AND NOT EXISTS (SELECT 1 FROM shop_balance_adjustments r WHERE r.reversal_of_id = a.id)`;
+
+export const INTEGRITY_CHECKS: IntegrityCheck[] = [
+  // ------------------------------------------------------------------ stock
+  {
+    id: "S1",
+    area: "stock",
+    rule: "Each batch's remaining quantity equals the sum of its stock movements",
+    sql: `SELECT b.batch_number, b.remaining_quantity::text AS remaining, COALESCE(m.total, 0)::text AS ledger
+          FROM stock_batches b LEFT JOIN (SELECT batch_id, SUM(quantity_change) AS total FROM stock_movements GROUP BY batch_id) m ON m.batch_id = b.id
+          WHERE b.remaining_quantity <> COALESCE(m.total, 0)`,
+  },
+  {
+    id: "S2",
+    area: "stock",
+    rule: "A batch's received quantity equals the ACCEPTED quantity of its confirmed GRN lines (damaged and rejected never become stock)",
+    sql: `SELECT b.batch_number, b.initial_quantity::text AS initial, COALESCE(SUM(gl.quantity_accepted) FILTER (WHERE g.status = 'CONFIRMED'), 0)::text AS accepted
+          FROM stock_batches b LEFT JOIN grn_lines gl ON gl.batch_id = b.id LEFT JOIN goods_received_notes g ON g.id = gl.grn_id
+          GROUP BY b.id HAVING b.initial_quantity <> COALESCE(SUM(gl.quantity_accepted) FILTER (WHERE g.status = 'CONFIRMED'), 0)`,
+  },
+  {
+    id: "S3",
+    area: "stock",
+    rule: "GRN stock movements: a confirmed GRN line adds exactly its accepted quantity; a voided one adds it and takes it back; a draft moves nothing",
+    sql: `SELECT * FROM (
+            SELECT g.grn_number, gl.line_no, g.status::text AS status, gl.quantity_accepted AS accepted,
+                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'GRN_RECEIPT'), 0) AS received,
+                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'GRN_REVERSAL'), 0) AS reversed
+            FROM grn_lines gl JOIN goods_received_notes g ON g.id = gl.grn_id LEFT JOIN stock_movements m ON m.grn_line_id = gl.id
+            GROUP BY g.grn_number, gl.line_no, g.status, gl.quantity_accepted) x
+          WHERE (CASE status WHEN 'DRAFT' THEN received = 0 AND reversed = 0
+                             WHEN 'CONFIRMED' THEN received = accepted AND reversed = 0
+                             ELSE received = accepted AND reversed = -accepted END) IS NOT TRUE`,
+  },
+  {
+    id: "S4",
+    area: "stock",
+    rule: "Each delivery line takes its quantity from its own batch; a voided delivery returns it to that same batch",
+    sql: `SELECT * FROM (
+            SELECT d.invoice_number, l.line_no, d.status::text AS status, l.quantity,
+                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_OUT' AND m.batch_id = l.batch_id), 0) AS taken,
+                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_REVERSAL' AND m.batch_id = l.batch_id), 0) AS returned,
+                   COUNT(m.id) FILTER (WHERE m.batch_id <> l.batch_id) AS other_batch
+            FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id LEFT JOIN stock_movements m ON m.delivery_line_id = l.id
+            GROUP BY d.invoice_number, l.line_no, d.status, l.quantity) x
+          WHERE other_batch > 0 OR taken <> -quantity OR returned <> (CASE WHEN status = 'VOIDED' THEN quantity ELSE 0 END)`,
+  },
+  {
+    id: "S5",
+    area: "stock",
+    rule: "Movements and delivery lines belong to the same product as their batch",
+    sql: `SELECT 'movement' AS kind, m.id::text AS id FROM stock_movements m JOIN stock_batches b ON b.id = m.batch_id WHERE m.product_id <> b.product_id
+          UNION ALL
+          SELECT 'delivery line', l.id::text FROM delivery_lines l JOIN stock_batches b ON b.id = l.batch_id WHERE l.product_id <> b.product_id`,
+  },
+  // ------------------------------------------------------------------ sales
+  {
+    id: "D1",
+    area: "sales",
+    rule: "Invoice total, cost of goods and shop margin equal the sum of their lines",
+    sql: `SELECT d.invoice_number, d.total_amount::text AS total, SUM(l.line_total)::text AS lines_total, d.cogs_amount::text AS cogs, SUM(l.line_cost)::text AS lines_cost
+          FROM deliveries d JOIN delivery_lines l ON l.delivery_id = d.id GROUP BY d.id
+          HAVING d.total_amount <> SUM(l.line_total) OR d.cogs_amount <> SUM(l.line_cost) OR d.shop_potential_profit <> SUM(l.shop_potential_profit)`,
+  },
+  {
+    id: "D2",
+    area: "sales",
+    rule: "Each delivered line's cost snapshot is its batch's exact buying price (never an average)",
+    sql: `SELECT d.invoice_number, l.line_no, l.unit_cost_snapshot::text AS snapshot, b.unit_cost::text AS batch_cost
+          FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id JOIN stock_batches b ON b.id = l.batch_id
+          WHERE l.unit_cost_snapshot <> b.unit_cost`,
+  },
+  {
+    id: "D3",
+    area: "sales",
+    rule: "A voided invoice carries no payments or reductions",
+    sql: `SELECT invoice_number, paid_amount::text AS paid, adjusted_amount::text AS adjusted FROM deliveries WHERE status = 'VOIDED' AND (paid_amount <> 0 OR adjusted_amount <> 0)`,
+  },
+  // ------------------------------------------------------------ receivables
+  {
+    id: "R1",
+    area: "receivables",
+    rule: "An invoice's paid amount equals the allocations of its posted (not voided) shop payments",
+    sql: `SELECT d.invoice_number, d.paid_amount::text AS paid, COALESCE(SUM(a.amount) FILTER (WHERE p.status = 'POSTED'), 0)::text AS allocated
+          FROM deliveries d LEFT JOIN customer_payment_allocations a ON a.delivery_id = d.id LEFT JOIN customer_payments p ON p.id = a.payment_id
+          GROUP BY d.id HAVING d.paid_amount <> COALESCE(SUM(a.amount) FILTER (WHERE p.status = 'POSTED'), 0)`,
+  },
+  {
+    id: "R2",
+    area: "receivables",
+    rule: "An invoice's reduced amount equals the applications of balance reductions still in force (reversed ones excluded)",
+    sql: `SELECT d.invoice_number, d.adjusted_amount::text AS adjusted, COALESCE(SUM(x.amount) FILTER (WHERE x.adjustment_id IN (${ACTIVE_REDUCTIONS})), 0)::text AS applied
+          FROM deliveries d LEFT JOIN shop_adjustment_allocations x ON x.delivery_id = d.id
+          GROUP BY d.id HAVING d.adjusted_amount <> COALESCE(SUM(x.amount) FILTER (WHERE x.adjustment_id IN (${ACTIVE_REDUCTIONS})), 0)`,
+  },
+  {
+    id: "R3",
+    area: "receivables",
+    rule: "A balance increase's paid and reduced amounts equal its posted payments and the reductions in force applied to it",
+    sql: `SELECT i.adjustment_number, i.paid_amount::text AS paid, i.adjusted_amount::text AS adjusted,
+                 (SELECT COALESCE(SUM(a.amount), 0) FROM customer_payment_allocations a JOIN customer_payments p ON p.id = a.payment_id WHERE a.balance_adjustment_id = i.id AND p.status = 'POSTED')::text AS allocated,
+                 (SELECT COALESCE(SUM(x.amount), 0) FROM shop_adjustment_allocations x WHERE x.item_adjustment_id = i.id AND x.adjustment_id IN (${ACTIVE_REDUCTIONS}))::text AS applied
+          FROM shop_balance_adjustments i
+          WHERE i.direction = 'INCREASE' AND i.type <> 'REVERSAL'
+            AND (i.paid_amount <> (SELECT COALESCE(SUM(a.amount), 0) FROM customer_payment_allocations a JOIN customer_payments p ON p.id = a.payment_id WHERE a.balance_adjustment_id = i.id AND p.status = 'POSTED')
+              OR i.adjusted_amount <> (SELECT COALESCE(SUM(x.amount), 0) FROM shop_adjustment_allocations x WHERE x.item_adjustment_id = i.id AND x.adjustment_id IN (${ACTIVE_REDUCTIONS})))`,
+  },
+  {
+    id: "R4",
+    area: "receivables",
+    rule: "A posted shop payment is fully allocated to invoices or balance increases (no unallocated money)",
+    sql: `SELECT p.receipt_number, p.amount::text AS amount, COALESCE(SUM(a.amount), 0)::text AS allocated
+          FROM customer_payments p LEFT JOIN customer_payment_allocations a ON a.payment_id = p.id
+          WHERE p.status = 'POSTED' GROUP BY p.id HAVING p.amount <> COALESCE(SUM(a.amount), 0)`,
+  },
+  {
+    id: "R5",
+    area: "receivables",
+    rule: "A reduction in force was applied in full (its applications add up to its amount)",
+    sql: `SELECT a.adjustment_number, a.amount::text AS amount, COALESCE(SUM(x.amount), 0)::text AS applied
+          FROM shop_balance_adjustments a LEFT JOIN shop_adjustment_allocations x ON x.adjustment_id = a.id
+          WHERE a.id IN (${ACTIVE_REDUCTIONS}) GROUP BY a.id HAVING a.amount <> COALESCE(SUM(x.amount), 0)`,
+  },
+  // -------------------------------------------------------------- purchases
+  {
+    id: "P1",
+    area: "purchases",
+    rule: "A purchase total equals the sum of its lines",
+    sql: `SELECT p.purchase_number, p.total_amount::text AS total, COALESCE(SUM(l.line_total), 0)::text AS lines_total
+          FROM purchases p LEFT JOIN purchase_lines l ON l.purchase_id = p.id GROUP BY p.id HAVING p.total_amount <> COALESCE(SUM(l.line_total), 0)`,
+  },
+  {
+    id: "P2",
+    area: "purchases",
+    rule: "A purchase's paid amount equals its posted supplier payment allocations, and its credited amount its posted supplier credits",
+    sql: `SELECT p.purchase_number, p.paid_amount::text AS paid, p.adjusted_amount::text AS adjusted,
+                 (SELECT COALESCE(SUM(a.amount), 0) FROM supplier_payment_allocations a JOIN supplier_payments s ON s.id = a.supplier_payment_id WHERE a.purchase_id = p.id AND s.status = 'POSTED')::text AS allocated,
+                 (SELECT COALESCE(SUM(c.amount), 0) FROM purchase_adjustments c WHERE c.purchase_id = p.id AND c.status = 'POSTED')::text AS credits
+          FROM purchases p
+          WHERE p.paid_amount <> (SELECT COALESCE(SUM(a.amount), 0) FROM supplier_payment_allocations a JOIN supplier_payments s ON s.id = a.supplier_payment_id WHERE a.purchase_id = p.id AND s.status = 'POSTED')
+             OR p.adjusted_amount <> (SELECT COALESCE(SUM(c.amount), 0) FROM purchase_adjustments c WHERE c.purchase_id = p.id AND c.status = 'POSTED')`,
+  },
+  {
+    id: "P3",
+    area: "purchases",
+    rule: "A posted supplier payment is fully allocated to purchases",
+    sql: `SELECT s.payment_number, s.amount::text AS amount, COALESCE(SUM(a.amount), 0)::text AS allocated
+          FROM supplier_payments s LEFT JOIN supplier_payment_allocations a ON a.supplier_payment_id = s.id
+          WHERE s.status = 'POSTED' GROUP BY s.id HAVING s.amount <> COALESCE(SUM(a.amount), 0)`,
+  },
+  {
+    id: "P4",
+    area: "purchases",
+    rule: "A purchase line's received quantity equals what its confirmed GRN lines delivered",
+    sql: `SELECT p.purchase_number, l.line_no, l.received_quantity::text AS received, COALESCE(SUM(gl.quantity_received) FILTER (WHERE g.status = 'CONFIRMED'), 0)::text AS grn_received
+          FROM purchase_lines l JOIN purchases p ON p.id = l.purchase_id LEFT JOIN grn_lines gl ON gl.purchase_line_id = l.id LEFT JOIN goods_received_notes g ON g.id = gl.grn_id
+          GROUP BY p.purchase_number, l.id HAVING l.received_quantity <> COALESCE(SUM(gl.quantity_received) FILTER (WHERE g.status = 'CONFIRMED'), 0)`,
+  },
+  // ------------------------------------------------------------------- cash
+  {
+    id: "C1",
+    area: "cash",
+    rule: "Every shop payment, supplier payment and expense has exactly one cashbook entry of the same amount; a voided one is reversed exactly once, a posted one never",
+    sql: `SELECT * FROM (
+            SELECT 'shop payment' AS kind, p.receipt_number AS ref, p.status::text AS status, p.amount, COUNT(e.id) AS entries, COUNT(r.id) AS reversals, MIN(e.amount) AS entry_amount
+            FROM customer_payments p LEFT JOIN cashbook_entries e ON e.customer_payment_id = p.id LEFT JOIN cashbook_entries r ON r.reversal_of_id = e.id GROUP BY p.id
+            UNION ALL
+            SELECT 'supplier payment', s.payment_number, s.status::text, s.amount, COUNT(e.id), COUNT(r.id), MIN(e.amount)
+            FROM supplier_payments s LEFT JOIN cashbook_entries e ON e.supplier_payment_id = s.id LEFT JOIN cashbook_entries r ON r.reversal_of_id = e.id GROUP BY s.id
+            UNION ALL
+            SELECT 'expense', x.expense_number, x.status::text, x.amount, COUNT(e.id), COUNT(r.id), MIN(e.amount)
+            FROM expenses x LEFT JOIN cashbook_entries e ON e.expense_id = x.id LEFT JOIN cashbook_entries r ON r.reversal_of_id = e.id GROUP BY x.id) t
+          WHERE entries <> 1 OR entry_amount <> amount OR reversals <> (CASE WHEN status = 'VOIDED' THEN 1 ELSE 0 END)`,
+  },
+  {
+    id: "C2",
+    area: "cash",
+    rule: "A cashbook reversal moves the same amount in the opposite direction",
+    sql: `SELECT r.id::text AS reversal, o.direction::text AS original, r.direction::text AS reversed, o.amount::text AS amount, r.amount::text AS reversed_amount
+          FROM cashbook_entries r JOIN cashbook_entries o ON o.id = r.reversal_of_id
+          WHERE r.entry_type <> 'REVERSAL' OR r.amount <> o.amount OR r.direction = o.direction OR o.entry_type = 'REVERSAL'`,
+  },
+];
+
+export type IntegrityResult = { check: IntegrityCheck; violations: Record<string, unknown>[] };
+
+/** Runs every check with any `query(sql)` function (pg Client or similar). */
+export async function runIntegrityChecks(query: (sql: string) => Promise<{ rows: Record<string, unknown>[] }>): Promise<IntegrityResult[]> {
+  const results: IntegrityResult[] = [];
+  for (const check of INTEGRITY_CHECKS) results.push({ check, violations: (await query(check.sql)).rows });
+  return results;
+}
