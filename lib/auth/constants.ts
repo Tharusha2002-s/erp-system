@@ -29,12 +29,19 @@ export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
  * (prevents open redirects such as `?next=//evil.example`).
  */
 export function safeRedirectPath(value: unknown): string {
-  if (typeof value !== "string") return DEFAULT_AFTER_LOGIN_PATH;
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+  if (typeof value !== "string" || value.length > 2048) return DEFAULT_AFTER_LOGIN_PATH;
+  // Browsers drop tabs and line breaks from URLs, so "/\t/evil.example" would
+  // become "//evil.example": refuse control characters and backslashes outright.
+  if (!value.startsWith("/") || value.startsWith("//") || /[\u0000-\u001f\u007f\\]/.test(value)) {
     return DEFAULT_AFTER_LOGIN_PATH;
   }
-  if (value === LOGIN_PATH || value.startsWith(`${LOGIN_PATH}?`)) {
+  // Belt and braces: it must resolve to this same origin.
+  const base = "http://same-origin.invalid";
+  const url = new URL(value, base);
+  if (url.origin !== base) return DEFAULT_AFTER_LOGIN_PATH;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  if (path === LOGIN_PATH || path.startsWith(`${LOGIN_PATH}?`)) {
     return DEFAULT_AFTER_LOGIN_PATH;
   }
-  return value;
+  return path;
 }

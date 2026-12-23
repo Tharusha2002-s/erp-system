@@ -213,7 +213,7 @@ export async function createShopAdjustment(_prev: FinanceFormState, formData: Fo
         const a = parsed.value;
         // A form opened before another change is refused if the owner saw a different balance.
         const seen = String(formData.get("expectedBalance") ?? "");
-        if (seen && D(seen).toFixed(2) !== balance) {
+        if (seen && (!/^-?\d{1,12}(\.\d{1,2})?$/.test(seen) || D(seen).toFixed(2) !== balance)) {
           throw new FieldErrors({ amount: [`The balance changed to Rs. ${balance} while this form was open. Check the amount and save again.`] });
         }
 
