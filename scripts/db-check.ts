@@ -35,7 +35,7 @@ async function main() {
   const [{ count }] = await prisma.$queryRaw<{ count: number }[]>`
     select count(*)::int as count from information_schema.tables
     where table_schema = ${schema} and table_name <> '_prisma_migrations'`;
-  check("tables", count === 30, `${count} of 30 expected`);
+  check("tables", count === 32, `${count} of 32 expected`);
 
   const [units, series, owners] = await Promise.all([
     prisma.unit.count(),

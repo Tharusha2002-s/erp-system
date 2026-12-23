@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 9 (Payments and financial management) and the requested follow-up (thermal receipt printing, business profile, Excel export): **complete**, except that their additive migrations are waiting for approval to be applied to the live database.
+**Current stage:** Stage 9 (Payments and financial management) and the requested follow-up (thermal receipt printing, business profile, Excel export): **complete** (all migrations applied to the live database).
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -34,7 +34,7 @@ Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS
 
 ### Database changes
 
-Migration **`20261223230000_business_profile`** (additive, verified on a throwaway schema, used by the e2e runs, **awaiting approval for the live database**): `business_settings.signatory_name`, `signatory_title`, `receipt_paper_mm` (default 80, CHECK 58 or 80), CHECK business name not blank.
+Migration **`20261223230000_business_profile`** (additive, verified on a throwaway schema, used by the e2e runs, **applied to the live database** on 2026-12-23): `business_settings.signatory_name`, `signatory_title`, `receipt_paper_mm` (default 80, CHECK 58 or 80), CHECK business name not blank.
 
 ### Code
 
@@ -59,7 +59,6 @@ The 6 new tests (`tests/e2e/receipts.spec.ts`): business profile saved (and a bl
 
 ### Remaining
 
-- **Live migrations** (Stage 9 + business profile) still need your approval.
 - **Bluetooth** works with **BLE** ESC/POS printers in Chrome / Edge (Android, Windows, macOS). Safari/iOS and Firefox don't support Web Bluetooth; Classic-Bluetooth-only printers: use Print (printer installed) or Share image to the printer's app. In the future Android APK, Bluetooth needs a native plugin.
 - The exact model of your printer wasn't given; most 58/80 mm portable printers accept ESC/POS raster. If yours needs a different setting (e.g. smaller chunks or a cutter command), it's one line in `lib/printing/bluetooth.ts` / `escpos.ts`.
 
@@ -94,7 +93,7 @@ The 6 new tests (`tests/e2e/receipts.spec.ts`): business profile saved (and a bl
 
 ### Database changes
 
-Migrations **`20261223220000_payments_finance`** and **`20261223220100_payments_finance_series`**, additive only, verified on a throwaway schema (apply cleanly after the six existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Not yet applied to the live database:** held for your approval.
+Migrations **`20261223220000_payments_finance`** and **`20261223220100_payments_finance_series`**, additive only, verified on a throwaway schema (apply cleanly after the six existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Applied to the live database** on 2026-12-23 after approval (`db:check`: 9 migrations, 32 tables).
 
 | Change | Purpose |
 |---|---|
@@ -152,7 +151,6 @@ All Stage 2–8 tests still pass.
 
 ### Remaining work and known limitations
 
-- **Live database migrations:** `20261223220000_payments_finance` and `20261223220100_payments_finance_series` must be applied (`npx prisma migrate deploy`) before payments, adjustments and expenses can be saved on your own data. Held for your approval.
 - **No customer advances or credit balances:** a payment can't exceed what is outstanding and a reduction can't take a balance below zero (FR-PAY-08). An advance-payment feature would need approval.
 - **Reductions are applied oldest first** automatically; choosing specific invoices for a discount could be added.
 - **No bank / cash account split** in the cashbook (not in the SRS).
