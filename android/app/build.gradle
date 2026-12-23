@@ -1,0 +1,81 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+// Release signing: read from a keystore.properties file OUTSIDE the repository,
+// whose path scripts/android.ts passes in ANDROID_KEYSTORE_PROPERTIES.
+// (storeFile, storePassword, keyAlias, keyPassword). Never commit keys.
+def keystoreProperties = new Properties()
+def keystorePropertiesPath = System.getenv("ANDROID_KEYSTORE_PROPERTIES")
+if (keystorePropertiesPath != null && file(keystorePropertiesPath).exists()) {
+    file(keystorePropertiesPath).withInputStream { keystoreProperties.load(it) }
+}
+def hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
+
+android {
+    namespace = "lk.retaildistribution.inventory"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "lk.retaildistribution.inventory"
+        minSdkVersion rootProject.ext.minSdkVersion
+        // Bump BOTH for every release given to the phone(s): versionCode by 1
+        // (Android refuses to install a lower or equal code over an existing app).
+        versionCode 1
+        versionName "1.0.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (hasReleaseKey) {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // Signed with the owner's release key only (never the debug key);
+            // scripts/android.ts refuses to build a release when the key is missing.
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.release
+            }
+            debuggable = false
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

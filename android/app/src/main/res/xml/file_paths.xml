@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files the app may hand to other apps, and nothing else:
+     photos taken with the camera for a product image, and exports / receipt
+     images being shared. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="camera_photos" path="Pictures/" />
+    <cache-path name="shared_exports" path="exports/" />
+</paths>
