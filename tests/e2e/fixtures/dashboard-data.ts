@@ -83,10 +83,10 @@ export async function insertDashboardFixture(): Promise<void> {
     // Purchases, lines, batches
     const p1 = await insert("purchases", {
       purchase_number: "PUR-TEST-0001", supplier_id: supplier, purchase_date: P, total_amount: "5000.00",
-      paid_amount: "2000.00", payment_status: "PARTIALLY_PAID", created_by_id: owner, created_at: minutesAgo(60), updated_at: now,
+      paid_amount: "2000.00", payment_status: "PARTIALLY_PAID", status: "RECEIVED", created_by_id: owner, created_at: minutesAgo(60), updated_at: now,
     });
     const p1l = await insert("purchase_lines", {
-      purchase_id: p1, line_no: 1, product_id: soap, quantity: 24, unit_cost: "208.3333", recommended_unit_price: "230.00",
+      purchase_id: p1, line_no: 1, product_id: soap, quantity: 24, received_quantity: 24, unit_cost: "208.3333", recommended_unit_price: "230.00",
       line_total: "5000.00", product_name_en_snapshot: "Soap", product_name_si_snapshot: "සබන්", unit_name_snapshot: "Piece",
     });
     const soapBatch = await insert("stock_batches", {
@@ -95,10 +95,10 @@ export async function insertDashboardFixture(): Promise<void> {
     });
     const p2 = await insert("purchases", {
       purchase_number: "PUR-TEST-0002", supplier_id: supplier, purchase_date: T, total_amount: "1500.00",
-      payment_status: "UNPAID", created_by_id: owner, created_at: minutesAgo(30), updated_at: now,
+      payment_status: "UNPAID", status: "RECEIVED", created_by_id: owner, created_at: minutesAgo(30), updated_at: now,
     });
     const p2l = await insert("purchase_lines", {
-      purchase_id: p2, line_no: 1, product_id: rice, quantity: 10, unit_cost: "150.0000", recommended_unit_price: "180.00",
+      purchase_id: p2, line_no: 1, product_id: rice, quantity: 10, received_quantity: 10, unit_cost: "150.0000", recommended_unit_price: "180.00",
       line_total: "1500.00", product_name_en_snapshot: "Rice", product_name_si_snapshot: "සහල්", unit_name_snapshot: "Kilogram",
     });
     await insert("stock_batches", {

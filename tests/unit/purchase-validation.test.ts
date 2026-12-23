@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { validatePayment, validatePurchase } from "../../lib/purchases/validation";
+
+const SUPPLIER = "0190a000-0000-7000-8000-000000000001";
+const SOAP = "0190a000-0000-7000-8000-0000000000a1"; // pieces
+const RICE = "0190a000-0000-7000-8000-0000000000b2"; // kg
+const units: Record<string, boolean> = { [SOAP]: false, [RICE]: true };
+
+function form(fields: Record<string, string>, lines: unknown[]) {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  data.set("lines", JSON.stringify(lines));
+  return data;
+}
+const run = (fields: Record<string, string>, lines: unknown[]) =>
+  validatePurchase(form({ supplierId: SUPPLIER, purchaseDate: "2026-12-20", ...fields }, lines), {
+    today: "2026-12-23",
+    allowsDecimal: (id) => units[id],
+  });
+
+describe("validatePurchase", () => {
+  it("accepts a valid purchase and computes exact totals", () => {
+    const result = run({}, [
+      { productId: SOAP, quantity: "24", unitCost: "208.3333", recommendedUnitPrice: "230" },
+      { productId: RICE, quantity: "1.25", unitCost: "480", recommendedUnitPrice: "520.50" },
+    ]);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(
+      result.value.lines.map((l) => [l.quantity, l.unitCost, l.recommendedUnitPrice, l.lineTotal]),
+      [
+        ["24.000", "208.3333", "230.00", "5000.00"],
+        ["1.250", "480.0000", "520.50", "600.00"],
+      ],
+    );
+    assert.equal(result.value.total, "5600.00");
+  });
+
+  it("rejects zero, negative and non-numeric quantities and prices", () => {
+    const result = run({}, [
+      { productId: SOAP, quantity: "0", unitCost: "-5", recommendedUnitPrice: "abc" },
+      { productId: RICE, quantity: "-1", unitCost: "1e3", recommendedUnitPrice: "1.234" },
+    ]);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.errors["lines.0.quantity"][0], /more than 0/);
+    assert.ok(result.errors["lines.0.unitCost"]);
+    assert.ok(result.errors["lines.0.recommendedUnitPrice"]);
+    assert.ok(result.errors["lines.1.quantity"]);
+    assert.ok(result.errors["lines.1.unitCost"]);
+    assert.ok(result.errors["lines.1.recommendedUnitPrice"]);
+  });
+
+  it("allows a zero buying price (free-issue goods)", () => {
+    const result = run({}, [{ productId: SOAP, quantity: "5", unitCost: "0", recommendedUnitPrice: "0" }]);
+    assert.equal(result.ok, true);
+  });
+
+  it("enforces whole numbers for piece units and up to 3 decimals for kg", () => {
+    const result = run({}, [
+      { productId: SOAP, quantity: "1.5", unitCost: "10", recommendedUnitPrice: "12" },
+      { productId: RICE, quantity: "1.2345", unitCost: "10", recommendedUnitPrice: "12" },
+    ]);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.errors["lines.0.quantity"][0], /whole numbers/);
+    assert.ok(result.errors["lines.1.quantity"]);
+  });
+
+  it("rejects duplicate products, unknown products and an empty purchase", () => {
+    const dup = run({}, [
+      { productId: SOAP, quantity: "1", unitCost: "1", recommendedUnitPrice: "1" },
+      { productId: SOAP, quantity: "2", unitCost: "1", recommendedUnitPrice: "1" },
+    ]);
+    assert.equal(dup.ok, false);
+    if (!dup.ok) assert.match(dup.errors["lines.1.productId"][0], /already/);
+
+    const unknown = run({}, [{ productId: "0190a000-0000-7000-8000-0000000000ff", quantity: "1", unitCost: "1", recommendedUnitPrice: "1" }]);
+    assert.equal(unknown.ok, false);
+
+    const empty = run({}, []);
+    assert.equal(empty.ok, false);
+    if (!empty.ok) assert.match(empty.errors.lines[0], /at least one/);
+  });
+
+  it("rejects a missing supplier, future dates and malformed line data", () => {
+    const result = validatePurchase(form({ supplierId: "", purchaseDate: "2026-12-24" }, []), { today: "2026-12-23", allowsDecimal: () => true });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.ok(result.errors.supplierId);
+    assert.match(result.errors.purchaseDate[0], /future/);
+
+    const broken = new FormData();
+    broken.set("supplierId", SUPPLIER);
+    broken.set("purchaseDate", "2026-12-20");
+    broken.set("lines", "{not json");
+    const parsed = validatePurchase(broken, { today: "2026-12-23", allowsDecimal: () => true });
+    assert.equal(parsed.ok, false);
+  });
+});
+
+describe("validatePayment", () => {
+  const pay = (fields: Record<string, string>) => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries(fields)) data.set(key, value);
+    return validatePayment(data, "5000.00");
+  };
+
+  it("accepts 0 (credit) and partial or full payment", () => {
+    assert.deepEqual(pay({ amountPaid: "0" }), { ok: true, value: { amount: "0.00", method: null, reference: null } });
+    assert.equal(pay({ amountPaid: "2000", paymentMethod: "CASH" }).ok, true);
+    assert.equal(pay({ amountPaid: "5000.00", paymentMethod: "BANK_TRANSFER", paymentReference: "TRX-1" }).ok, true);
+  });
+
+  it("rejects overpayment, negative amounts and a missing method", () => {
+    assert.equal(pay({ amountPaid: "5000.01", paymentMethod: "CASH" }).ok, false);
+    assert.equal(pay({ amountPaid: "-1", paymentMethod: "CASH" }).ok, false);
+    assert.equal(pay({ amountPaid: "100" }).ok, false);
+    assert.equal(pay({ amountPaid: "100", paymentMethod: "BITCOIN" }).ok, false);
+  });
+});

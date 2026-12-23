@@ -1,15 +1,137 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 4 (Master data management): **complete**
+**Current stage:** Stage 5 (Purchase management): **complete**. Stage 6 (GRN) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Prisma + Neon setup, database schema design ([DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)) | Done |
 | 2 | Database implementation, owner authentication, app shell UI | Done |
 | 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | Done |
-| 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | **Done** |
-| 5+ | Purchases, GRN, inventory, deliveries, invoices, payments, expenses, reports, settings | Not started |
+| 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | Done |
+| 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | **Done** |
+| 6+ | GRN, inventory, deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+
+Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 5 summary: Purchase management
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Purchase list** | Reference (plus supplier bill number), supplier, date, items (lines and total quantity), **received / ordered** quantity, grand total, purchase status and payment status. Search by reference, supplier bill or supplier name; filters for supplier, status and **date range**; sorting (newest, oldest, largest total, reference); pagination (20 per page); card layout on phones. |
+| **Create purchase** | Server-generated reference (`PUR-2026-000001`); date (not in the future); **active** supplier; supplier invoice/reference; notes. **Product search** by English or Sinhala name or code, with the **last buying price suggested** (same supplier first). Several products, each once; quantity, net buying price per unit (4 dp) and recommended selling price; remove lines. **Live exact totals** (line totals, subtotal, grand total). **Save draft** or **Place order** (with optional "amount paid now", method and reference). |
+| **Purchase details** | Reference, status and payment badges, supplier card (linked), dates, created-by, notes. Lines with **name, Sinhala name and code snapshots**, ordered and received quantities, buying and recommended prices, line totals and batch number/state. Totals, paid, **outstanding payable**, payments list, related **GRN** section (empty until Stage 6), cancellation details. **Print** (app chrome hidden). |
+| **Edit** | **Draft:** everything. **Ordered with nothing received:** lines, prices, supplier and date (empty batches rebuilt; total can't drop below what's paid). **After any receipt:** only supplier reference and notes. **Cancelled:** read-only. |
+| **Status management** | DRAFT → ORDERED (place order) → PARTIALLY_RECEIVED → RECEIVED (set only by GRNs, from received quantities) and CANCELLED (with reason). Invalid transitions are refused on the server, with the reason shown in the UI. |
+| **Cancel** | Draft: immediate. Ordered: batches voided; the payment made when ordering is **voided** with a **cashbook reversal**. Refused once anything is received, or if a payment also covers other purchases. |
+| **Supplier integration** | Each purchase references an existing supplier (inactive suppliers can't be chosen for new orders). Supplier pages show purchase history with status badges, **View all purchases** (filtered list) and **New purchase** (supplier preselected). Payables count only ordered and received purchases, never drafts or cancelled ones. |
+| **Dashboard** | Purchases, payables and charts now count ordered and received purchases only. |
+
+### Business rules (all enforced on the server, most also in PostgreSQL)
+
+| Rule | Enforcement |
+|---|---|
+| Creating or ordering a purchase **never increases stock** | Batches are created with quantity 0 (`PENDING_RECEIPT`); stock is added only by GRNs (decision D1). **Tested**: product stock and dashboard stock value unchanged after ordering. |
+| Received can't exceed ordered | `purchase_lines.received_quantity` with DB CHECK `0 ≤ received ≤ quantity` (**tested**: the DB rejects 10.001 of 10). |
+| Not "fully received" before every line is complete | `deriveReceiptStatus()`: unit-tested, including "one line complete, another 0.001 short → still partial". |
+| Unique references | Atomic counter (`INSERT … ON CONFLICT … RETURNING`) plus a UNIQUE index (**tested**: two simultaneous saves get different references; a duplicate insert is rejected by the DB). |
+| Historical names and prices preserved | Line snapshots (**tested**: renaming a product leaves the purchase showing the original name and price). |
+| Valid quantities and prices | Quantity > 0 (3 dp; whole numbers for piece-type units); buying price ≥ 0 (4 dp; 0 allowed for free-issue goods); recommended price ≥ 0 (2 dp); one line per product; 1–100 lines; amount paid ≤ total; payment method required when paying. |
+| Drafts have no money | DB CHECK `purchases_draft_has_no_money`. |
+| Zero-total purchases | A purchase of free-issue goods only (Rs. 0) is "Paid" from the start (**tested**: order and cancel). |
+| Atomic operations | Save, place order, edit, cancel: one transaction each, with a row lock on the purchase. |
+| Audit | `purchase.create`, `create_and_order`, `update`, `update_and_order`, `order`, `cancel`, `update_details` in `audit_logs`. |
+
+**Discount:** not implemented, as the SRS defines none. The buying price is the **net** unit cost, so subtotal = grand total, and the form says so. See decision T20 in the technical decisions file.
+
+### Database changes
+
+Migration **`20261223095014_purchase_workflow`**, applied with `migrate deploy`; no data lost. Prisma's generated SQL would have dropped and re-created `purchases.status`, so it was **hand-edited** to convert the column in place with explicit value mapping. Before applying it, the migration was verified on a throwaway schema to produce exactly `schema.prisma` (empty diff).
+
+| Change | Purpose |
+|---|---|
+| New enum `purchase_status` (DRAFT, ORDERED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED); `purchases.status` converted (POSTED → ORDERED, VOIDED → CANCELLED), default DRAFT | Purchase lifecycle |
+| `purchase_lines.received_quantity NUMERIC(14,3) DEFAULT 0` | Maintained by GRNs (Stage 6) |
+| Index `purchases(status, purchase_date)` | List filters |
+| CHECK `purchases_cancel_fields` (replaces `purchases_void_fields`) | Cancellation reason, actor and time present exactly when CANCELLED |
+| CHECK `purchases_draft_has_no_money` | Drafts carry no payments or adjustments |
+| CHECK `purchase_lines_received_range` | 0 ≤ received ≤ ordered |
+
+The real database had no purchases when this was applied. All other data was untouched.
+
+### Server actions and queries
+
+| Module | Operations |
+|---|---|
+| `lib/purchases/actions.ts` (Server Actions, each session-checked) | `savePurchase` (create or edit; intent draft/order), `placeOrder` (draft → ordered with optional payment), `cancelPurchase(id, reason)`, `updatePurchaseDetails` (reference/notes), `searchPurchaseProducts` (picker) |
+| `lib/purchases/queries.ts` | `listPurchases`, `getPurchase`, `getPurchaseForEdit`, `getPurchaseFormOptions`, `getSupplierFilterOptions`, `getPurchaseFacts` |
+| `lib/purchases/posting.ts` (transaction helpers) | `createPendingBatches`, `deleteLinesAndPendingBatches`, `recordPaymentAtPurchase`, `voidPurchasePayments`, `paymentStatusFor`, `refreshReceiptStatus` (for Stage 6) |
+| `lib/purchases/rules.ts` (pure) | `canEditLines`, `canEditDetails`, `canPlaceOrder`, `canCancel`, `deriveReceiptStatus`, `COMMITTED_PURCHASE_STATUSES` |
+| `lib/purchases/validation.ts` (pure) | `validatePurchase`, `validatePayment` |
+| `lib/fixed-decimal.ts` (pure, browser and server) | BigInt fixed-point arithmetic for totals |
+| `lib/document-numbers.ts` | `nextDocumentNumber` (PURCHASE, BATCH, SUPPLIER_PAYMENT; reusable for GRN, invoices…) |
+
+### Pages and components
+
+- Pages: `/purchases`, `/purchases/new` (also `?supplier=`), `/purchases/[id]`, `/purchases/[id]/edit`
+- Purchase components: `components/purchases/`
+  - `purchase-form.tsx`: lines editor, live totals, payment, Save draft / Place order
+  - `product-picker.tsx`: combobox search with keyboard support
+  - `purchase-actions.tsx`: print, edit, cancel dialog with reason, place-order dialog with payment
+  - `purchase-details-form.tsx`: notes and reference only
+- Shared: `PurchaseStatusBadge`; `DateFilter` list control; the form hook now passes the clicked submit button (intent); print styles on the app shell
+- Updated: supplier detail (history links, status badges), dashboard and supplier queries (committed purchases only), success messages
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | **Pass** |
+| `npm run lint` | **Pass** |
+| `npm run build` | **Pass**: 29 page routes (4 new purchase routes), all partial prerender |
+| `npm run test:unit` (new) | **Pass: 25/25**: decimal arithmetic (rounding boundaries, large values, no float errors), purchase validation, workflow and receipt-status rules |
+| `npm run test:e2e` | **Pass: 73/73** (1 opt-in screenshot test skipped): 30 auth + 10 dashboard + 19 master data + **14 purchases**; a second full run with screenshots: **75/75** |
+
+What the 14 purchase tests (`tests/e2e/purchases.spec.ts`) cover:
+
+- **Create a draft:** English and Sinhala product search, suggested last price, exact totals (24 × 208.3333 = 5,000.00; 1.25 × 480 = 600.00), reference format; DB checked (DRAFT, line totals, **no batches**). The inactive supplier isn't offered.
+- **Server validation:** missing supplier and lines, quantity 0, negative and non-numeric prices, decimals for a piece unit, overpayment; nothing saved.
+- **Edit draft:** remove a line, add another, totals updated.
+- **Place order with a Rs. 2,000 payment:** status Ordered and Partially paid; **2 empty batches**, 1 allocation, cashbook OUT 2,000; **product stock and dashboard stock value unchanged**; payables increased by exactly the unpaid balance.
+- **Snapshots:** renaming the product doesn't change the purchase.
+- **Edit an order:** a total below the amount paid is rejected; a valid edit rebuilds the batches (new numbers) and stays Ordered.
+- **Received purchase:** partial receipt (simulated in SQL until Stage 6) shows "6 / 10" and Partially received; cancel is blocked; only notes and reference are editable; the DB rejects received > ordered.
+- **Cancel:** reason required; batches VOIDED, payment VOIDED, cashbook reversal; payables back to the original figure.
+- **Free-issue order:** Rs. 0 order placed (Paid) and cancelled.
+- **Search and filters:** reference, supplier bill, supplier, status, date range; clear-while-typing race.
+- **Pagination:** 25 purchases.
+- **Simultaneous saves:** two saves at the same moment get distinct references; a DB duplicate is rejected.
+- **Supplier integration:** history, "View all purchases" filter, "New purchase" preselects the supplier.
+- **Access and layout:** login required; no sideways scrolling on a phone.
+
+#### Problems found and fixed during Stage 5
+
+| Problem | Fix |
+|---|---|
+| Prisma's generated migration would **drop** `purchases.status` (data loss if rows existed). | Hand-written in-place conversion; verified to match the schema exactly. |
+| A purchase of only free goods (total Rs. 0) failed to save or cancel: the payment status must be "Paid" when nothing is owed. | Payment status is always computed from total, paid and adjusted amounts. |
+| **Product search closed unexpectedly** if you typed a new search within 150 ms of adding a product (a stale "close" timer from the previous blur). | Focusing the search box cancels any pending close. |
+| Pressing **Clear filters** while a typed search was still pending re-applied that search. | Any change to the search parameter cancels the pending debounced search. |
+| Ordering through "Save & place order" didn't re-check that the supplier and products were still active (the detail-page button did). | Both paths enforce it. |
+| TypeScript target ES2017 rejected BigInt literals. | Target ES2020 (type-checking only). |
+
+### Remaining work and known limitations
+
+- **Receiving goods** (GRN, Stage 6) is what moves purchases to Partially received / Received and adds stock. Hooks are ready: `received_quantity`, empty batches per line, `refreshReceiptStatus()`.
+- **Supplier payments after ordering** (paying the balance later, payments covering several purchases) and **supplier adjustments** are in the Payments stage. Until then, only the payment made when ordering exists, and it's reversed automatically on cancel.
+- **Short-closing** a line that will never be delivered is planned with GRNs (see [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md)).
+- **Discount** is not a separate field (enter net prices). It can be added as a line discount folded into unit cost if you want it.
+- **Print** is a browser print of the detail page; a branded purchase-order PDF isn't in the SRS.
+- `CLAUDE.md` doesn't exist in the repository; project guidance lives in `AGENTS.md` and these docs.
 
 ---
 
