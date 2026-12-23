@@ -145,6 +145,23 @@
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
   }
+  /* Touch screens (phones and tablets at the shop): finger-sized controls, at
+     least 44 px, so a tap can't land on the wrong batch, amount or button.
+     min-height only ever enlarges; mouse and desktop layouts are unchanged. */
+  @media (pointer: coarse) {
+    [data-slot="button"],
+    [data-slot="input"],
+    [data-slot="native-select"],
+    [data-slot="dropdown-menu-item"] {
+      min-height: 2.75rem;
+    }
+    [data-slot="button"][data-size^="icon"] {
+      min-width: 2.75rem;
+    }
+    [data-slot="textarea"] {
+      min-height: 5rem;
+    }
+  }
   html {
     @apply font-sans;
   }
