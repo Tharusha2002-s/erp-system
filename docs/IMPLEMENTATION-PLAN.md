@@ -11,13 +11,44 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 5 | Purchases | 4.5, 7.2 | Done |
 | 6 | GRN: receive goods into batches, discrepancies, print/PDF | 4.5 (GRN), 7.3, App. B | Done |
 | 7 | Inventory: batches, stock movements, adjustments, low stock, valuation and reports | 4.6, 8.1–8.2 (stock) | Done |
-| 8 | **Deliveries and shop invoices (manual batch selection, batch-level cost and profit, Sinhala invoice, void)** | 4.7, 4.9, 7.4–7.5, App. D | **Done** |
-| 9 | Payments: shop collections, supplier settlements, allocations, adjustments | 4.8, 4.10, 7.6–7.7 | Next |
-| 10 | Expenses and cashbook | 4.11, 7.8 | Planned |
-| 11 | Reports (PDF/Excel) and audit views | 4.12, 8.2 | Planned |
+| 8 | Deliveries and shop invoices (manual batch selection, batch-level cost and profit, Sinhala invoice, void) | 4.7, 4.9, 7.4–7.5, App. D | Done |
+| 9 | **Payments and finance: shop collections and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports** | 4.8, 4.10, 4.11, 7.6–7.8, 8.1–8.2 (finance) | **Done** |
+| 10 | Remaining reports (Excel export, sales/stock dashboards by period), audit log views | 4.12, 8.2 | Next |
+| 11 | Receipt layouts for the 58/80 mm printer (design to be supplied) | 4.9, App. D | Planned |
 | 12 | Settings (business profile, numbering, units), Android APK (Capacitor) | 4.1, 2.3 | Planned |
 
 ---
+
+## Stage 9: Payments and finance (implemented)
+
+```
+  Shop receivable items: POSTED invoices + balance INCREASES      (outstanding = amount − paid − adjusted)
+        ▲ payments (RCPT): parts per chosen item ── one money-in cashbook entry
+        ▲ REDUCTIONS (SBA: discount, write-off, correction): applied oldest first ── no cash
+  Shop outstanding = Σ items = invoices − payments + increases − reductions     (computed, never stored)
+  Supplier payable = ordered/received purchases − payments (SP) − GRN credits   ── one money-out entry per payment
+  Expenses (EXP) ── one money-out entry each              Manual cash: opening balance, owner in / out
+  Every void or reversal = a new linked record (payment VOIDED + cashbook reversal, REVERSAL adjustment)
+  Locks: shop row (or supplier row) first, then invoices, then batches
+  Profit: gross = sales − batch COGS; net = gross − discounts − bad debts − expenses (corrections excluded)
+```
+
+| Page | Purpose |
+|---|---|
+| `/payments` | Financial overview for a period: receivables, payables, profit, cash flow, expenses by category |
+| `/payments/receivables`, `/payments/shops/[id]`, `/statement` | Shop balances; shop account (open items, payments, adjustments, invoices); printable statement |
+| `/payments/collect`, `/payments/received`, `/[id]`, `/receipt` | Record a shop payment over chosen invoices; payment history; detail with void; printable receipt |
+| `/payments/adjustments`, `/new`, `/[id]`, `/note` | Balance adjustments (increase / reduce, reason, confirmation); detail with reversal; printable note |
+| `/payments/payables`, `/payments/suppliers/[id]`, `/pay-supplier`, `/supplier-payments`, `/[id]`, `/voucher` | Supplier balances and accounts; pay over chosen purchases; history; void; printable voucher |
+| `/payments/cashbook`, `/new` | Ledger with running balance and filters; manual opening balance / owner entries (reversible) |
+| `/expenses`, `/new`, `/[id]`, `/categories` | Expenses with filters and category totals; void; category management |
+| `/reports` | Profit and loss, gross profit, sales and collections, shop outstanding, statement, payments, adjustments, supplier outstanding and payments, purchases and payments, expenses, cashbook (printable) |
+
+### Hand-off to Stage 10
+
+- Balances: `shopBalances()` / `supplierBalances()` in `lib/finance/queries.ts`; profit and cash: `getFinanceOverview()` and `getFinanceReport()` in `lib/finance/reports.ts` (all from records).
+- Excel export can reuse the `ReportTable` shape (columns, rows with typed cells, totals).
+- Audit entries written so far: `payment.shop.*`, `payment.supplier.*`, `shop.balance.*`, `expense.*`, `cashbook.*` (plus earlier stages).
 
 ## Stage 8: Deliveries and shop invoices (implemented)
 

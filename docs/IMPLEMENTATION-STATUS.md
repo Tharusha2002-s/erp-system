@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 8 (Shop deliveries and invoices): **complete** (migration applied to the live database). Stage 9 (Payments) not started.
+**Current stage:** Stage 9 (Payments and financial management): **complete**, except that its additive migrations are waiting for approval to be applied to the live database. Stage 10 not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -12,10 +12,108 @@
 | 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | Done |
 | 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | Done |
 | 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | Done |
-| 8 | Deliveries and shop invoices: manual multi-batch selection, batch-level cost and profit, Sinhala invoice, void and correction | **Done** |
-| 9+ | Payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 8 | Deliveries and shop invoices: manual multi-batch selection, batch-level cost and profit, Sinhala invoice, void and correction | Done |
+| 9 | Payments and finance: shop payments and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | **Done** |
+| 10+ | Remaining reports (Excel), audit views, receipt printer layouts, settings, Android APK | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 9 summary: Payments and financial management
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Financial overview** (`/payments`) | Period filter (default this month). Shops owe (now), collected from shops (period, cash not sales), we owe suppliers (now), net profit (period). Shop receivables: total outstanding, unpaid / partially paid / fully paid invoices, collections, balance reductions and increases. Supplier payables: outstanding, unpaid and partially paid purchases, payments. Profit: sales, batch COGS, gross profit, discounts, bad debts, expenses, net profit. Cash flow from the cashbook. Expenses by category. |
+| **Shop balances** (`/payments/receivables`) | Every shop: invoiced, paid, increases, reductions, outstanding, open items, last payment; search, owing / fully-paid filter, sorting, pages; record payment and adjust actions. |
+| **Shop account** (`/payments/shops/[id]`) | Summary, outstanding invoices oldest first, payment history, adjustment history, all invoices with their balances; **printable statement** for any period (opening, every invoice / payment / adjustment with running balance, closing). |
+| **Record shop payment** (`/payments/collect`) | Choose the shop (owing shops first), tick one or more invoices or balance increases, amount per item, "apply amount oldest first", "pay everything", date, method (cash, bank transfer, card, cheque, other), reference, notes; live balance after; review and confirm. Partial and multiple payments per invoice. |
+| **Shop payments** (`/payments/received`) | History with search, shop, method, status and date filters; detail (what it paid, still due, shop balance); **void with reason**; printable **payment receipt** (no costs or profit). |
+| **Balance adjustments** (`/payments/adjustments`) | **Adjust outstanding balance** from the shop page, shop balances or shop account: reduce or increase; discount, bad-debt write-off, correction (either way), other; amount, date, mandatory reason, notes; preview of before → after and which invoices a reduction applies to; confirmation. History with filters; detail with balance before/after; **reverse** (once); printable credit/debit note. |
+| **Supplier balances and payments** (`/payments/payables`, `/payments/suppliers/[id]`, `/payments/pay-supplier`, `/payments/supplier-payments`) | Supplier-wise purchases, paid, credits, outstanding, last payment; supplier account; pay over one or more purchases (full or partial); history; void; printable **payment voucher**. Supplier page links to its account. |
+| **Expenses** (`/expenses`) | Record with category, description, amount, date, method, payee, reference, notes; list with search, category, method, status and date filters, total and per-category totals; void with reason. **Categories** page: add, activate/deactivate, "Add suggested categories". |
+| **Cashbook** (`/payments/cashbook`) | Every money-in / money-out entry with reference, type, related shop / supplier / category, method, running balance; filters; manual opening balance, owner contribution and owner drawing (reversible). |
+| **Reports** (`/reports`) | Profit and loss, gross profit (by product or shop), sales and collections, shop outstanding, shop statement, shop payments, balance adjustments, supplier outstanding, supplier payments, purchases and payments, expenses, cashbook; date, shop, supplier, method, adjustment type, category filters; print / PDF. |
+| **Elsewhere** | Shop pages: record payment, adjust balance, account link; balances everywhere (shops list, delivery form, dashboard) now include balance adjustments; delivery voids respect payments and reductions. |
+
+### Calculation rules
+
+- **Shop outstanding** = Σ invoice (total − paid − reductions applied) + Σ increase (amount − paid − reductions applied) = invoices − payments + increases − reductions. Computed from records on every read.
+- **Invoice status:** Paid when paid + reductions ≥ total, Partially paid when > 0, else Unpaid (database CHECK).
+- **Supplier outstanding** = ordered/received purchase totals − payments − GRN credits.
+- **Gross profit** = Σ line totals − Σ line cost snapshots (batch buying prices) of POSTED deliveries in the period.
+- **Net profit** = gross profit − discounts − bad debts written off − operating expenses. Corrections are shown, not counted. Supplier payments and collections are cash, not profit.
+- **Cash** = cashbook only: shop payments in; supplier payments and expenses out; reversals opposite. Adjustments, invoices, purchases and GRNs never create cash entries.
+
+### Database changes
+
+Migrations **`20261223220000_payments_finance`** and **`20261223220100_payments_finance_series`**, additive only, verified on a throwaway schema (apply cleanly after the six existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Not yet applied to the live database:** held for your approval.
+
+| Change | Purpose |
+|---|---|
+| New table `shop_balance_adjustments` (+ enums `shop_adjustment_type`, `balance_direction`) | Manual increases / reductions with SBA number, type, direction, amount, balance before/after, reason, notes, reversal link, request id; an increase carries paid/adjusted caches as a receivable item |
+| New table `shop_adjustment_allocations` (append-only) | How each reduction was applied to invoices or increases |
+| `customer_payment_allocations.balance_adjustment_id` (+ `delivery_id` now optional, CHECK exactly one) | Payments can settle balance increases as well as invoices |
+| `request_id UUID UNIQUE` on `customer_payments`, `supplier_payments`, `expenses`, `cashbook_entries` | A resubmitted form records once |
+| `expenses.notes`; CHECK payee not blank | Expense notes |
+| CHECKs and trigger `guard_shop_adjustment_change` | Balance before/after consistent and never negative; discounts and write-offs only reduce; reversal links; adjustments never deleted or rewritten |
+| `document_type` value `SHOP_ADJUSTMENT` + series `SBA` | Adjustment numbers `SBA-YYYY-NNNNNN` |
+
+`db:check` now expects 9 numbering series. Payments, allocations, supplier payments, expenses and the cashbook use the approved Stage 1 tables. Nothing was removed or rewritten.
+
+### Server code
+
+| Module | Purpose |
+|---|---|
+| `lib/finance/shop-actions.ts` | `createShopPayment`, `voidShopPayment`, `createShopAdjustment`, `reverseShopAdjustment` (shop row locked, audited) |
+| `lib/finance/other-actions.ts` | Supplier payments and voids, expenses and voids, expense categories, manual cashbook entries and reversals |
+| `lib/finance/posting.ts` | Locks, open items, item cache updates, cashbook entries and reversals |
+| `lib/finance/queries.ts`, `reports.ts` | Balances, accounts, statements, lists, cashbook with running balance, overview, 12 reports |
+| `lib/finance/rules.ts`, `validation.ts` (pure) | Statuses, oldest-first allocation, statement, profit classification; payment, adjustment, expense and cashbook validation |
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | **Pass** |
+| `npm run build` | **Pass** |
+| `npm run test:unit` | **Pass: 93/93** (14 new: statuses, oldest-first reductions, statement balances, profit and loss, payment and adjustment validation, expenses and cashbook) |
+| `npm run test:e2e` | **Pass: 129/129** in a full run (18 new finance tests); the finance spec also passes with screenshots on |
+
+What the 18 finance tests (`tests/e2e/settlements.spec.ts`) cover against real PostgreSQL:
+
+1. **Shop balances** from invoices; account page with open items oldest first.
+2. **Partial payments:** Rs. 4,000 then Rs. 3,000 on a Rs. 10,000 invoice; both kept; status Partially paid; Rs. 3,000 due; two cashbook entries.
+3. **One payment over two invoices** (apply oldest first): both invoices Paid, the third untouched, **one** cashbook entry; printable receipt with amounts and balance due, no internal data; PDF.
+4. **Overpayment refused** in the form and on the server (request tampered in transit).
+5. **Resubmitted payment** recorded once.
+6. **Discount** 4,000 → 3,000 applied to the oldest open invoice; **no cash entry**; invoice total unchanged.
+7. **Increase** 3,000 → 3,500 (payable like an invoice, then paid), **bad-debt write-off** → 2,800; every adjustment's type, direction, before and after checked; reduction below zero refused.
+8. **Reversal:** two people reverse at once, one succeeds; the reduction is undone on the same invoice; the original stays; a paid increase can't be reversed.
+9. **Statement:** every invoice, payment and adjustment with running balance to the correct closing balance.
+10. **Delivery void blocked** while a reduction is applied to its invoice.
+11. **Concurrent payment and adjustment** on the same shop: exactly one succeeds; balances stay valid.
+12. **Payment void:** invoice outstanding again, cashbook reversal, once.
+13. **Supplier payments:** partial, full, over two purchases; statuses; voucher; one money-out entry each.
+14. **Supplier payment void** once; supplier page history.
+15. **Expenses:** suggested categories, two expenses, void, filters, totals.
+16. **Cashbook:** opening balance; totals and running balance equal SQL; one entry per payment, no duplicates.
+17. **Overview and reports equal SQL:** sales, COGS, gross and net profit, discounts, bad debts, expenses, collections, receivables; profit and loss, shop outstanding, adjustments, gross profit and statement reports.
+18. **Login and phone layout** for the finance pages.
+
+All Stage 2–8 tests still pass.
+
+### Remaining work and known limitations
+
+- **Live database migrations:** `20261223220000_payments_finance` and `20261223220100_payments_finance_series` must be applied (`npx prisma migrate deploy`) before payments, adjustments and expenses can be saved on your own data. Held for your approval.
+- **No customer advances or credit balances:** a payment can't exceed what is outstanding and a reduction can't take a balance below zero (FR-PAY-08). An advance-payment feature would need approval.
+- **Reductions are applied oldest first** automatically; choosing specific invoices for a discount could be added.
+- **No bank / cash account split** in the cashbook (not in the SRS).
+- **Excel export** of reports and the **58 / 80 mm receipt layouts** (design to be supplied) are later stages; print / PDF works now.
+- **Business details on receipts** still come from Settings (no edit screen until a later stage).
+- One full run hit a transient "connection terminated" from the Neon connection pool between this machine and the database; it passed on re-run and in the full suite. Worth watching if it recurs in production.
 
 ---
 

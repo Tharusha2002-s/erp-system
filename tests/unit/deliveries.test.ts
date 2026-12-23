@@ -253,6 +253,6 @@ describe("void rule", () => {
     assert.equal(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 0 }), null);
     assert.match(deliveryVoidBlock({ status: "VOIDED", sharedPayments: [], adjustments: 0 })!, /already been voided/);
     assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: ["RCPT-2026-000004"], adjustments: 0 })!, /RCPT-2026-000004 also covers other invoices/);
-    assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 1 })!, /adjustments/);
+    assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 1 })!, /balance reduction/);
   });
 });
