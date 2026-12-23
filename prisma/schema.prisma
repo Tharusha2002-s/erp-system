@@ -1,6 +1,6 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
-// Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow).
+// Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -449,7 +449,8 @@ model PurchaseLine {
   lineNo                Int     @map("line_no")
   productId             String  @map("product_id") @db.Uuid
   quantity              Decimal @db.Decimal(14, 3) /// ordered quantity
-  receivedQuantity      Decimal @default(0) @map("received_quantity") @db.Decimal(14, 3) /// physically received via confirmed GRNs (CHECK <= quantity)
+  receivedQuantity      Decimal @default(0) @map("received_quantity") @db.Decimal(14, 3) /// physically received via confirmed GRNs
+  closedQuantity        Decimal @default(0) @map("closed_quantity") @db.Decimal(14, 3) /// shortfall closed as "will not be delivered" (CHECK received + closed <= quantity)
   unitCost              Decimal @map("unit_cost") @db.Decimal(14, 4) /// batch buying price
   recommendedUnitPrice  Decimal @map("recommended_unit_price") @db.Decimal(14, 2)
   lineTotal             Decimal @map("line_total") @db.Decimal(14, 2) /// round(quantity x unit_cost, 2)
@@ -503,20 +504,22 @@ model StockBatch {
 /// Goods Received Note - internal receiving record (not an invoice or proof
 /// of payment). Confirming it moves accepted quantities into the batches.
 model GoodsReceivedNote {
-  id           String    @id @default(uuid(7)) @db.Uuid
-  grnNumber    String?   @unique @map("grn_number") /// assigned on confirmation
-  purchaseId   String    @map("purchase_id") @db.Uuid
-  supplierId   String    @map("supplier_id") @db.Uuid
-  receivedAt   DateTime  @map("received_at") @db.Timestamptz(6)
-  receivedById String    @map("received_by_id") @db.Uuid
-  status       GrnStatus @default(DRAFT)
-  notes        String?
-  confirmedAt  DateTime? @map("confirmed_at") @db.Timestamptz(6)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  voidedAt     DateTime? @map("voided_at") @db.Timestamptz(6)
-  voidedById   String?   @map("voided_by_id") @db.Uuid
-  voidReason   String?   @map("void_reason")
+  id                String    @id @default(uuid(7)) @db.Uuid
+  grnNumber         String?   @unique @map("grn_number") /// assigned on confirmation
+  purchaseId        String    @map("purchase_id") @db.Uuid
+  supplierId        String    @map("supplier_id") @db.Uuid
+  receivedAt        DateTime  @map("received_at") @db.Timestamptz(6)
+  receivedById      String    @map("received_by_id") @db.Uuid
+  status            GrnStatus @default(DRAFT)
+  deliveryReference String?   @map("delivery_reference") /// supplier delivery note / invoice number
+  requestId         String?   @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't receive twice
+  notes             String?
+  confirmedAt       DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt          DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidedById        String?   @map("voided_by_id") @db.Uuid
+  voidReason        String?   @map("void_reason")
 
   purchase            Purchase             @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
   supplier            Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
@@ -528,6 +531,7 @@ model GoodsReceivedNote {
   @@index([purchaseId])
   @@index([supplierId, receivedAt])
   @@index([status])
+  @@index([receivedAt])
   @@map("goods_received_notes")
 }
 
@@ -550,6 +554,9 @@ model GrnLine {
   quantityRejected      Decimal @default(0) @map("quantity_rejected") @db.Decimal(14, 3)
   quantityDamaged       Decimal @default(0) @map("quantity_damaged") @db.Decimal(14, 3)
   quantityShort         Decimal @default(0) @map("quantity_short") @db.Decimal(14, 3)
+  closesLine            Boolean @default(false) @map("closes_line") /// shortfall will not be delivered
+  unitCost              Decimal @map("unit_cost") @db.Decimal(14, 4) /// batch buying price at receipt
+  acceptedValue         Decimal @map("accepted_value") @db.Decimal(14, 2) /// round(accepted x unit_cost, 2)
   discrepancyNote       String? @map("discrepancy_note")
 
   grn            GoodsReceivedNote @relation(fields: [grnId], references: [id], onDelete: Restrict)
