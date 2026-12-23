@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { ProductRecordActions } from "@/components/products/product-record-actions";
@@ -110,6 +111,9 @@ async function ProductDetail({ params }: { params: PageProps<"/products/[id]">["
                 {product.activeBatches} batch{product.activeBatches === 1 ? "" : "es"} with stock · minimum {formatQuantity(product.minimumStock)}{" "}
                 {product.unit.symbol}
               </p>
+              <Link href={`/inventory/products/${product.id}`} className="w-fit text-sm font-medium hover:underline">
+                Batches and stock movements →
+              </Link>
             </CardContent>
           </Card>
 

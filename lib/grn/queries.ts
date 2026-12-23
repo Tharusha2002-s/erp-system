@@ -4,6 +4,7 @@ import { verifySession } from "@/lib/auth/dal";
 import { getBusinessContext } from "@/lib/business-context";
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { GrnStatus } from "@/lib/generated/prisma/enums";
+import { grnLineVoidable } from "@/lib/inventory/rules";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, fromDbDate, utcToZonedLocal, zonedDayRange } from "@/lib/time";
@@ -119,7 +120,7 @@ export async function getGrn(id: string) {
         orderBy: { lineNo: "asc" },
         include: {
           purchaseLine: { select: { quantity: true } },
-          batch: { select: { batchNumber: true, remainingQuantity: true } },
+          batch: { select: { id: true, batchNumber: true, remainingQuantity: true, initialQuantity: true } },
           product: { select: { unit: { select: { symbol: true } } } },
         },
       },
@@ -139,8 +140,10 @@ export async function getGrn(id: string) {
     }),
     { received: ZERO, accepted: ZERO, damaged: ZERO, rejected: ZERO, acceptedValue: ZERO },
   );
-  // Voiding needs the accepted stock still to be in its batches.
-  const blockingBatches = grn.lines.filter((l) => l.quantityAccepted.greaterThan(0) && l.batch.remainingQuantity.lessThan(l.quantityAccepted)).map((l) => l.batch.batchNumber);
+  // Voiding needs the accepted stock still to be in its batches, unchanged by later stock movements.
+  const blockingBatches = grn.lines
+    .filter((l) => !grnLineVoidable({ accepted: l.quantityAccepted.toString(), remaining: l.batch.remainingQuantity.toString(), initial: l.batch.initialQuantity.toString() }))
+    .map((l) => l.batch.batchNumber);
 
   return {
     id: grn.id,

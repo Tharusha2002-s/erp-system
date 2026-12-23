@@ -1,6 +1,7 @@
-import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, FilePen, PackageCheck, PackageOpen, PackageX, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, Clock, FilePen, PackageCheck, PackageMinus, PackageOpen, PackageX, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import { BATCH_STATE_LABEL, type BatchState, STOCK_STATUS_LABEL, type StockStatus } from "@/lib/inventory/rules";
 
 type Tone = "good" | "warning" | "critical" | "neutral";
 
@@ -83,4 +84,25 @@ const GRN: Record<GrnStatus, { icon: LucideIcon; tone: Tone; label: string }> = 
 
 export function GrnStatusBadge({ status }: { status: GrnStatus }) {
   return <StatusBadge {...GRN[status]} />;
+}
+
+const STOCK: Record<StockStatus, { icon: LucideIcon; tone: Tone }> = {
+  IN_STOCK: { icon: CheckCircle2, tone: "good" },
+  LOW_STOCK: { icon: CircleX, tone: "warning" },
+  OUT_OF_STOCK: { icon: PackageX, tone: "critical" },
+};
+
+export function StockStatusBadge({ status }: { status: StockStatus }) {
+  return <StatusBadge {...STOCK[status]} label={STOCK_STATUS_LABEL[status]} />;
+}
+
+const BATCH: Record<BatchState, { icon: LucideIcon; tone: Tone }> = {
+  PENDING: { icon: Clock, tone: "neutral" },
+  IN_STOCK: { icon: PackageCheck, tone: "good" },
+  DEPLETED: { icon: PackageMinus, tone: "neutral" },
+  VOIDED: { icon: Ban, tone: "neutral" },
+};
+
+export function BatchStateBadge({ state }: { state: BatchState }) {
+  return <StatusBadge {...BATCH[state]} label={BATCH_STATE_LABEL[state]} />;
 }

@@ -6,10 +6,11 @@ import { ClearFilters, FilterSelect, SearchInput, SortSelect } from "@/component
 import { ListCard, ListEmpty, Pagination, SortableHead } from "@/components/list/list-parts";
 import { ListSkeleton, PageIntro, ProductsSubNav } from "@/components/page-parts";
 import { ProductImage } from "@/components/products/product-image";
-import { ActiveBadge, StockLevelBadge } from "@/components/status-badge";
+import { ActiveBadge, StockStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatQuantity } from "@/lib/format";
+import { stockStatusOf } from "@/lib/inventory/rules";
 import { PAGE_SIZE } from "@/lib/list-params";
 import { getCategoryFilterOptions, listProducts, parseProductListParams, type ProductRow } from "@/lib/master-data/products";
 
@@ -38,14 +39,14 @@ export default function ProductsPage({ searchParams }: PageProps<"/products">) {
 }
 
 function StockCell({ row }: { row: ProductRow }) {
-  const available = Number(row.available);
-  const low = row.isActive && available <= Number(row.minimumStock);
+  // Same rule as the inventory pages; inactive products never raise alerts.
+  const status = stockStatusOf(row.available, row.minimumStock);
   return (
     <div className="flex flex-col items-end gap-1">
       <span className="tabular-nums">
         {formatQuantity(row.available)} {row.unit}
       </span>
-      {low && <StockLevelBadge outOfStock={available <= 0} />}
+      {row.isActive && status !== "IN_STOCK" && <StockStatusBadge status={status} />}
     </div>
   );
 }

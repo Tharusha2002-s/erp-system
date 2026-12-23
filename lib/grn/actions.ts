@@ -11,6 +11,7 @@ import { sqlTable } from "@/lib/db/sql";
 import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { PurchaseAdjustmentType } from "@/lib/generated/prisma/enums";
+import { grnLineVoidable } from "@/lib/inventory/rules";
 import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
 import { PurchaseRuleError, paymentStatusFor, refreshReceiptStatus } from "@/lib/purchases/posting";
@@ -363,9 +364,9 @@ export async function voidGrn(id: string, reasonInput: string): Promise<ActionRe
           if (line.quantityAccepted.greaterThan(0)) {
             await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ${line.batchId}::uuid FOR UPDATE`;
             const batch = await tx.stockBatch.findUniqueOrThrow({ where: { id: line.batchId }, select: { batchNumber: true, remainingQuantity: true, initialQuantity: true } });
-            if (batch.remainingQuantity.lessThan(line.quantityAccepted)) {
+            if (!grnLineVoidable({ accepted: line.quantityAccepted.toString(), remaining: batch.remainingQuantity.toString(), initial: batch.initialQuantity.toString() })) {
               throw new PurchaseRuleError(
-                `Some stock from batch ${batch.batchNumber} has already been delivered or adjusted, so this GRN can't be voided. Reverse those transactions first.`,
+                `Stock in batch ${batch.batchNumber} has been delivered or adjusted since this GRN, so it can't be voided. Reverse those stock changes first.`,
               );
             }
             const initial = batch.initialQuantity.minus(line.quantityAccepted);

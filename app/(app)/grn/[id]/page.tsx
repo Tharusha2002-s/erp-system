@@ -52,7 +52,7 @@ async function GrnDetail({ params }: { params: PageProps<"/grn/[id]">["params"] 
               number={grn.number}
               canVoid={confirmed && !blocked}
               voidBlockedReason={
-                blocked ? `Stock from batch ${grn.voidBlockedBy.join(", ")} has already been used, so this GRN can't be voided until that is reversed.` : null
+                blocked ? `Stock in batch ${grn.voidBlockedBy.join(", ")} has been delivered or adjusted since this GRN, so it can't be voided until those stock changes are reversed.` : null
               }
             />
           }

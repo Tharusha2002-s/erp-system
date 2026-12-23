@@ -94,9 +94,10 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
   ] = await Promise.all([
     prisma.product.count({ where: { isActive: true } }),
     prisma.product.count({ where: { isActive: false } }),
-    // FR-STK-07: remaining quantity x batch buying price, rounded once.
+    // FR-STK-07: remaining quantity x batch buying price, rounded per batch
+    // (as on the inventory pages and reports, so every total agrees to the cent).
     prisma.$queryRaw<{ value: DecimalValue | null; batches: number }[]>`
-      SELECT ROUND(SUM(remaining_quantity * unit_cost), 2) AS value,
+      SELECT SUM(ROUND(remaining_quantity * unit_cost, 2)) AS value,
              COUNT(*)::int AS batches
       FROM ${sqlTable("stock_batches")}
       WHERE status = 'ACTIVE' AND remaining_quantity > 0`,
