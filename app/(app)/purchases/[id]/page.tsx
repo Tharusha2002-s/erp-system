@@ -6,14 +6,14 @@ import { Ban, ClipboardCheck } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { PurchaseActions } from "@/components/purchases/purchase-actions";
-import { PaymentStatusBadge, PurchaseStatusBadge, RecordStatusBadge } from "@/components/status-badge";
+import { GrnStatusBadge, PaymentStatusBadge, PurchaseStatusBadge, RecordStatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
 import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { isUuid } from "@/lib/master-data/validation";
 import { getPurchase } from "@/lib/purchases/queries";
-import { canCancel, canEditDetails, canEditLines, canPlaceOrder } from "@/lib/purchases/rules";
+import { canCancel, canEditDetails, canEditLines, canPlaceOrder, canReceive } from "@/lib/purchases/rules";
 
 export const metadata: Metadata = { title: "Purchase" };
 
@@ -67,6 +67,7 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
             edit={edit}
             placeOrder={canPlaceOrder(purchase.facts)}
             cancel={canCancel(purchase.facts)}
+            receive={canReceive(purchase.facts)}
           />
         }
       />
@@ -173,6 +174,9 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap tabular-nums">
                       {formatQuantity(line.receivedQuantity)} {line.unitSymbol}
+                      {Number(line.closedQuantity) > 0 && (
+                        <span className="block text-xs text-muted-foreground">{formatQuantity(line.closedQuantity)} closed short</span>
+                      )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatUnitPrice(line.unitCost)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatUnitPrice(line.recommendedUnitPrice)}</TableCell>
@@ -264,18 +268,21 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
                     ? "Place the order first. Goods are then received with a GRN."
                     : purchase.status === "CANCELLED"
                       ? "This purchase was cancelled."
-                      : "Receive goods for this order with a GRN (GRN module, next stage)."
+                      : "Use “Receive goods” when the delivery arrives."
                 }
                 compact
               />
             ) : (
               <ul className="divide-y" data-testid="purchase-grns">
                 {purchase.grns.map((grn) => (
-                  <li key={grn.id} className="flex items-center justify-between py-2.5 text-sm first:pt-0 last:pb-0">
-                    <span className="font-medium">{grn.number ?? "Draft GRN"}</span>
-                    <span className="text-muted-foreground">
-                      {formatDateTime(grn.receivedAt)} · {grn.status.toLowerCase()}
+                  <li key={grn.id} className="flex items-center justify-between gap-3 py-2.5 text-sm first:pt-0 last:pb-0">
+                    <span className="flex flex-col">
+                      <Link href={`/grn/${grn.id}`} className="font-medium hover:underline">
+                        {grn.number ?? "Draft GRN"}
+                      </Link>
+                      <span className="text-xs text-muted-foreground">{formatDateTime(grn.receivedAt)}</span>
                     </span>
+                    <GrnStatusBadge status={grn.status} />
                   </li>
                 ))}
               </ul>

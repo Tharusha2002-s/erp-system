@@ -49,3 +49,49 @@ export function toDbDate(day: string): Date {
 export function fromDbDate(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
+
+/** Minutes the zone is ahead of UTC at a given instant (Asia/Colombo: +330). */
+function zoneOffsetMinutes(timeZone: string, at: Date): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return Math.round((asUtc - at.getTime()) / 60000);
+}
+
+/** "2026-12-23T14:30" (wall clock in `timeZone`) -> UTC Date, or null if malformed. */
+export function zonedLocalToUtc(local: string, timeZone: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  if (!match) return null;
+  const [, y, mo, d, h, mi] = match.map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  if (Number.isNaN(guess)) return null;
+  const check = new Date(guess);
+  if (check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null; // e.g. 31 Feb
+  return new Date(guess - zoneOffsetMinutes(timeZone, new Date(guess)) * 60000);
+}
+
+/** UTC Date -> "2026-12-23T14:30" wall clock in `timeZone` (for datetime-local inputs). */
+export function utcToZonedLocal(at: Date, timeZone: string): string {
+  const shifted = new Date(at.getTime() + zoneOffsetMinutes(timeZone, at) * 60000);
+  return shifted.toISOString().slice(0, 16);
+}
+
+/** Start (inclusive) and end (exclusive) instants of a calendar day in `timeZone`. */
+export function zonedDayRange(day: string, timeZone: string): { start: Date; end: Date } {
+  const start = zonedLocalToUtc(`${day}T00:00`, timeZone)!;
+  const next = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + 1));
+  const end = zonedLocalToUtc(`${next.toISOString().slice(0, 10)}T00:00`, timeZone)!;
+  return { start, end };
+}

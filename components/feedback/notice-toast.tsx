@@ -22,6 +22,9 @@ const NOTICES: Record<string, string> = {
   "purchase-draft": "Purchase saved as a draft.",
   "purchase-ordered": "Order placed. Stock will be added when the goods are received (GRN).",
   "purchase-updated": "Purchase saved.",
+  "grn-created": "GRN confirmed. Accepted quantities were added to stock.",
+  "grn-created-uncredited":
+    "GRN confirmed. Part of the deduction for damaged/rejected or short goods exceeds what is still owed to the supplier; settle it with them (Payments stage).",
 };
 
 export function NoticeToast() {

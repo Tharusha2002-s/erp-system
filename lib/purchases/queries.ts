@@ -108,7 +108,7 @@ export async function listPurchases(params: PurchaseListParams) {
   const sums = await prisma.purchaseLine.groupBy({
     by: ["purchaseId"],
     where: { purchaseId: { in: purchases.map((p) => p.id) } },
-    _sum: { quantity: true, receivedQuantity: true },
+    _sum: { quantity: true, receivedQuantity: true, closedQuantity: true },
     _count: true,
   });
   const byId = new Map(sums.map((row) => [row.purchaseId, row]));
@@ -146,11 +146,15 @@ export async function getPurchaseFacts(
     select: { status: true, paidAmount: true, adjustedAmount: true, _count: { select: { grns: true } } },
   });
   if (!purchase) return null;
-  const received = await db.purchaseLine.count({ where: { purchaseId: id, receivedQuantity: { gt: 0 } } });
+  const [received, activeGrns] = await Promise.all([
+    db.purchaseLine.count({ where: { purchaseId: id, OR: [{ receivedQuantity: { gt: 0 } }, { closedQuantity: { gt: 0 } }] } }),
+    db.goodsReceivedNote.count({ where: { purchaseId: id, status: { not: "VOIDED" } } }),
+  ]);
   return {
     status: purchase.status,
     hasReceipts: received > 0,
     hasGrns: purchase._count.grns > 0,
+    hasActiveGrns: activeGrns > 0,
     paidAmount: purchase.paidAmount,
     adjustedAmount: purchase.adjustedAmount,
   };
@@ -216,6 +220,7 @@ export async function getPurchase(id: string) {
       unitSymbol: line.product.unit.symbol,
       quantity: line.quantity.toString(),
       receivedQuantity: line.receivedQuantity.toString(),
+      closedQuantity: line.closedQuantity.toString(),
       unitCost: line.unitCost.toString(),
       recommendedUnitPrice: line.recommendedUnitPrice.toFixed(2),
       lineTotal: line.lineTotal.toFixed(2),
@@ -231,7 +236,7 @@ export async function getPurchase(id: string) {
       status: allocation.supplierPayment.status,
     })),
     grns: purchase.grns.map((grn) => ({ id: grn.id, number: grn.grnNumber, status: grn.status, receivedAt: grn.receivedAt.toISOString() })),
-    facts: facts ?? { status: purchase.status, hasReceipts: false, hasGrns: false },
+    facts: facts ?? { status: purchase.status, hasReceipts: false, hasGrns: false, hasActiveGrns: false },
   };
 }
 export type PurchaseDetail = NonNullable<Awaited<ReturnType<typeof getPurchase>>>;

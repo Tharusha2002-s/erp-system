@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, ClipboardCheck, Loader2, Pencil, Printer } from "lucide-react";
+import { Ban, ClipboardCheck, Loader2, PackageOpen, Pencil, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Field, controlProps } from "@/components/forms/field";
 import { FormAlert } from "@/components/forms/form-alert";
@@ -32,6 +32,7 @@ export function PurchaseActions({
   edit,
   placeOrder: canOrder,
   cancel,
+  receive,
 }: {
   id: string;
   number: string;
@@ -41,6 +42,7 @@ export function PurchaseActions({
   edit: Decision;
   placeOrder: Decision;
   cancel: Decision;
+  receive: Decision;
 }) {
   const reasons = cancelled ? [] : [edit, cancel].filter((d): d is { allowed: false; reason: string } => !d.allowed).map((d) => d.reason);
   const uniqueReasons = [...new Set(reasons)];
@@ -61,6 +63,14 @@ export function PurchaseActions({
         )}
         {cancel.allowed && <CancelDialog id={id} number={number} />}
         {canOrder.allowed && <PlaceOrderDialog id={id} number={number} total={total} />}
+        {receive.allowed && (
+          <Button asChild className="h-9 px-3">
+            <Link href={`/grn/new?purchase=${id}`}>
+              <PackageOpen aria-hidden />
+              Receive goods
+            </Link>
+          </Button>
+        )}
       </div>
       {uniqueReasons.length > 0 && <p className="text-xs text-muted-foreground md:text-right">{uniqueReasons.join(" ")}</p>}
     </div>

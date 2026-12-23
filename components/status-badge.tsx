@@ -1,6 +1,6 @@
 import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, FilePen, PackageCheck, PackageOpen, PackageX, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
-import type { PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 
 type Tone = "good" | "warning" | "critical" | "neutral";
 
@@ -73,4 +73,14 @@ const PURCHASE: Record<PurchaseStatus, { icon: LucideIcon; tone: Tone; label: st
 
 export function PurchaseStatusBadge({ status }: { status: PurchaseStatus }) {
   return <StatusBadge {...PURCHASE[status]} />;
+}
+
+const GRN: Record<GrnStatus, { icon: LucideIcon; tone: Tone; label: string }> = {
+  DRAFT: { icon: FilePen, tone: "neutral", label: "Draft" },
+  CONFIRMED: { icon: PackageCheck, tone: "good", label: "Confirmed" },
+  VOIDED: { icon: Ban, tone: "neutral", label: "Voided" },
+};
+
+export function GrnStatusBadge({ status }: { status: GrnStatus }) {
+  return <StatusBadge {...GRN[status]} />;
 }

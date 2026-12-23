@@ -161,8 +161,10 @@ export async function voidPurchasePayments(
 export async function refreshReceiptStatus(tx: Tx, purchaseId: string): Promise<void> {
   const purchase = await tx.purchase.findUniqueOrThrow({ where: { id: purchaseId }, select: { status: true } });
   if (purchase.status === "DRAFT" || purchase.status === "CANCELLED") return;
-  const lines = await tx.purchaseLine.findMany({ where: { purchaseId }, select: { quantity: true, receivedQuantity: true } });
-  const status = deriveReceiptStatus(lines.map((l) => ({ quantity: l.quantity.toString(), receivedQuantity: l.receivedQuantity.toString() })));
+  const lines = await tx.purchaseLine.findMany({ where: { purchaseId }, select: { quantity: true, receivedQuantity: true, closedQuantity: true } });
+  const status = deriveReceiptStatus(
+    lines.map((l) => ({ quantity: l.quantity.toString(), receivedQuantity: l.receivedQuantity.toString(), closedQuantity: l.closedQuantity.toString() })),
+  );
   if (status !== purchase.status) await tx.purchase.update({ where: { id: purchaseId }, data: { status } });
 }
 

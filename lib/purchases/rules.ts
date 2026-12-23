@@ -24,10 +24,12 @@ export const COMMITTED_PURCHASE_STATUSES = ["ORDERED", "PARTIALLY_RECEIVED", "RE
 
 export type PurchaseFacts = {
   status: PurchaseStatus;
-  /** Any quantity received on any line (confirmed GRNs). */
+  /** Any quantity received or closed on any line (confirmed GRNs). */
   hasReceipts: boolean;
-  /** Any GRN (draft or confirmed) exists for this purchase. */
+  /** Any GRN exists for this purchase, including voided ones (they keep history linked to the lines). */
   hasGrns: boolean;
+  /** Any GRN that is not voided. */
+  hasActiveGrns?: boolean;
 };
 
 export type Decision = { allowed: true } | { allowed: false; reason: string };
@@ -59,29 +61,43 @@ export function canPlaceOrder(p: PurchaseFacts): Decision {
 export function canCancel(p: PurchaseFacts): Decision {
   if (p.status === "CANCELLED") return no("This purchase is already cancelled.");
   if (p.status === "DRAFT") return yes;
-  if (p.hasReceipts || p.hasGrns || p.status !== "ORDERED") {
+  // Voided GRNs no longer block cancelling (their stock was reversed).
+  if (p.hasReceipts || (p.hasActiveGrns ?? p.hasGrns) || p.status !== "ORDERED") {
     return no("Goods have been received against this purchase. Void its GRNs first, then cancel.");
   }
   return yes;
+}
+
+/** Goods can be received against ordered purchases with something still outstanding. */
+export function canReceive(p: Pick<PurchaseFacts, "status">): Decision {
+  if (p.status === "ORDERED" || p.status === "PARTIALLY_RECEIVED") return yes;
+  if (p.status === "DRAFT") return no("Place the order before receiving goods.");
+  if (p.status === "RECEIVED") return no("Everything on this purchase has been received.");
+  return no("Cancelled purchases can't receive goods.");
 }
 
 /**
  * Receipt status from ordered vs received quantities (decimal strings).
  * Used by the GRN module whenever a GRN is confirmed or voided.
  */
-export function deriveReceiptStatus(lines: { quantity: string; receivedQuantity: string }[]): "ORDERED" | "PARTIALLY_RECEIVED" | "RECEIVED" {
+export function deriveReceiptStatus(
+  lines: { quantity: string; receivedQuantity: string; closedQuantity?: string }[],
+): "ORDERED" | "PARTIALLY_RECEIVED" | "RECEIVED" {
   const toUnits = (value: string) => {
     const [int, frac = ""] = value.split(".");
     return BigInt(int + frac.padEnd(3, "0").slice(0, 3));
   };
-  let anyReceived = false;
-  let allReceived = lines.length > 0;
+  let anyProgress = false;
+  let allComplete = lines.length > 0;
   for (const line of lines) {
     const ordered = toUnits(line.quantity);
     const received = toUnits(line.receivedQuantity);
-    if (received > ordered) throw new Error("Received quantity exceeds ordered quantity.");
-    if (received > 0n) anyReceived = true;
-    if (received < ordered) allReceived = false;
+    const closed = toUnits(line.closedQuantity ?? "0");
+    // A line is complete when everything ordered has either arrived or been
+    // closed as "will not be delivered".
+    if (received + closed > ordered) throw new Error("Received quantity exceeds ordered quantity.");
+    if (received > 0n || closed > 0n) anyProgress = true;
+    if (received + closed < ordered) allComplete = false;
   }
-  return allReceived ? "RECEIVED" : anyReceived ? "PARTIALLY_RECEIVED" : "ORDERED";
+  return allComplete ? "RECEIVED" : anyProgress ? "PARTIALLY_RECEIVED" : "ORDERED";
 }
