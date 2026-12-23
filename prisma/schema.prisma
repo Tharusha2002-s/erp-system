@@ -1,0 +1,945 @@
+// =============================================================================
+// Retail Distribution & Inventory Management System - database schema
+// Source: SRS v5.3 (docs/). STATUS: APPROVED - applied in migration 20261223064551_init.
+//
+// Conventions
+//   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
+//   * Tables/columns: snake_case in PostgreSQL, camelCase in Prisma.
+//   * Money:       Decimal(14,2)  (LKR cents)
+//   * Unit cost:   Decimal(14,4)  (buying price per unit - avoids rounding drift
+//                                  when a case price is split into units)
+//   * Quantity:    Decimal(14,3)  (supports kg / litre; Unit.allowsDecimal
+//                                  decides whether fractions are allowed)
+//   * Business dates (purchase/invoice/payment/expense date) are DATE columns;
+//     exact system time is always kept in created_at (timestamptz).
+//   * Posted records are never deleted: they are VOIDED with reason + actor,
+//     and every stock/cash effect is reversed with a new linked row.
+//   * Extra CHECK constraints (non-negative stock, line-total formulas,
+//     exactly-one-source rules...) are added as raw SQL in the first
+//     migration - see docs/DATABASE_SCHEMA.md section 6.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+/// Lifecycle of a posted financial/stock document.
+enum RecordStatus {
+  POSTED
+  VOIDED
+
+  @@map("record_status")
+}
+
+enum GrnStatus {
+  DRAFT
+  CONFIRMED
+  VOIDED
+
+  @@map("grn_status")
+}
+
+/// Cached settlement state of an invoice (delivery) or a purchase.
+enum PaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+
+  @@map("payment_status")
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CARD
+  CHEQUE
+  OTHER
+
+  @@map("payment_method")
+}
+
+enum BatchStatus {
+  PENDING_RECEIPT // purchase saved, goods not yet accepted through a GRN
+  ACTIVE // has been received; remaining_quantity may be 0 (depleted)
+  VOIDED // purchase voided before any stock was used
+
+  @@map("batch_status")
+}
+
+enum StockMovementType {
+  GRN_RECEIPT // + accepted quantity from a confirmed GRN line
+  GRN_REVERSAL // - when a confirmed GRN is voided
+  DELIVERY_OUT // - delivery line consumes the selected batch
+  DELIVERY_REVERSAL // + when a delivery is voided (back to the same batch)
+  ADJUSTMENT // +/- manual stock adjustment (reason mandatory)
+
+  @@map("stock_movement_type")
+}
+
+enum StockAdjustmentReason {
+  DAMAGED
+  EXPIRED
+  LOST_OR_STOLEN
+  COUNT_CORRECTION
+  RETURNED_TO_SUPPLIER
+  REVERSAL // reverses an earlier adjustment
+  OTHER
+
+  @@map("stock_adjustment_reason")
+}
+
+enum InvoiceAdjustmentType {
+  DISCOUNT
+  BAD_DEBT_WRITE_OFF
+  RETURN_CREDIT
+  OTHER
+
+  @@map("invoice_adjustment_type")
+}
+
+enum PurchaseAdjustmentType {
+  GRN_SHORTAGE // ordered but never arrived
+  GRN_REJECTION // arrived but rejected / damaged, not paid for
+  SUPPLIER_DISCOUNT
+  RETURN_TO_SUPPLIER
+  OTHER
+
+  @@map("purchase_adjustment_type")
+}
+
+enum CashDirection {
+  IN
+  OUT
+
+  @@map("cash_direction")
+}
+
+enum CashbookEntryType {
+  CUSTOMER_PAYMENT // money in  - linked to customer_payments
+  SUPPLIER_PAYMENT // money out - linked to supplier_payments
+  EXPENSE // money out - linked to expenses
+  OPENING_BALANCE // manual
+  OWNER_CONTRIBUTION // manual, money in
+  OWNER_DRAWING // manual, money out
+  REVERSAL // reverses another cashbook entry (void)
+
+  @@map("cashbook_entry_type")
+}
+
+enum DocumentType {
+  PURCHASE
+  GRN
+  BATCH
+  INVOICE
+  CUSTOMER_RECEIPT
+  SUPPLIER_PAYMENT
+  EXPENSE
+  STOCK_ADJUSTMENT
+
+  @@map("document_type")
+}
+
+enum NumberResetPolicy {
+  NEVER
+  YEARLY
+  MONTHLY
+
+  @@map("number_reset_policy")
+}
+
+// -----------------------------------------------------------------------------
+// 1. Authentication & settings
+// -----------------------------------------------------------------------------
+
+model User {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  name              String
+  email             String    @unique /// stored lower-cased
+  passwordHash      String    @map("password_hash") /// Argon2id
+  isActive          Boolean   @default(true) @map("is_active")
+  lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(6)
+  passwordChangedAt DateTime? @map("password_changed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions Session[]
+
+  purchasesCreated           Purchase[]           @relation("PurchaseCreatedBy")
+  purchasesVoided            Purchase[]           @relation("PurchaseVoidedBy")
+  grnsReceived               GoodsReceivedNote[]  @relation("GrnReceivedBy")
+  grnsVoided                 GoodsReceivedNote[]  @relation("GrnVoidedBy")
+  deliveriesCreated          Delivery[]           @relation("DeliveryCreatedBy")
+  deliveriesVoided           Delivery[]           @relation("DeliveryVoidedBy")
+  customerPaymentsCreated    CustomerPayment[]    @relation("CustomerPaymentCreatedBy")
+  customerPaymentsVoided     CustomerPayment[]    @relation("CustomerPaymentVoidedBy")
+  invoiceAdjustmentsCreated  InvoiceAdjustment[]  @relation("InvoiceAdjustmentCreatedBy")
+  invoiceAdjustmentsVoided   InvoiceAdjustment[]  @relation("InvoiceAdjustmentVoidedBy")
+  supplierPaymentsCreated    SupplierPayment[]    @relation("SupplierPaymentCreatedBy")
+  supplierPaymentsVoided     SupplierPayment[]    @relation("SupplierPaymentVoidedBy")
+  purchaseAdjustmentsCreated PurchaseAdjustment[] @relation("PurchaseAdjustmentCreatedBy")
+  purchaseAdjustmentsVoided  PurchaseAdjustment[] @relation("PurchaseAdjustmentVoidedBy")
+  expensesCreated            Expense[]            @relation("ExpenseCreatedBy")
+  expensesVoided             Expense[]            @relation("ExpenseVoidedBy")
+  stockAdjustmentsCreated    StockAdjustment[]
+  stockMovementsCreated      StockMovement[]
+  cashbookEntriesCreated     CashbookEntry[]
+  auditLogs                  AuditLog[]
+
+  @@map("users")
+}
+
+/// Server-managed session. Only a hash of the cookie token is stored.
+model Session {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  lastUsedAt DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  ipAddress  String?   @map("ip_address")
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// Used to rate-limit login attempts (FR-AUTH-04) without external services.
+model LoginAttempt {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  identifier  String /// email as typed (lower-cased)
+  ipAddress   String?  @map("ip_address")
+  succeeded   Boolean
+  attemptedAt DateTime @default(now()) @map("attempted_at") @db.Timestamptz(6)
+
+  @@index([identifier, attemptedAt])
+  @@index([ipAddress, attemptedAt])
+  @@map("login_attempts")
+}
+
+/// Single-row table (id is always 1, enforced by a CHECK constraint).
+model BusinessSettings {
+  id                      Int      @id @default(1)
+  businessName            String   @map("business_name")
+  addressLine             String?  @map("address_line")
+  phone                   String?
+  email                   String?
+  registrationNo          String?  @map("registration_no")
+  currencyCode            String   @default("LKR") @map("currency_code") @db.Char(3)
+  timezone                String   @default("Asia/Colombo")
+  logoUrl                 String?  @map("logo_url")
+  logoPublicId            String?  @map("logo_public_id")
+  invoiceFooterNote       String?  @map("invoice_footer_note")
+  showShopProfitOnInvoice Boolean  @default(true) @map("show_shop_profit_on_invoice")
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("business_settings")
+}
+
+/// Numbering format per document type (prefix + reset rule), e.g. INV-2026-000123.
+model DocumentNumberSeries {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  documentType DocumentType      @unique @map("document_type")
+  prefix       String
+  resetPolicy  NumberResetPolicy @default(YEARLY) @map("reset_policy")
+  padLength    Int               @default(6) @map("pad_length")
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  counters DocumentNumberCounter[]
+
+  @@map("document_number_series")
+}
+
+/// Counter row locked (SELECT ... FOR UPDATE) inside the posting transaction,
+/// so numbers are unique and generated only on the server.
+model DocumentNumberCounter {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  seriesId  String   @map("series_id") @db.Uuid
+  periodKey String   @map("period_key") /// "ALL", "2026" or "2026-12"
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  series DocumentNumberSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+
+  @@unique([seriesId, periodKey])
+  @@map("document_number_counters")
+}
+
+// -----------------------------------------------------------------------------
+// 2. Master data
+// -----------------------------------------------------------------------------
+
+model Category {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  products Product[]
+
+  @@map("categories")
+}
+
+/// Configured units (piece, packet, kilogram, litre...). FR-PROD-15
+model Unit {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  name          String   @unique /// "Kilogram"
+  symbol        String   @unique /// "kg"
+  allowsDecimal Boolean  @default(false) @map("allows_decimal")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  products Product[]
+
+  @@map("units")
+}
+
+model Product {
+  id           String  @id @default(uuid(7)) @db.Uuid
+  nameEn       String  @map("product_name_en")
+  nameSi       String? @map("product_name_si") /// Sinhala (Unicode text)
+  sku          String? @unique
+  categoryId   String? @map("category_id") @db.Uuid
+  unitId       String  @map("unit_id") @db.Uuid
+  minimumStock Decimal @default(0) @map("minimum_stock") @db.Decimal(14, 3)
+  isActive     Boolean @default(true) @map("is_active")
+
+  // Cloudinary image reference (binary is never stored in PostgreSQL)
+  imageUrl       String?   @map("image_url")
+  imagePublicId  String?   @map("cloudinary_public_id")
+  imageWidth     Int?      @map("image_width")
+  imageHeight    Int?      @map("image_height")
+  imageFormat    String?   @map("image_format")
+  imageBytes     Int?      @map("image_bytes")
+  imageUpdatedAt DateTime? @map("image_updated_at") @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  category       Category?       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  unit           Unit            @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  purchaseLines  PurchaseLine[]
+  stockBatches   StockBatch[]
+  grnLines       GrnLine[]
+  deliveryLines  DeliveryLine[]
+  stockMovements StockMovement[]
+
+  @@index([nameEn])
+  @@index([nameSi])
+  @@index([categoryId])
+  @@index([unitId])
+  @@map("products")
+}
+
+model Supplier {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  name          String
+  contactPerson String?  @map("contact_person")
+  phone         String?
+  email         String?
+  address       String?
+  notes         String?
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purchases        Purchase[]
+  stockBatches     StockBatch[]
+  grns             GoodsReceivedNote[]
+  supplierPayments SupplierPayment[]
+
+  @@index([name])
+  @@map("suppliers")
+}
+
+/// Retail shop (customer). Shops never get application logins.
+model Shop {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String
+  ownerName String?  @map("owner_name")
+  phone     String?
+  address   String?
+  notes     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  deliveries       Delivery[]
+  customerPayments CustomerPayment[]
+
+  @@index([name])
+  @@map("shops")
+}
+
+// -----------------------------------------------------------------------------
+// 3. Purchasing, GRN & stock batches
+// -----------------------------------------------------------------------------
+
+/// Supplier purchase. Payable = total_amount - paid_amount - adjusted_amount.
+/// paid_amount / adjusted_amount / payment_status are caches maintained inside
+/// the same transaction as the allocations/adjustments that change them.
+model Purchase {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  purchaseNumber     String        @unique @map("purchase_number")
+  supplierId         String        @map("supplier_id") @db.Uuid
+  purchaseDate       DateTime      @map("purchase_date") @db.Date
+  supplierInvoiceRef String?       @map("supplier_invoice_ref")
+  notes              String?
+  totalAmount        Decimal       @map("total_amount") @db.Decimal(14, 2)
+  paidAmount         Decimal       @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  adjustedAmount     Decimal       @default(0) @map("adjusted_amount") @db.Decimal(14, 2)
+  paymentStatus      PaymentStatus @default(UNPAID) @map("payment_status")
+  status             RecordStatus  @default(POSTED)
+  createdById        String        @map("created_by_id") @db.Uuid
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt           DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById         String?       @map("voided_by_id") @db.Uuid
+  voidReason         String?       @map("void_reason")
+
+  supplier    Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy   User                        @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy    User?                       @relation("PurchaseVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  lines       PurchaseLine[]
+  grns        GoodsReceivedNote[]
+  allocations SupplierPaymentAllocation[]
+  adjustments PurchaseAdjustment[]
+
+  @@index([supplierId, purchaseDate])
+  @@index([purchaseDate])
+  @@index([paymentStatus])
+  @@map("purchases")
+}
+
+/// One purchase line = exactly one stock batch (FR-PUR-05).
+model PurchaseLine {
+  id                    String  @id @default(uuid(7)) @db.Uuid
+  purchaseId            String  @map("purchase_id") @db.Uuid
+  lineNo                Int     @map("line_no")
+  productId             String  @map("product_id") @db.Uuid
+  quantity              Decimal @db.Decimal(14, 3) /// ordered quantity
+  unitCost              Decimal @map("unit_cost") @db.Decimal(14, 4) /// batch buying price
+  recommendedUnitPrice  Decimal @map("recommended_unit_price") @db.Decimal(14, 2)
+  lineTotal             Decimal @map("line_total") @db.Decimal(14, 2) /// round(quantity x unit_cost, 2)
+  productNameEnSnapshot String  @map("product_name_en_snapshot")
+  productNameSiSnapshot String? @map("product_name_si_snapshot")
+  skuSnapshot           String? @map("sku_snapshot")
+  unitNameSnapshot      String  @map("unit_name_snapshot")
+
+  purchase Purchase    @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  product  Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  batch    StockBatch?
+  grnLines GrnLine[]
+
+  @@unique([purchaseId, lineNo])
+  @@index([productId])
+  @@map("purchase_lines")
+}
+
+/// Cost-preserving stock batch. Never merged with another batch.
+/// initial_quantity = total quantity accepted through confirmed GRNs.
+/// remaining_quantity is decremented with an atomic conditional UPDATE
+/// (WHERE remaining_quantity >= :qty) and CHECKed >= 0.
+model StockBatch {
+  id                   String      @id @default(uuid(7)) @db.Uuid
+  batchNumber          String      @unique @map("batch_number")
+  purchaseLineId       String      @unique @map("purchase_line_id") @db.Uuid
+  productId            String      @map("product_id") @db.Uuid
+  supplierId           String      @map("supplier_id") @db.Uuid
+  unitCost             Decimal     @map("unit_cost") @db.Decimal(14, 4)
+  recommendedUnitPrice Decimal     @map("recommended_unit_price") @db.Decimal(14, 2)
+  initialQuantity      Decimal     @default(0) @map("initial_quantity") @db.Decimal(14, 3)
+  remainingQuantity    Decimal     @default(0) @map("remaining_quantity") @db.Decimal(14, 3)
+  status               BatchStatus @default(PENDING_RECEIPT)
+  firstReceivedAt      DateTime?   @map("first_received_at") @db.Timestamptz(6)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purchaseLine     PurchaseLine      @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
+  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  supplier         Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  grnLines         GrnLine[]
+  deliveryLines    DeliveryLine[]
+  stockMovements   StockMovement[]
+  stockAdjustments StockAdjustment[]
+
+  @@index([productId, status])
+  @@index([supplierId])
+  @@map("stock_batches")
+}
+
+/// Goods Received Note - internal receiving record (not an invoice or proof
+/// of payment). Confirming it moves accepted quantities into the batches.
+model GoodsReceivedNote {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  grnNumber    String?   @unique @map("grn_number") /// assigned on confirmation
+  purchaseId   String    @map("purchase_id") @db.Uuid
+  supplierId   String    @map("supplier_id") @db.Uuid
+  receivedAt   DateTime  @map("received_at") @db.Timestamptz(6)
+  receivedById String    @map("received_by_id") @db.Uuid
+  status       GrnStatus @default(DRAFT)
+  notes        String?
+  confirmedAt  DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt     DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidedById   String?   @map("voided_by_id") @db.Uuid
+  voidReason   String?   @map("void_reason")
+
+  purchase            Purchase             @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  supplier            Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  receivedBy          User                 @relation("GrnReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
+  voidedBy            User?                @relation("GrnVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  lines               GrnLine[]
+  purchaseAdjustments PurchaseAdjustment[]
+
+  @@index([purchaseId])
+  @@index([supplierId, receivedAt])
+  @@index([status])
+  @@map("goods_received_notes")
+}
+
+/// quantity_received = accepted + rejected + damaged
+/// quantity_short    = expected - received
+model GrnLine {
+  id                    String  @id @default(uuid(7)) @db.Uuid
+  grnId                 String  @map("grn_id") @db.Uuid
+  lineNo                Int     @map("line_no")
+  purchaseLineId        String  @map("purchase_line_id") @db.Uuid
+  batchId               String  @map("batch_id") @db.Uuid
+  productId             String  @map("product_id") @db.Uuid
+  productNameEnSnapshot String  @map("product_name_en_snapshot")
+  productNameSiSnapshot String? @map("product_name_si_snapshot")
+  skuSnapshot           String? @map("sku_snapshot")
+  unitNameSnapshot      String  @map("unit_name_snapshot")
+  quantityExpected      Decimal @map("quantity_expected") @db.Decimal(14, 3)
+  quantityReceived      Decimal @map("quantity_received") @db.Decimal(14, 3)
+  quantityAccepted      Decimal @map("quantity_accepted") @db.Decimal(14, 3)
+  quantityRejected      Decimal @default(0) @map("quantity_rejected") @db.Decimal(14, 3)
+  quantityDamaged       Decimal @default(0) @map("quantity_damaged") @db.Decimal(14, 3)
+  quantityShort         Decimal @default(0) @map("quantity_short") @db.Decimal(14, 3)
+  discrepancyNote       String? @map("discrepancy_note")
+
+  grn            GoodsReceivedNote @relation(fields: [grnId], references: [id], onDelete: Restrict)
+  purchaseLine   PurchaseLine      @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
+  batch          StockBatch        @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  stockMovements StockMovement[]
+
+  @@unique([grnId, lineNo])
+  @@unique([grnId, purchaseLineId])
+  @@index([batchId])
+  @@index([purchaseLineId])
+  @@map("grn_lines")
+}
+
+/// Manual stock correction with mandatory reason (FR-STK-05). A mistaken
+/// adjustment is reversed by a new adjustment pointing at it (reversal_of_id).
+model StockAdjustment {
+  id               String                @id @default(uuid(7)) @db.Uuid
+  adjustmentNumber String                @unique @map("adjustment_number")
+  batchId          String                @map("batch_id") @db.Uuid
+  adjustmentDate   DateTime              @map("adjustment_date") @db.Date
+  quantityChange   Decimal               @map("quantity_change") @db.Decimal(14, 3) /// signed, never 0
+  reason           StockAdjustmentReason
+  reasonNote       String                @map("reason_note")
+  reversalOfId     String?               @unique @map("reversal_of_id") @db.Uuid
+  createdById      String                @map("created_by_id") @db.Uuid
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  batch          StockBatch       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  reversalOf     StockAdjustment? @relation("StockAdjustmentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy     StockAdjustment? @relation("StockAdjustmentReversal")
+  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  stockMovements StockMovement[]
+
+  @@index([batchId])
+  @@index([adjustmentDate])
+  @@map("stock_adjustments")
+}
+
+/// Append-only ledger of every stock increase/decrease (FR-STK-06).
+/// Exactly one source FK is set (CHECK constraint).
+/// SUM(quantity_change) per batch always equals stock_batches.remaining_quantity.
+model StockMovement {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  batchId           String            @map("batch_id") @db.Uuid
+  productId         String            @map("product_id") @db.Uuid
+  movementType      StockMovementType @map("movement_type")
+  quantityChange    Decimal           @map("quantity_change") @db.Decimal(14, 3) /// signed
+  balanceAfter      Decimal           @map("balance_after") @db.Decimal(14, 3)
+  movementDate      DateTime          @map("movement_date") @db.Date
+  grnLineId         String?           @map("grn_line_id") @db.Uuid
+  deliveryLineId    String?           @map("delivery_line_id") @db.Uuid
+  stockAdjustmentId String?           @map("stock_adjustment_id") @db.Uuid
+  reason            String?
+  createdById       String            @map("created_by_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  batch           StockBatch       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  product         Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
+  grnLine         GrnLine?         @relation(fields: [grnLineId], references: [id], onDelete: Restrict)
+  deliveryLine    DeliveryLine?    @relation(fields: [deliveryLineId], references: [id], onDelete: Restrict)
+  stockAdjustment StockAdjustment? @relation(fields: [stockAdjustmentId], references: [id], onDelete: Restrict)
+  createdBy       User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  // Each source can post at most one movement of each type (original + reversal).
+  @@unique([grnLineId, movementType])
+  @@unique([deliveryLineId, movementType])
+  @@unique([stockAdjustmentId, movementType])
+  @@index([batchId, createdAt])
+  @@index([productId, movementDate])
+  @@index([movementDate])
+  @@map("stock_movements")
+}
+
+// -----------------------------------------------------------------------------
+// 4. Deliveries / invoices
+// -----------------------------------------------------------------------------
+
+/// A completed delivery IS the shop invoice (one invoice per delivery).
+/// Owner-only columns: cogs_amount (and derived gross profit = total - cogs),
+/// internal_notes. These must never be selected by invoice endpoints.
+/// Outstanding = total_amount - paid_amount - adjusted_amount.
+model Delivery {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  invoiceNumber String       @unique @map("invoice_number")
+  shopId        String       @map("shop_id") @db.Uuid
+  deliveryDate  DateTime     @map("delivery_date") @db.Date
+  status        RecordStatus @default(POSTED)
+
+  // Shop details as printed on the invoice at delivery time
+  shopNameSnapshot      String  @map("shop_name_snapshot")
+  shopOwnerNameSnapshot String? @map("shop_owner_name_snapshot")
+  shopPhoneSnapshot     String? @map("shop_phone_snapshot")
+  shopAddressSnapshot   String? @map("shop_address_snapshot")
+
+  totalAmount         Decimal       @map("total_amount") @db.Decimal(14, 2) /// SUM(line_total) - shop-facing
+  shopPotentialProfit Decimal       @map("shop_potential_profit") @db.Decimal(14, 2) /// SUM(line) - shop-facing estimate
+  cogsAmount          Decimal       @map("cogs_amount") @db.Decimal(14, 2) /// OWNER ONLY - SUM(line_cost)
+  paidAmount          Decimal       @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  adjustedAmount      Decimal       @default(0) @map("adjusted_amount") @db.Decimal(14, 2)
+  paymentStatus       PaymentStatus @default(UNPAID) @map("payment_status")
+
+  invoiceNote   String? @map("invoice_note") /// printed on invoice
+  internalNotes String? @map("internal_notes") /// OWNER ONLY - never printed
+
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt    DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidedById  String?   @map("voided_by_id") @db.Uuid
+  voidReason  String?   @map("void_reason")
+
+  shop        Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  createdBy   User                        @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy    User?                       @relation("DeliveryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  lines       DeliveryLine[]
+  allocations CustomerPaymentAllocation[]
+  adjustments InvoiceAdjustment[]
+
+  @@index([shopId, deliveryDate])
+  @@index([deliveryDate])
+  @@index([paymentStatus])
+  @@index([status])
+  @@map("deliveries")
+}
+
+/// All prices/costs/names are snapshots taken at delivery time.
+///   line_total            = round(quantity x distributor_unit_price, 2)
+///   line_cost   (COGS)    = round(quantity x unit_cost_snapshot, 2)      OWNER ONLY
+///   gross profit          = line_total - line_cost                       OWNER ONLY
+///   shop_potential_profit = round(quantity x (shop_retail_unit_price - distributor_unit_price), 2)
+model DeliveryLine {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  deliveryId String  @map("delivery_id") @db.Uuid
+  lineNo     Int     @map("line_no")
+  productId  String  @map("product_id") @db.Uuid
+  batchId    String  @map("batch_id") @db.Uuid
+  quantity   Decimal @db.Decimal(14, 3)
+
+  productNameEnSnapshot      String  @map("product_name_en_snapshot")
+  productNameSiSnapshot      String? @map("product_name_si_snapshot")
+  invoiceDisplayNameSnapshot String  @map("invoice_display_name_snapshot") /// Sinhala, else English
+  skuSnapshot                String? @map("sku_snapshot")
+  unitNameSnapshot           String  @map("unit_name_snapshot")
+
+  unitCostSnapshot             Decimal @map("unit_cost_snapshot") @db.Decimal(14, 4) /// OWNER ONLY
+  recommendedUnitPriceSnapshot Decimal @map("recommended_unit_price_snapshot") @db.Decimal(14, 2) /// OWNER ONLY
+  distributorUnitPrice         Decimal @map("distributor_unit_price") @db.Decimal(14, 2)
+  shopRetailUnitPrice          Decimal @map("shop_retail_unit_price") @db.Decimal(14, 2)
+
+  lineTotal           Decimal @map("line_total") @db.Decimal(14, 2)
+  lineCost            Decimal @map("line_cost") @db.Decimal(14, 2) /// OWNER ONLY
+  shopPotentialProfit Decimal @map("shop_potential_profit") @db.Decimal(14, 2)
+
+  delivery       Delivery        @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  batch          StockBatch      @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  stockMovements StockMovement[]
+
+  @@unique([deliveryId, lineNo])
+  @@index([productId])
+  @@index([batchId])
+  @@map("delivery_lines")
+}
+
+// -----------------------------------------------------------------------------
+// 5. Customer (shop) payments & receivables
+// -----------------------------------------------------------------------------
+
+/// A payment received from a shop - at delivery time or later.
+/// amount = SUM(allocations.amount) (no unallocated advances in this release).
+model CustomerPayment {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  receiptNumber String        @unique @map("receipt_number")
+  shopId        String        @map("shop_id") @db.Uuid
+  paymentDate   DateTime      @map("payment_date") @db.Date
+  amount        Decimal       @db.Decimal(14, 2)
+  method        PaymentMethod
+  reference     String?
+  notes         String?
+  status        RecordStatus  @default(POSTED)
+  createdById   String        @map("created_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById    String?       @map("voided_by_id") @db.Uuid
+  voidReason    String?       @map("void_reason")
+
+  shop          Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  createdBy     User                        @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy      User?                       @relation("CustomerPaymentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  allocations   CustomerPaymentAllocation[]
+  cashbookEntry CashbookEntry?
+
+  @@index([shopId, paymentDate])
+  @@index([paymentDate])
+  @@map("customer_payments")
+}
+
+model CustomerPaymentAllocation {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  paymentId  String  @map("payment_id") @db.Uuid
+  deliveryId String  @map("delivery_id") @db.Uuid
+  amount     Decimal @db.Decimal(14, 2)
+
+  payment  CustomerPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  delivery Delivery        @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, deliveryId])
+  @@index([deliveryId])
+  @@map("customer_payment_allocations")
+}
+
+/// "Approved adjustment" in: outstanding = total - payments - adjustments.
+model InvoiceAdjustment {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  deliveryId     String                @map("delivery_id") @db.Uuid
+  adjustmentDate DateTime              @map("adjustment_date") @db.Date
+  type           InvoiceAdjustmentType
+  amount         Decimal               @db.Decimal(14, 2) /// positive, reduces outstanding
+  reason         String
+  status         RecordStatus          @default(POSTED)
+  createdById    String                @map("created_by_id") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt       DateTime?             @map("voided_at") @db.Timestamptz(6)
+  voidedById     String?               @map("voided_by_id") @db.Uuid
+  voidReason     String?               @map("void_reason")
+
+  delivery  Delivery @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  createdBy User     @relation("InvoiceAdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy  User?    @relation("InvoiceAdjustmentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@index([deliveryId])
+  @@index([adjustmentDate])
+  @@map("invoice_adjustments")
+}
+
+// -----------------------------------------------------------------------------
+// 6. Supplier payments & payables
+// -----------------------------------------------------------------------------
+
+/// Settlement paid to a supplier - at purchase time or later.
+/// amount = SUM(allocations.amount).
+model SupplierPayment {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  paymentNumber String        @unique @map("payment_number")
+  supplierId    String        @map("supplier_id") @db.Uuid
+  paymentDate   DateTime      @map("payment_date") @db.Date
+  amount        Decimal       @db.Decimal(14, 2)
+  method        PaymentMethod
+  reference     String?
+  notes         String?
+  status        RecordStatus  @default(POSTED)
+  createdById   String        @map("created_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById    String?       @map("voided_by_id") @db.Uuid
+  voidReason    String?       @map("void_reason")
+
+  supplier      Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy     User                        @relation("SupplierPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy      User?                       @relation("SupplierPaymentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  allocations   SupplierPaymentAllocation[]
+  cashbookEntry CashbookEntry?
+
+  @@index([supplierId, paymentDate])
+  @@index([paymentDate])
+  @@map("supplier_payments")
+}
+
+model SupplierPaymentAllocation {
+  id                String  @id @default(uuid(7)) @db.Uuid
+  supplierPaymentId String  @map("supplier_payment_id") @db.Uuid
+  purchaseId        String  @map("purchase_id") @db.Uuid
+  amount            Decimal @db.Decimal(14, 2)
+
+  supplierPayment SupplierPayment @relation(fields: [supplierPaymentId], references: [id], onDelete: Restrict)
+  purchase        Purchase        @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+
+  @@unique([supplierPaymentId, purchaseId])
+  @@index([purchaseId])
+  @@map("supplier_payment_allocations")
+}
+
+/// Reduces a supplier payable without cash (GRN shortage/rejection, discount).
+model PurchaseAdjustment {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  purchaseId     String                 @map("purchase_id") @db.Uuid
+  grnId          String?                @map("grn_id") @db.Uuid
+  adjustmentDate DateTime               @map("adjustment_date") @db.Date
+  type           PurchaseAdjustmentType
+  amount         Decimal                @db.Decimal(14, 2) /// positive, reduces payable
+  reason         String
+  status         RecordStatus           @default(POSTED)
+  createdById    String                 @map("created_by_id") @db.Uuid
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt       DateTime?              @map("voided_at") @db.Timestamptz(6)
+  voidedById     String?                @map("voided_by_id") @db.Uuid
+  voidReason     String?                @map("void_reason")
+
+  purchase  Purchase           @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  grn       GoodsReceivedNote? @relation(fields: [grnId], references: [id], onDelete: Restrict)
+  createdBy User               @relation("PurchaseAdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy  User?              @relation("PurchaseAdjustmentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+  @@index([grnId])
+  @@index([adjustmentDate])
+  @@map("purchase_adjustments")
+}
+
+// -----------------------------------------------------------------------------
+// 7. Expenses & cashbook
+// -----------------------------------------------------------------------------
+
+model ExpenseCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  expenses Expense[]
+
+  @@map("expense_categories")
+}
+
+/// Operating expense. Stock purchases are NEVER recorded here (FR-FIN-05).
+model Expense {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  expenseNumber String        @unique @map("expense_number")
+  categoryId    String        @map("category_id") @db.Uuid
+  expenseDate   DateTime      @map("expense_date") @db.Date
+  amount        Decimal       @db.Decimal(14, 2)
+  method        PaymentMethod
+  payee         String?
+  description   String
+  reference     String?
+  status        RecordStatus  @default(POSTED)
+  createdById   String        @map("created_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById    String?       @map("voided_by_id") @db.Uuid
+  voidReason    String?       @map("void_reason")
+
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy     User            @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy      User?           @relation("ExpenseVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  cashbookEntry CashbookEntry?
+
+  @@index([categoryId, expenseDate])
+  @@index([expenseDate])
+  @@map("expenses")
+}
+
+/// Cash movement ledger. Duplicate posting is impossible because each source
+/// FK is UNIQUE (one entry per payment/expense) and each entry can be
+/// reversed at most once (reversal_of_id UNIQUE). A CHECK constraint ties
+/// entry_type to exactly the right source column.
+model CashbookEntry {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  entryDate         DateTime          @map("entry_date") @db.Date
+  direction         CashDirection
+  entryType         CashbookEntryType @map("entry_type")
+  amount            Decimal           @db.Decimal(14, 2) /// always positive
+  method            PaymentMethod
+  description       String?
+  customerPaymentId String?           @unique @map("customer_payment_id") @db.Uuid
+  supplierPaymentId String?           @unique @map("supplier_payment_id") @db.Uuid
+  expenseId         String?           @unique @map("expense_id") @db.Uuid
+  reversalOfId      String?           @unique @map("reversal_of_id") @db.Uuid
+  createdById       String            @map("created_by_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customerPayment CustomerPayment? @relation(fields: [customerPaymentId], references: [id], onDelete: Restrict)
+  supplierPayment SupplierPayment? @relation(fields: [supplierPaymentId], references: [id], onDelete: Restrict)
+  expense         Expense?         @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  reversalOf      CashbookEntry?   @relation("CashbookReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy      CashbookEntry?   @relation("CashbookReversal")
+  createdBy       User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([entryDate])
+  @@index([entryType, entryDate])
+  @@map("cashbook_entries")
+}
+
+// -----------------------------------------------------------------------------
+// 8. Audit
+// -----------------------------------------------------------------------------
+
+/// Append-only audit trail (FR-AUD-01).
+model AuditLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  actorId    String?  @map("actor_id") @db.Uuid /// null for system actions
+  action     String /// e.g. "delivery.void", "product.update"
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  reason     String?
+  before     Json?
+  after      Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId])
+  @@index([occurredAt])
+  @@index([actorId, occurredAt])
+  @@map("audit_logs")
+}
