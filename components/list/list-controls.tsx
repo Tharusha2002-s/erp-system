@@ -16,6 +16,9 @@ import { NativeSelect } from "@/components/ui/native-select";
  */
 let intended: { pathname: string; query: string } | null = null;
 
+/** The search box's pending (debounced) update. Any other change to `q` cancels it. */
+let pendingSearch: ReturnType<typeof setTimeout> | undefined;
+
 if (typeof window !== "undefined") {
   // Browser back/forward: the URL is the truth again.
   window.addEventListener("popstate", () => {
@@ -37,6 +40,9 @@ function useUrlParams() {
   }, [pathname, current]);
 
   const set = (changes: Record<string, string | null>) => {
+    // e.g. "Clear filters" pressed while a typed search is still waiting:
+    // the typed search must not re-apply afterwards.
+    if ("q" in changes) clearTimeout(pendingSearch);
     const base = intended && intended.pathname === pathname ? intended.query : window.location.search;
     const next = new URLSearchParams(base);
     for (const [key, value] of Object.entries(changes)) {
@@ -72,6 +78,7 @@ export function SearchInput({ placeholder, label }: { placeholder: string; label
     setValue(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => set({ q: next.trim() || null }), 300);
+    pendingSearch = timer.current;
   };
 
   return (
@@ -164,5 +171,21 @@ export function SortSelect({ options, current }: { options: { value: string; lab
         </option>
       ))}
     </NativeSelect>
+  );
+}
+
+/** A date bound to one URL param (YYYY-MM-DD), e.g. a "from" / "to" range. */
+export function DateFilter({ param, label, max }: { param: string; label: string; max?: string }) {
+  const { params, set } = useUrlParams();
+  return (
+    <Input
+      type="date"
+      aria-label={label}
+      title={label}
+      value={params.get(param) ?? ""}
+      max={max}
+      onChange={(event) => set({ [param]: event.target.value || null })}
+      className="h-9 w-full sm:w-40"
+    />
   );
 }

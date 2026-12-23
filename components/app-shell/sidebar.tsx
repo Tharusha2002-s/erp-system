@@ -5,7 +5,7 @@ import { NavLinks } from "./nav-links";
 
 export function Sidebar() {
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex print:hidden">
       <div className="flex h-14 items-center border-b border-sidebar-border px-4">
         <Brand />
       </div>

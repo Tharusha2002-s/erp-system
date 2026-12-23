@@ -2,7 +2,8 @@ import "server-only";
 
 import { verifySession } from "@/lib/auth/dal";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import { PaymentStatus } from "@/lib/generated/prisma/enums";
+import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
 import { PAGE_SIZE, type ListParams, type RawSearchParams, parseListParams, statusWhere } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { fromDbDate } from "@/lib/time";
@@ -17,18 +18,20 @@ export function parseSupplierListParams(raw: RawSearchParams): SupplierListParam
 
 const ZERO = new Prisma.Decimal(0);
 
-/** Supplier payable (SRS 5.2): purchase total - payments - approved adjustments, posted only. */
+const committed = { in: [...COMMITTED_PURCHASE_STATUSES] };
+
+/** Supplier payable (SRS 5.2): purchase total - payments - approved adjustments; ordered/received purchases only. */
 async function payables(supplierIds: string[]) {
   if (supplierIds.length === 0) return new Map<string, { outstanding: string; purchases: number }>();
   const [open, all] = await Promise.all([
     prisma.purchase.groupBy({
       by: ["supplierId"],
-      where: { supplierId: { in: supplierIds }, status: RecordStatus.POSTED, paymentStatus: { not: PaymentStatus.PAID } },
+      where: { supplierId: { in: supplierIds }, status: committed, paymentStatus: { not: PaymentStatus.PAID } },
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
     }),
     prisma.purchase.groupBy({
       by: ["supplierId"],
-      where: { supplierId: { in: supplierIds }, status: RecordStatus.POSTED },
+      where: { supplierId: { in: supplierIds }, status: committed },
       _count: true,
     }),
   ]);

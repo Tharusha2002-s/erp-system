@@ -19,6 +19,9 @@ const NOTICES: Record<string, string> = {
   "shop-created": "Shop created.",
   "shop-updated": "Shop saved.",
   "shop-deleted": "Shop deleted.",
+  "purchase-draft": "Purchase saved as a draft.",
+  "purchase-ordered": "Order placed. Stock will be added when the goods are received (GRN).",
+  "purchase-updated": "Purchase saved.",
 };
 
 export function NoticeToast() {

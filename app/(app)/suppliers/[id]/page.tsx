@@ -1,12 +1,13 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShoppingCart } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { SupplierRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
-import { ActiveBadge, PaymentStatusBadge, RecordStatusBadge } from "@/components/status-badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ActiveBadge, PaymentStatusBadge, PurchaseStatusBadge } from "@/components/status-badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getBusinessContext } from "@/lib/business-context";
 import { formatCalendarDate, formatDateTime, formatMoney } from "@/lib/format";
 import { getSupplier } from "@/lib/master-data/suppliers";
@@ -93,6 +94,16 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
           <CardTitle>
             <h3>Recent purchases</h3>
           </CardTitle>
+          <CardAction className="flex gap-3 text-xs font-medium">
+            <Link href={`/purchases?supplier=${supplier.id}`} className="text-muted-foreground hover:text-foreground">
+              View all purchases
+            </Link>
+            {supplier.isActive && (
+              <Link href={`/purchases/new?supplier=${supplier.id}`} className="text-muted-foreground hover:text-foreground">
+                New purchase
+              </Link>
+            )}
+          </CardAction>
         </CardHeader>
         <CardContent>
           {supplier.recentPurchases.length === 0 ? (
@@ -102,12 +113,17 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
               {supplier.recentPurchases.map((purchase) => (
                 <li key={purchase.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
                   <div className="flex min-w-0 flex-col">
-                    <span className="text-sm font-medium">{purchase.number}</span>
+                    <Link href={`/purchases/${purchase.id}`} className="text-sm font-medium hover:underline">
+                      {purchase.number}
+                    </Link>
                     <span className="text-xs text-muted-foreground">{formatCalendarDate(purchase.date)}</span>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <span className="text-sm font-medium tabular-nums">{formatMoney(purchase.total, currency)}</span>
-                    {purchase.status === "VOIDED" ? <RecordStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={purchase.paymentStatus} />}
+                    <span className="flex flex-wrap justify-end gap-1">
+                      <PurchaseStatusBadge status={purchase.status} />
+                      {purchase.status !== "DRAFT" && purchase.status !== "CANCELLED" && <PaymentStatusBadge status={purchase.paymentStatus} />}
+                    </span>
                   </div>
                 </li>
               ))}

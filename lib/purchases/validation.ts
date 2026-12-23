@@ -1,0 +1,171 @@
+import { add, compare, lineTotal, parseFixed, toPlainString as fmt, zero } from "@/lib/fixed-decimal";
+
+/**
+ * Server-side validation of the purchase form. Returns either clean values
+ * (decimal strings ready for PostgreSQL NUMERIC) or field errors keyed like
+ * "supplierId" / "lines.2.quantity" for the form to show next to each input.
+ */
+
+export const MAX_LINES = 100;
+const MAX_MONEY = parseFixed("999999999999.99", 2)!; // NUMERIC(14,2)
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const PAYMENT_METHODS = ["CASH", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"] as const;
+export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];
+
+export type LineInput = { productId: string; quantity: string; unitCost: string; recommendedUnitPrice: string };
+
+export type ValidLine = {
+  productId: string;
+  quantity: string; // 3 dp
+  unitCost: string; // 4 dp
+  recommendedUnitPrice: string; // 2 dp
+  lineTotal: string; // 2 dp
+};
+
+export type ValidPurchase = {
+  supplierId: string;
+  purchaseDate: string;
+  supplierInvoiceRef: string | null;
+  notes: string | null;
+  lines: ValidLine[];
+  total: string;
+};
+
+export type ValidPayment = { amount: string; method: PaymentMethodValue | null; reference: string | null };
+
+type Errors = Record<string, string[]>;
+
+const text = (value: FormDataEntryValue | null) => (typeof value === "string" ? value.normalize("NFC").trim() : "");
+
+function parseLines(raw: string): LineInput[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map((item) => {
+      const line = (item ?? {}) as Record<string, unknown>;
+      const str = (key: string) => (typeof line[key] === "string" ? (line[key] as string).trim() : "");
+      return { productId: str("productId"), quantity: str("quantity"), unitCost: str("unitCost"), recommendedUnitPrice: str("recommendedUnitPrice") };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Header + lines. `units` maps productId -> whether its unit allows decimals
+ * (loaded from the DB by the caller for the submitted product ids).
+ */
+export function validatePurchase(
+  formData: FormData,
+  options: { today: string; allowsDecimal: (productId: string) => boolean | undefined },
+): { ok: true; value: ValidPurchase } | { ok: false; errors: Errors } {
+  const errors: Errors = {};
+  const fail = (key: string, message: string) => {
+    (errors[key] ??= []).push(message);
+  };
+
+  const supplierId = text(formData.get("supplierId"));
+  if (!supplierId) fail("supplierId", "Choose a supplier.");
+  else if (!UUID_RE.test(supplierId)) fail("supplierId", "Choose a valid supplier.");
+
+  const purchaseDate = text(formData.get("purchaseDate"));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || Number.isNaN(Date.parse(`${purchaseDate}T00:00:00Z`))) {
+    fail("purchaseDate", "Enter a valid date.");
+  } else if (purchaseDate > options.today) {
+    fail("purchaseDate", "The purchase date can't be in the future.");
+  } else if (purchaseDate < "2000-01-01") {
+    fail("purchaseDate", "Enter a realistic date.");
+  }
+
+  const supplierInvoiceRef = text(formData.get("supplierInvoiceRef"));
+  if (supplierInvoiceRef.length > 100) fail("supplierInvoiceRef", "Use 100 characters or fewer.");
+  const notes = text(formData.get("notes"));
+  if (notes.length > 2000) fail("notes", "Use 2,000 characters or fewer.");
+
+  const lines = parseLines(text(formData.get("lines")) || "[]");
+  const valid: ValidLine[] = [];
+  let total = zero(2);
+  if (!lines) {
+    fail("lines", "The product lines couldn't be read. Reload the page and try again.");
+  } else if (lines.length === 0) {
+    fail("lines", "Add at least one product.");
+  } else if (lines.length > MAX_LINES) {
+    fail("lines", `A purchase can have at most ${MAX_LINES} lines.`);
+  } else {
+    const seen = new Set<string>();
+    lines.forEach((line, index) => {
+      const key = (field: string) => `lines.${index}.${field}`;
+      if (!UUID_RE.test(line.productId)) {
+        fail(key("productId"), "Choose a product.");
+        return;
+      }
+      if (seen.has(line.productId)) fail(key("productId"), "This product is already on the purchase.");
+      seen.add(line.productId);
+
+      const allowsDecimal = options.allowsDecimal(line.productId);
+      if (allowsDecimal === undefined) fail(key("productId"), "This product isn't available.");
+
+      const quantity = parseFixed(line.quantity, 3, 11);
+      if (!quantity) fail(key("quantity"), "Enter a quantity (up to 3 decimals).");
+      else if (quantity.units === 0n) fail(key("quantity"), "Quantity must be more than 0.");
+      else if (allowsDecimal === false && quantity.units % 1000n !== 0n) fail(key("quantity"), "This unit only allows whole numbers.");
+
+      const unitCost = parseFixed(line.unitCost, 4, 10);
+      if (!unitCost) fail(key("unitCost"), "Enter a buying price of 0 or more (up to 4 decimals).");
+
+      const recommended = parseFixed(line.recommendedUnitPrice, 2, 12);
+      if (!recommended) fail(key("recommendedUnitPrice"), "Enter a selling price of 0 or more (up to 2 decimals).");
+
+      if (quantity && quantity.units > 0n && unitCost && recommended) {
+        const amount = lineTotal(quantity, unitCost);
+        if (compare(amount, MAX_MONEY) > 0) {
+          fail(key("quantity"), "This line total is too large.");
+          return;
+        }
+        total = add(total, amount);
+        valid.push({
+          productId: line.productId,
+          quantity: fmt(quantity),
+          unitCost: fmt(unitCost),
+          recommendedUnitPrice: fmt(recommended),
+          lineTotal: fmt(amount),
+        });
+      }
+    });
+    if (compare(total, MAX_MONEY) > 0) fail("lines", "The purchase total is too large.");
+  }
+
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      supplierId,
+      purchaseDate,
+      supplierInvoiceRef: supplierInvoiceRef || null,
+      notes: notes || null,
+      lines: valid,
+      total: fmt(total),
+    },
+  };
+}
+
+/** "Amount paid now" when placing the order (SRS 7.2 step 7). */
+export function validatePayment(formData: FormData, total: string): { ok: true; value: ValidPayment } | { ok: false; errors: Errors } {
+  const errors: Errors = {};
+  const raw = text(formData.get("amountPaid")) || "0";
+  const amount = parseFixed(raw, 2, 12);
+  const totalFixed = parseFixed(total, 2, 12)!;
+  if (!amount) errors.amountPaid = ["Enter an amount of 0 or more (up to 2 decimals)."];
+  else if (compare(amount, totalFixed) > 0) errors.amountPaid = ["The amount paid can't be more than the purchase total."];
+
+  const methodRaw = text(formData.get("paymentMethod"));
+  const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
+  if (amount && amount.units > 0n && !method) errors.paymentMethod = ["Choose how it was paid."];
+
+  const reference = text(formData.get("paymentReference"));
+  if (reference.length > 100) errors.paymentReference = ["Use 100 characters or fewer."];
+
+  if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
+  return { ok: true, value: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: reference || null } };
+}

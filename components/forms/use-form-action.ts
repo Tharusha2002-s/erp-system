@@ -14,7 +14,9 @@ export function useFormAction<S extends object>(action: (state: Awaited<S>, form
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
-    const formData = new FormData(event.currentTarget);
+    // Include the clicked submit button (name/value), e.g. intent=draft|order.
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const formData = new FormData(event.currentTarget, submitter instanceof HTMLButtonElement && submitter.name ? submitter : null);
     startTransition(() => dispatch(formData));
   };
 

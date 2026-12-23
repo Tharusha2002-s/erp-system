@@ -1,6 +1,6 @@
-import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, PackageX, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, FilePen, PackageCheck, PackageOpen, PackageX, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
-import type { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import type { PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 
 type Tone = "good" | "warning" | "critical" | "neutral";
 
@@ -61,4 +61,16 @@ export function ActiveBadge({ active }: { active: boolean }) {
   ) : (
     <StatusBadge icon={CirclePause} tone="neutral" label="Inactive" />
   );
+}
+
+const PURCHASE: Record<PurchaseStatus, { icon: LucideIcon; tone: Tone; label: string }> = {
+  DRAFT: { icon: FilePen, tone: "neutral", label: "Draft" },
+  ORDERED: { icon: ClipboardList, tone: "warning", label: "Ordered" },
+  PARTIALLY_RECEIVED: { icon: PackageOpen, tone: "warning", label: "Partially received" },
+  RECEIVED: { icon: PackageCheck, tone: "good", label: "Received" },
+  CANCELLED: { icon: Ban, tone: "neutral", label: "Cancelled" },
+};
+
+export function PurchaseStatusBadge({ status }: { status: PurchaseStatus }) {
+  return <StatusBadge {...PURCHASE[status]} />;
 }

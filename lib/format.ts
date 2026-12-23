@@ -78,3 +78,8 @@ export function formatDateTime(iso: string, timeZone = "Asia/Colombo"): string {
 export function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+/** Unit prices keep up to 4 decimals (buying cost), at least 2: "208.3333", "150.00". */
+export function formatUnitPrice(value: NumericLike): string {
+  return new Intl.NumberFormat("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(toNumber(value));
+}

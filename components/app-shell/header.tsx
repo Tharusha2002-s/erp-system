@@ -20,7 +20,7 @@ function AccountSkeleton() {
 
 export function Header() {
   return (
-    <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4 lg:px-6">
+    <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 flex h-14 print:hidden items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4 lg:px-6">
       <MobileNav />
       <div className="min-w-0 flex-1">
         <PageTitle />

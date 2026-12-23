@@ -7,7 +7,11 @@ import { sqlTable } from "@/lib/db/sql";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 import { prisma } from "@/lib/prisma";
+import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
 import { calendarDateIn, fromDbDate, monthStartOf, toDbDate, trailingMonthKeys } from "@/lib/time";
+
+/** Drafts and cancelled purchases never count in totals or payables. */
+const committedPurchase = { in: [...COMMITTED_PURCHASE_STATUSES] };
 
 /**
  * Owner dashboard queries (SRS 8.1).
@@ -65,6 +69,7 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
   const todayDate = toDbDate(period.today);
   const posted = RecordStatus.POSTED;
   const unsettled = { status: posted, paymentStatus: { not: PaymentStatus.PAID } };
+  const unsettledPurchase = { status: committedPurchase, paymentStatus: { not: PaymentStatus.PAID } };
 
   const [
     activeProducts,
@@ -101,8 +106,8 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
       _count: true,
     }),
     prisma.delivery.aggregate({ where: { status: posted, deliveryDate: todayDate }, _sum: { totalAmount: true } }),
-    prisma.purchase.aggregate({ where: { status: posted, purchaseDate: monthRange }, _sum: { totalAmount: true }, _count: true }),
-    prisma.purchase.aggregate({ where: { status: posted, purchaseDate: todayDate }, _sum: { totalAmount: true } }),
+    prisma.purchase.aggregate({ where: { status: committedPurchase, purchaseDate: monthRange }, _sum: { totalAmount: true }, _count: true }),
+    prisma.purchase.aggregate({ where: { status: committedPurchase, purchaseDate: todayDate }, _sum: { totalAmount: true } }),
     // Outstanding = total - payments - approved adjustments (SRS 5.2).
     prisma.delivery.aggregate({
       where: unsettled,
@@ -111,11 +116,11 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     }),
     prisma.delivery.groupBy({ by: ["shopId"], where: unsettled }),
     prisma.purchase.aggregate({
-      where: unsettled,
+      where: unsettledPurchase,
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
       _count: true,
     }),
-    prisma.purchase.groupBy({ by: ["supplierId"], where: unsettled }),
+    prisma.purchase.groupBy({ by: ["supplierId"], where: unsettledPurchase }),
     prisma.customerPayment.aggregate({ where: { status: posted, paymentDate: monthRange }, _sum: { amount: true } }),
     prisma.supplierPayment.aggregate({ where: { status: posted, paymentDate: monthRange }, _sum: { amount: true } }),
     prisma.expense.aggregate({ where: { status: posted, expenseDate: monthRange }, _sum: { amount: true } }),
@@ -275,6 +280,7 @@ export async function getRecentSales(limit = 5): Promise<RecentSale[]> {
   }));
 }
 
+/** Committed purchases only (drafts and cancelled purchases are excluded). */
 export type RecentPurchase = {
   id: string;
   purchaseNumber: string;
@@ -288,7 +294,7 @@ export type RecentPurchase = {
 export async function getRecentPurchases(limit = 5): Promise<RecentPurchase[]> {
   await verifySession();
   const rows = await prisma.purchase.findMany({
-    where: { status: RecordStatus.POSTED },
+    where: { status: committedPurchase },
     orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
     take: limit,
     select: {
@@ -369,7 +375,7 @@ export const getMonthlySeries = cache(async (): Promise<MonthlySeries> => {
     }),
     prisma.purchase.groupBy({
       by: ["purchaseDate"],
-      where: { status: RecordStatus.POSTED, purchaseDate: range },
+      where: { status: committedPurchase, purchaseDate: range },
       _sum: { totalAmount: true },
     }),
   ]);
