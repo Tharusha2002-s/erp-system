@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  type CustomerLine,
+  allocationFigures,
+  customerInvoiceRows,
+  deliveryTotals,
+  deliveryVoidBlock,
+  invoiceDisplayName,
+  marginPercent,
+  priceWarnings,
+} from "../../lib/deliveries/rules";
+import { type DeliveryBatchInfo, validateDelivery } from "../../lib/deliveries/validation";
+import { parseFixed, parseSignedFixed, rescale, toPlainString as s } from "../../lib/fixed-decimal";
+
+const REQUEST = "0190a000-0000-7000-8000-00000000d001";
+const SHOP = "0190a000-0000-7000-8000-00000000a001";
+const B1 = "0190a000-0000-7000-8000-00000000b001";
+const B2 = "0190a000-0000-7000-8000-00000000b002";
+const B3 = "0190a000-0000-7000-8000-00000000b003";
+const SOAP = "0190a000-0000-7000-8000-00000000c001";
+const RICE = "0190a000-0000-7000-8000-00000000c002";
+const TODAY = "2026-12-23";
+
+const batch = (id: string, overrides: Partial<DeliveryBatchInfo> = {}): DeliveryBatchInfo => ({
+  id,
+  number: `B-${id.slice(-4)}`,
+  productId: SOAP,
+  status: "ACTIVE",
+  available: "50.000",
+  unitCost: "100.0000",
+  recommendedPrice: "140.00",
+  receivedDay: "2026-12-20",
+  product: { nameEn: "Sunlight Soap", isActive: true, allowsDecimal: false },
+  ...overrides,
+});
+
+const BATCHES = new Map([
+  [B1, batch(B1)],
+  [B2, batch(B2, { available: "30.000", unitCost: "120.0000" })],
+  [B3, batch(B3, { productId: RICE, available: "12.500", unitCost: "180.5000", product: { nameEn: "Rice", isActive: true, allowsDecimal: true } })],
+]);
+
+function deliver(lines: unknown[], fields: Record<string, string> = {}, context: Partial<Parameters<typeof validateDelivery>[1]> = {}) {
+  const data = new FormData();
+  const all = { requestId: REQUEST, shopId: SHOP, deliveryDate: TODAY, lines: JSON.stringify(lines), amountReceived: "0", paymentMethod: "CASH", ...fields };
+  for (const [k, v] of Object.entries(all)) data.set(k, v);
+  return validateDelivery(data, { today: TODAY, shop: { isActive: true }, batches: BATCHES, ...context });
+}
+
+const line = (batchId: string, quantity: string, distributorPrice = "150", retailPrice = "175") => ({ batchId, quantity, distributorPrice, retailPrice });
+
+describe("rounding matches PostgreSQL round() for negative values too", () => {
+  it("rounds half away from zero", () => {
+    assert.equal(s(rescale(parseSignedFixed("-1.235", 3)!, 2)), "-1.24");
+    assert.equal(s(rescale(parseSignedFixed("1.235", 3)!, 2)), "1.24");
+    assert.equal(s(rescale(parseSignedFixed("-1.234", 3)!, 2)), "-1.23");
+  });
+  it("parses signed database values", () => {
+    assert.deepEqual(parseSignedFixed("-12.50", 2), { units: -1250n, scale: 2 });
+    assert.equal(parseSignedFixed("--1", 2), null);
+  });
+});
+
+describe("batch allocation figures (each batch on its own buying price)", () => {
+  it("line total, cost, profit and shop margin per allocation", () => {
+    const f = allocationFigures({ quantity: "10", distributorPrice: "150", retailPrice: "175", unitCost: "100" })!;
+    assert.equal(s(f.total), "1500.00");
+    assert.equal(s(f.cost), "1000.00");
+    assert.equal(s(f.profit), "500.00");
+    assert.equal(s(f.shopProfit), "250.00");
+  });
+
+  it("two batches of one product keep separate costs; no average cost", () => {
+    const a = allocationFigures({ quantity: "10", distributorPrice: "150", retailPrice: "175", unitCost: "100" })!;
+    const b = allocationFigures({ quantity: "10", distributorPrice: "150", retailPrice: "175", unitCost: "120" })!;
+    assert.equal(s(b.profit), "300.00");
+    const t = deliveryTotals([a, b]);
+    assert.equal(s(t.total), "3000.00");
+    assert.equal(s(t.cost), "2200.00"); // 1000 + 1200, not 20 x average
+    assert.equal(s(t.profit), "800.00");
+    assert.equal(s(t.quantity), "20.000");
+  });
+
+  it("decimal quantities and 4-decimal costs round exactly like the database CHECKs", () => {
+    const f = allocationFigures({ quantity: "2.5", distributorPrice: "333.33", retailPrice: "360", unitCost: "180.5" })!;
+    assert.equal(s(f.total), "833.33"); // 833.325 -> half up
+    assert.equal(s(f.cost), "451.25");
+    assert.equal(s(f.profit), "382.08");
+    assert.equal(s(f.shopProfit), "66.68"); // 2.5 x 26.67 = 66.675
+    const g = allocationFigures({ quantity: "3", distributorPrice: "10", retailPrice: "10", unitCost: "208.3333" })!;
+    assert.equal(s(g.cost), "625.00"); // 624.9999
+  });
+
+  it("selling below cost or retail below the selling price gives negative figures, rounded like PostgreSQL", () => {
+    const f = allocationFigures({ quantity: "0.005", distributorPrice: "100", retailPrice: "99", unitCost: "1" })!;
+    assert.equal(s(f.shopProfit), "-0.01"); // 0.005 x -1 = -0.005 -> -0.01
+    const loss = allocationFigures({ quantity: "2", distributorPrice: "90", retailPrice: "100", unitCost: "100" })!;
+    assert.equal(s(loss.profit), "-20.00");
+  });
+
+  it("missing or invalid inputs give no figures", () => {
+    assert.equal(allocationFigures({ quantity: "", distributorPrice: "1", retailPrice: "1", unitCost: "1" }), null);
+    assert.equal(allocationFigures({ quantity: "0", distributorPrice: "1", retailPrice: "1", unitCost: "1" }), null);
+    assert.equal(allocationFigures({ quantity: "1", distributorPrice: "1.234", retailPrice: "1", unitCost: "1" }), null);
+  });
+
+  it("margin percentage", () => {
+    assert.equal(marginPercent(parseFixed("500", 2)!, parseFixed("1500", 2)!), 33.3);
+    assert.equal(marginPercent(parseFixed("350", 2)!, parseFixed("1550", 2)!), 22.6); // 22.58 rounds up
+    assert.equal(marginPercent(parseSignedFixed("-20", 2)!, parseFixed("180", 2)!), -11.1);
+    assert.equal(marginPercent(parseFixed("0", 2)!, parseFixed("0", 2)!), null);
+  });
+});
+
+describe("price warnings (the SRS sets no hard limit)", () => {
+  const p = (distributorPrice: string, retailPrice: string) => priceWarnings({ distributorPrice, retailPrice, unitCost: "100.0000", recommendedPrice: "140.00" });
+  it("warns below cost, below recommended, and when the shop's retail is below our price", () => {
+    assert.deepEqual(p("90", "120"), ["BELOW_COST"]);
+    assert.deepEqual(p("130", "150"), ["BELOW_RECOMMENDED"]);
+    assert.deepEqual(p("150", "140"), ["RETAIL_BELOW_DISTRIBUTOR"]);
+    assert.deepEqual(p("150", "175"), []);
+  });
+});
+
+describe("Sinhala display name (Appendix D)", () => {
+  it("uses the Sinhala name when present, else English", () => {
+    assert.equal(invoiceDisplayName("සබන්", "Soap"), "සබන්");
+    assert.equal(invoiceDisplayName(null, "Cooking Oil"), "Cooking Oil");
+    assert.equal(invoiceDisplayName("   ", "Cooking Oil"), "Cooking Oil");
+  });
+});
+
+describe("customer invoice rows", () => {
+  const cl = (productId: string, quantity: string, distributorPrice: string, lineTotal: string, shopProfit: string, retailPrice = "175.00"): CustomerLine => ({
+    productId,
+    displayName: "සබන්",
+    nameEn: "Soap",
+    unit: "Piece",
+    quantity,
+    distributorPrice,
+    retailPrice,
+    lineTotal,
+    shopProfit,
+  });
+  it("merges batches of the same product at the same prices (batches are internal)", () => {
+    const rows = customerInvoiceRows([cl(SOAP, "10.000", "150.00", "1500.00", "250.00"), cl(SOAP, "10.000", "150.00", "1500.00", "250.00")]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].quantity, "20.000");
+    assert.equal(rows[0].lineTotal, "3000.00");
+    assert.equal(rows[0].shopProfit, "500.00");
+    assert.equal(rows[0].shopProfitPerUnit, "25.00");
+  });
+  it("keeps different selling prices as separate rows, in order", () => {
+    const rows = customerInvoiceRows([cl(SOAP, "10.000", "150.00", "1500.00", "250.00"), cl(RICE, "1.000", "200.00", "200.00", "-25.00"), cl(SOAP, "5.000", "155.00", "775.00", "100.00")]);
+    assert.deepEqual(
+      rows.map((r) => [r.productId, r.quantity, r.distributorPrice]),
+      [
+        [SOAP, "10.000", "150.00"],
+        [RICE, "1.000", "200.00"],
+        [SOAP, "5.000", "155.00"],
+      ],
+    );
+  });
+  it("customer rows carry no cost fields", () => {
+    const [row] = customerInvoiceRows([cl(SOAP, "1.000", "150.00", "150.00", "25.00")]);
+    assert.deepEqual(Object.keys(row).sort(), ["displayName", "distributorPrice", "lineTotal", "nameEn", "productId", "quantity", "retailPrice", "shopProfit", "shopProfitPerUnit", "unit"]);
+  });
+});
+
+describe("delivery validation (server recomputes everything)", () => {
+  it("accepts two batches of the same product with different selling prices", () => {
+    const r = deliver([line(B1, "10", "150", "175"), line(B2, "10", "155", "180")], { amountReceived: "1000" });
+    assert.ok(r.ok);
+    assert.equal(r.value.lines.length, 2);
+    assert.deepEqual(
+      r.value.lines.map((l) => [l.unitCost, l.lineTotal, l.lineCost]),
+      [
+        ["100.0000", "1500.00", "1000.00"],
+        ["120.0000", "1550.00", "1200.00"],
+      ],
+    );
+    assert.equal(r.value.total, "3050.00");
+    assert.equal(r.value.cogs, "2200.00");
+    assert.equal(r.value.shopProfit, "500.00");
+    assert.deepEqual(r.value.payment, { amount: "1000.00", method: "CASH", reference: null });
+  });
+
+  it("ignores any totals the browser sends", () => {
+    const r = deliver([{ ...line(B1, "2"), lineTotal: "1.00", unitCost: "0.01" }], { total: "1.00", cogs: "0" });
+    assert.ok(r.ok);
+    assert.equal(r.value.total, "300.00");
+    assert.equal(r.value.lines[0].unitCost, "100.0000"); // from the batch, never the form
+  });
+
+  it("checks each batch's quantity on its own", () => {
+    const r = deliver([line(B1, "50"), line(B2, "31")]);
+    assert.ok(!r.ok);
+    assert.equal(r.errors["lines.0.quantity"], undefined);
+    assert.match(r.errors["lines.1.quantity"][0], /Only 30 available in batch/);
+  });
+
+  it("whole units, positive quantities and prices", () => {
+    const r = deliver([line(B1, "1.5"), line(B2, "0"), line(B3, "1.25", "0", "")]);
+    assert.ok(!r.ok);
+    assert.match(r.errors["lines.0.quantity"][0], /whole numbers/);
+    assert.match(r.errors["lines.1.quantity"][0], /greater than 0/);
+    assert.equal(r.errors["lines.2.quantity"], undefined); // kg allows decimals
+    assert.match(r.errors["lines.2.distributorPrice"][0], /more than 0/);
+    assert.match(r.errors["lines.2.retailPrice"][0], /retail price/);
+  });
+
+  it("rejects unknown, duplicate, inactive and unreceived batches", () => {
+    const pending = "0190a000-0000-7000-8000-00000000b009";
+    const inactive = "0190a000-0000-7000-8000-00000000b010";
+    const batches = new Map(BATCHES);
+    batches.set(pending, batch(pending, { status: "PENDING_RECEIPT" }));
+    batches.set(inactive, batch(inactive, { product: { nameEn: "Old Soap", isActive: false, allowsDecimal: false } }));
+    const r = deliver([line("not-a-uuid", "1"), line(B1, "1"), line(B1, "2"), line(pending, "1"), line(inactive, "1")], {}, { batches });
+    assert.ok(!r.ok);
+    assert.match(r.errors["lines.0.batchId"][0], /Choose a batch/);
+    assert.match(r.errors["lines.2.batchId"][0], /already on this delivery/);
+    assert.match(r.errors["lines.3.batchId"][0], /no received stock/);
+    assert.match(r.errors["lines.4.batchId"][0], /inactive/);
+  });
+
+  it("requires a shop, a valid date and at least one line", () => {
+    assert.match((deliver([], { shopId: "" }) as { errors: Record<string, string[]> }).errors.shopId[0], /Choose the shop/);
+    assert.match((deliver([line(B1, "1")], {}, { shop: { isActive: false } }) as { errors: Record<string, string[]> }).errors.shopId[0], /inactive/);
+    assert.match((deliver([line(B1, "1")], {}, { shop: null }) as { errors: Record<string, string[]> }).errors.shopId[0], /valid shop/);
+    assert.match((deliver([]) as { errors: Record<string, string[]> }).errors.lines[0], /at least one product/);
+    assert.match((deliver([line(B1, "1")], { deliveryDate: "2026-12-24" }) as { errors: Record<string, string[]> }).errors.deliveryDate[0], /future/);
+    assert.match((deliver([line(B1, "1")], { deliveryDate: "2026-12-19" }) as { errors: Record<string, string[]> }).errors.deliveryDate[0], /was received on 2026-12-20/);
+    assert.match((deliver([line(B1, "1")], { requestId: "x" }) as { errors: Record<string, string[]> }).errors.form[0], /expired/);
+  });
+
+  it("amount received now: 0 to the total, with a method", () => {
+    assert.ok(deliver([line(B1, "2")], { amountReceived: "300" }).ok);
+    const over = deliver([line(B1, "2")], { amountReceived: "300.01" });
+    assert.ok(!over.ok);
+    assert.match(over.errors.amountReceived[0], /more than the invoice total/);
+    const noMethod = deliver([line(B1, "2")], { amountReceived: "10", paymentMethod: "" });
+    assert.ok(!noMethod.ok);
+    assert.match(noMethod.errors.paymentMethod[0], /how the shop paid/);
+    const zero = deliver([line(B1, "2")], { amountReceived: "", paymentMethod: "" });
+    assert.ok(zero.ok);
+    assert.deepEqual(zero.value.payment, { amount: "0.00", method: null, reference: null });
+  });
+});
+
+describe("void rule", () => {
+  it("allows a posted invoice with only its own payment; refuses repeats, shared payments and adjustments", () => {
+    assert.equal(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 0 }), null);
+    assert.match(deliveryVoidBlock({ status: "VOIDED", sharedPayments: [], adjustments: 0 })!, /already been voided/);
+    assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: ["RCPT-2026-000004"], adjustments: 0 })!, /RCPT-2026-000004 also covers other invoices/);
+    assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 1 })!, /adjustments/);
+  });
+});

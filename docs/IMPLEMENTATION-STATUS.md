@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 7 (Inventory and batches): **complete** (migration applied to the live database). Stage 8 (Deliveries) not started.
+**Current stage:** Stage 8 (Shop deliveries and invoices): **complete**, except that its additive migration is waiting for approval to be applied to the live database. Stage 9 (Payments) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -11,10 +11,93 @@
 | 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | Done |
 | 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | Done |
 | 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | Done |
-| 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | **Done** |
-| 8+ | Deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | Done |
+| 8 | Deliveries and shop invoices: manual multi-batch selection, batch-level cost and profit, Sinhala invoice, void and correction | **Done** |
+| 9+ | Payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 8 summary: Shop deliveries and invoices
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Deliveries** (`/deliveries`) | Tiles from live data: sales this month (invoices, period), gross profit this month with cost of goods and margin (owner only), outstanding from shops, voided this month. List: invoice, shop, date, products, quantity, total, payment status, delivery status; search (invoice number, shop); shop, status, payment and date filters; pages; print and open actions. |
+| **New delivery** (`/deliveries/new`) | **Shop:** search active shops (name, owner, town, phone); shows contact, address and the real outstanding balance; "+ New shop" returns to the delivery. **Products:** search English, Sinhala or code; only active products with stock; image, code, total available, batch count; several products per delivery. **Batches:** every batch with stock listed separately (reference, buying price, recommended price, available, supplier, received date, purchase), nothing pre-selected; tick one or several batches of the same product, each with its own quantity, selling price and shop retail price. **Live figures** per batch allocation (line total, cost at that batch's price, gross profit and margin, shop margin) and for the invoice; price warnings (below cost, below recommended, retail below selling price). **Payment received now** (0 to total). **Review dialog**, then confirm. |
+| **Delivery page** (`/deliveries/[id]`) | Owner view: shop snapshot, invoice totals (paid, outstanding, payment status, shop potential profit), cost and profit card, **one row per batch allocation** with buying price, selling and retail price, line total, cost, profit and margin; payments; stock movements; notes. Actions: shop invoice, void (reason), copy to new delivery (after void). |
+| **Shop invoice** (`/deliveries/[id]/invoice`) | Business details, invoice number and date, shop details, **Sinhala product names** (English fallback), quantity, selling price, retail price, estimated margin per unit, amounts, subtotal, total, amount paid, outstanding, payment status, note, signature areas, VOID stamp. **Print / PDF** (A4, app chrome hidden). Never shows buying prices, batches, suppliers, cost, profit or internal notes. |
+| **Invoices** (`/invoices`) | Invoice register: total, paid, outstanding, payment and delivery status; the same filters plus **product** (history by product). |
+| **Shops** | Shop page: "New delivery", **delivery history** (invoice, date, products and quantities, total, payment status, amount due) and "All invoices for this shop". |
+| **Corrections** | Void returns every quantity to **its original batch**, voids the payment taken at delivery (with a cashbook reversal) and keeps the invoice marked VOID; a second void is refused. "Copy to new delivery" re-creates it for correction. |
+| **Elsewhere** | Product page links to its invoice history; inventory movements link each delivery; the dashboard already reads these invoices. |
+
+### Calculations (per batch allocation, never averaged)
+
+- Line total = round(quantity × selling price, 2); cost = round(quantity × **that batch's** buying price, 2); gross profit = line total − cost.
+- Shop potential profit = round(quantity × (retail − selling price), 2), labelled an estimate on the invoice.
+- Invoice total, COGS and shop potential profit = sums of the lines; outstanding = total − paid − adjustments.
+- Same exact BigInt arithmetic in the browser and on the server; the server recalculates everything; PostgreSQL CHECKs verify every line. Negative values (loss, negative shop margin) round like PostgreSQL.
+
+### Database changes
+
+Migration **`20261223210000_deliveries_invoices`**, additive only, verified on a throwaway schema (applies cleanly after the five existing migrations, no difference from `schema.prisma`) and used by every e2e run. **Not yet applied to the live database:** that step is held for your approval.
+
+| Change | Purpose |
+|---|---|
+| `deliveries.request_id UUID UNIQUE` (nullable) | A resubmitted delivery form opens the existing invoice instead of delivering twice |
+| UNIQUE `delivery_lines (delivery_id, batch_id)` | A batch appears once per invoice (two batches of one product are two lines) |
+| Trigger `delivery_lines_append_only` | Invoice lines are never edited or deleted |
+| Trigger `deliveries_guard` + function `guard_delivery_change()` | Posted invoices can't be deleted; number, shop, date, snapshots, totals and note can't change; a voided invoice can't be reinstated |
+| CHECK `deliveries_shop_name_snapshot` | The invoice always names the shop |
+
+Everything else reuses the approved Stage 1 tables (`deliveries`, `delivery_lines`, `customer_payments`, `customer_payment_allocations`, `cashbook_entries`, the `INV` and `RCPT` number series). No table was removed or rewritten.
+
+### Server code
+
+| Module | Purpose |
+|---|---|
+| `lib/deliveries/actions.ts` | `createDelivery` (one transaction: lock batches, validate, number, invoice + lines, `moveStock(DELIVERY_OUT)`, payment, audit), `voidDelivery`, shop/product/batch search actions |
+| `lib/deliveries/queries.ts` | Lists, summary tiles, owner detail, **`getCustomerInvoice` (shop-facing columns only)**, form context and copy-from-voided, shop history |
+| `lib/deliveries/posting.ts` | Payment at delivery (RCPT + allocation + cashbook IN) and its reversal |
+| `lib/deliveries/rules.ts`, `validation.ts` (pure) | Allocation figures, totals, margins, price warnings, Sinhala display name, shop-invoice rows, void rule; full server validation |
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | **Pass** |
+| `npm run build` | **Pass** |
+| `npm run test:unit` | **Pass: 79/79** (21 new for deliveries; signed rounding added to the decimal tests) |
+| `npm run test:e2e` | **Pass: 111/111** in two full runs (12 new delivery tests); the delivery spec also passes with screenshots on |
+
+What the 12 delivery tests (`tests/e2e/sales.spec.ts`) cover, against real PostgreSQL with stock received through GRN rows:
+
+1. **Search:** shops by town; inactive shops not offered; products by **English, Sinhala and code**; inactive products and products without stock never offered.
+2. **Multi-batch invoice:** Sunlight Soap from **two batches at different buying prices** (100 and 120), each ticked manually, at different selling prices, plus three more products (one in kg). Per-batch cost and profit (Rs. 1,000 / Rs. 1,200; never averaged), decimal rounding (2.5 kg × 333.33 = Rs. 833.33), invoice total Rs. 5,918.33, COGS Rs. 4,401.25, profit Rs. 1,517.08, shop margin Rs. 881.68; quantity checked per batch; partial payment.
+3. **Database after confirming:** invoice row and snapshots, five lines with their own cost snapshots, **only the chosen batches reduced** by exactly the delivered quantity, five DELIVERY_OUT movements with correct balances, payment + allocation + cashbook entry, audit record; the inventory ledger links the invoice.
+4. **Shop invoice:** Sinhala names with English fallback, prices, totals, paid and outstanding, estimated margin; **the HTML and page data contain no batch, supplier, buying price, cost, profit or internal note**; Noto Sans Sinhala loaded; print layout; PDF with the Sinhala font embedded.
+5. **History:** renaming the product and shop doesn't change the invoice; the database refuses edits and deletes of posted invoices and lines.
+6. **Server validation:** a request tampered on the wire (quantity 999) is refused; nothing changes.
+7. **Resubmission:** a replayed request creates no second invoice and takes stock once.
+8. **Concurrency:** two users deliver 15 from a batch holding 20 at the same time: one invoice, the other is told only 5 are left; stock never negative.
+9. **Void:** two users void at once: one succeeds, the other is refused; every quantity returns to its original batch (DELIVERY_REVERSAL), payment voided with a cashbook reversal, lines kept.
+10. **Correction:** voided invoice shows VOID; "Copy to new delivery" re-creates it and it can be confirmed.
+11. **Lists and history:** delivery and invoice filters, history by product, shop history and outstanding balance, tiles equal SQL; new shop from the delivery form.
+12. **Access and phone layout** of every delivery page.
+
+All Stage 2–7 tests still pass.
+
+### Remaining work and known limitations
+
+- **Live database migration:** `20261223210000_deliveries_invoices` must be applied (`npx prisma migrate deploy`) before deliveries can be saved on your own data. It is held for your approval.
+- **Business details on the invoice** come from Business Settings, which has no edit screen until Stage 12; until then the invoice header shows "Retail Distribution" with no address or phone.
+- **PDF** is the browser's Print → Save as PDF (Sinhala shaped correctly, font embedded). A one-click server-generated PDF file and Android share come later (decision T57).
+- **Later payments**, payment allocation across invoices, invoice adjustments (discounts, write-offs, returns credit) and the shop account view are Stage 9. Until then a delivery can be voided only if its only payment was the one taken at delivery.
+- **No invoice-level discount or extra charges** at delivery (not in the SRS; discounts will be invoice adjustments).
+- **Partial returns** from a shop (some items back) aren't built: the SRS lists returns policy as "to be approved". Today the whole delivery is voided and re-issued.
 
 ---
 
