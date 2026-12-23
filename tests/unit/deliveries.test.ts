@@ -137,6 +137,7 @@ describe("customer invoice rows", () => {
     displayName: "සබන්",
     nameEn: "Soap",
     unit: "Piece",
+    unitSymbol: "pcs",
     quantity,
     distributorPrice,
     retailPrice,
@@ -164,7 +165,7 @@ describe("customer invoice rows", () => {
   });
   it("customer rows carry no cost fields", () => {
     const [row] = customerInvoiceRows([cl(SOAP, "1.000", "150.00", "150.00", "25.00")]);
-    assert.deepEqual(Object.keys(row).sort(), ["displayName", "distributorPrice", "lineTotal", "nameEn", "productId", "quantity", "retailPrice", "shopProfit", "shopProfitPerUnit", "unit"]);
+    assert.deepEqual(Object.keys(row).sort(), ["displayName", "distributorPrice", "lineTotal", "nameEn", "productId", "quantity", "retailPrice", "shopProfit", "shopProfitPerUnit", "unit", "unitSymbol"]);
   });
 });
 

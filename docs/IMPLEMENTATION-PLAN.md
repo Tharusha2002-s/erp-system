@@ -13,8 +13,8 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 7 | Inventory: batches, stock movements, adjustments, low stock, valuation and reports | 4.6, 8.1–8.2 (stock) | Done |
 | 8 | Deliveries and shop invoices (manual batch selection, batch-level cost and profit, Sinhala invoice, void) | 4.7, 4.9, 7.4–7.5, App. D | Done |
 | 9 | **Payments and finance: shop collections and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports** | 4.8, 4.10, 4.11, 7.6–7.8, 8.1–8.2 (finance) | **Done** |
-| 10 | Remaining reports (Excel export, sales/stock dashboards by period), audit log views | 4.12, 8.2 | Next |
-| 11 | Receipt layouts for the 58/80 mm printer (design to be supplied) | 4.9, App. D | Planned |
+| 10 | **Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile settings, Excel export of all reports** | 4.9, 4.12, 6, App. D | **Done** (requested after Stage 9) |
+| 11 | Audit log views, remaining settings (numbering, units), report dashboards by period | 4.1, 4.12, 8.2 | Next |
 | 12 | Settings (business profile, numbering, units), Android APK (Capacitor) | 4.1, 2.3 | Planned |
 
 ---

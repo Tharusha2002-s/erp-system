@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 9 (Payments and financial management): **complete**, except that its additive migrations are waiting for approval to be applied to the live database. Stage 10 not started.
+**Current stage:** Stage 9 (Payments and financial management) and the requested follow-up (thermal receipt printing, business profile, Excel export): **complete**, except that their additive migrations are waiting for approval to be applied to the live database.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -14,9 +14,54 @@
 | 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | Done |
 | 8 | Deliveries and shop invoices: manual multi-batch selection, batch-level cost and profit, Sinhala invoice, void and correction | Done |
 | 9 | Payments and finance: shop payments and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | **Done** |
-| 10+ | Remaining reports (Excel), audit views, receipt printer layouts, settings, Android APK | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 10 | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile, Excel export of all reports | **Done** |
+| 11+ | Audit views, remaining settings, Android APK | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Receipt printing and Excel export (requested after Stage 9)
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Shop receipt** (`/deliveries/[id]/receipt`, "Print receipt" on every delivery and in the lists) | The owner's design: business name, INVOICE, invoice no. and date (dd/mm/yyyy), "Invoice to" (shop, owner, address, phone), Item / Qty-Unit / Unit Price / Retail Price / Total, TOTAL, Amount Paid, Outstanding Balance, signature line with name, title and phone, footer ("Thank you!"). Sinhala product names first, English fallback. **80 mm** (five columns) and **58 mm** (two-line items) layouts; the width is chosen in Settings and can be switched per device. VOID stamp on voided invoices. No buying price, batch, cost or profit. |
+| **Printing** | **Print**: the print dialog with the page sized exactly to the receipt (no margins), for a printer installed on the computer or phone. **Bluetooth printer**: Chrome / Edge connect to a BLE ESC/POS printer chosen in the browser's dialog; the receipt is drawn as an image at printer resolution (384 / 576 dots) so Sinhala prints correctly, and sent as ESC/POS raster with progress; the printer is remembered for the session. **Share image**: the same PNG to the printer's app (Android share sheet) or saved. |
+| **Business profile** (`/settings`) | Business name, address, phone, email, registration no., footer note, signatory name and title, receipt paper width, shop margin on the A4 invoice. Validated on the server, audited. Used by the receipt, the A4 invoice, payment receipts and vouchers. |
+| **Excel export** ("Excel" on `/reports` and `/inventory/reports`) | Every financial report (profit and loss, gross profit, sales and collections, shop outstanding, shop statement, shop payments, adjustments, supplier outstanding and payments, purchases and payments, expenses, cashbook) and every stock report (current, batch-wise, movements + totals sheet, low, out, valuation + category and supplier sheets), with the page's filters. Numbers, money, quantities and dates are real Excel values with formats; bold header and totals; frozen header. Owner login required. |
+
+### Database changes
+
+Migration **`20261223230000_business_profile`** (additive, verified on a throwaway schema, used by the e2e runs, **awaiting approval for the live database**): `business_settings.signatory_name`, `signatory_title`, `receipt_paper_mm` (default 80, CHECK 58 or 80), CHECK business name not blank.
+
+### Code
+
+| Module | Purpose |
+|---|---|
+| `lib/printing/receipt-data.ts` | Shop-facing receipt model from the customer invoice (design fields only) |
+| `components/deliveries/thermal-receipt.tsx`, `receipt-printer.tsx` | HTML receipt (58/80 mm) and the print / Bluetooth / share controls |
+| `lib/printing/receipt-canvas.ts` | Draws the receipt at printer resolution with the page fonts (Sinhala shaped by the browser) |
+| `lib/printing/escpos.ts`, `bluetooth.ts` | ESC/POS raster encoder (pure, unit-tested) and Web Bluetooth sender |
+| `lib/settings/*`, `components/settings/*`, `/settings` | Business profile |
+| `lib/export/xlsx.ts`, `report-export.ts`, `/api/export/report` | Excel writer (fflate zip) and report-to-workbook export |
+| Dependency | `fflate@0.8.4` (zip, no dependencies) |
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run test:unit` | **Pass: 103/103** (10 new: ESC/POS bit packing, bands, feed and chunking; Excel columns, dates, escaping, styles, sheet names, file names; receipt data and its privacy) |
+| `npm run test:e2e` | **Pass: 135/135** in a full run (6 new) |
+
+The 6 new tests (`tests/e2e/receipts.spec.ts`): business profile saved (and a blank name refused); the 80 mm receipt matches the design field by field, contains no internal data, is exactly 80 mm wide, prints alone, and its PDF embeds the Sinhala font; 58 mm layout, remembered after reload, and the shared image is 384 dots wide; **Bluetooth printing end to end against a simulated printer** (exact ESC/POS reset, raster header for 576 dots and feed bytes); Excel downloads of shop outstanding and stock valuation equal SQL totals; export requires login.
+
+### Remaining
+
+- **Live migrations** (Stage 9 + business profile) still need your approval.
+- **Bluetooth** works with **BLE** ESC/POS printers in Chrome / Edge (Android, Windows, macOS). Safari/iOS and Firefox don't support Web Bluetooth; Classic-Bluetooth-only printers: use Print (printer installed) or Share image to the printer's app. In the future Android APK, Bluetooth needs a native plugin.
+- The exact model of your printer wasn't given; most 58/80 mm portable printers accept ESC/POS raster. If yours needs a different setting (e.g. smaller chunks or a cutter command), it's one line in `lib/printing/bluetooth.ts` / `escpos.ts`.
 
 ---
 
