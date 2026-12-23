@@ -1,7 +1,7 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
 // Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving,
-// inventory_adjustments).
+// inventory_adjustments, deliveries_invoices).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -645,6 +645,9 @@ model StockMovement {
 /// Owner-only columns: cogs_amount (and derived gross profit = total - cogs),
 /// internal_notes. These must never be selected by invoice endpoints.
 /// Outstanding = total_amount - paid_amount - adjusted_amount.
+/// A posted invoice is history: a trigger refuses DELETE and any change to its
+/// number, shop, date, snapshots or totals, and a voided invoice stays voided.
+/// Only payment caches, internal notes and the void fields can change.
 model Delivery {
   id            String       @id @default(uuid(7)) @db.Uuid
   invoiceNumber String       @unique @map("invoice_number")
@@ -667,6 +670,7 @@ model Delivery {
 
   invoiceNote   String? @map("invoice_note") /// printed on invoice
   internalNotes String? @map("internal_notes") /// OWNER ONLY - never printed
+  requestId     String? @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't deliver twice
 
   createdById String    @map("created_by_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -689,6 +693,10 @@ model Delivery {
   @@map("deliveries")
 }
 
+/// One line per BATCH ALLOCATION: delivering one product from two batches
+/// gives two lines, each with its own quantity, prices and cost snapshot (no
+/// average cost). A batch appears at most once per invoice. Lines are
+/// append-only (trigger): a delivery is corrected by voiding it.
 /// All prices/costs/names are snapshots taken at delivery time.
 ///   line_total            = round(quantity x distributor_unit_price, 2)
 ///   line_cost   (COGS)    = round(quantity x unit_cost_snapshot, 2)      OWNER ONLY
@@ -723,6 +731,7 @@ model DeliveryLine {
   stockMovements StockMovement[]
 
   @@unique([deliveryId, lineNo])
+  @@unique([deliveryId, batchId])
   @@index([productId])
   @@index([batchId])
   @@map("delivery_lines")
