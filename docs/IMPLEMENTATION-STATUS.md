@@ -123,6 +123,7 @@ What the 14 purchase tests (`tests/e2e/purchases.spec.ts`) cover:
 | Pressing **Clear filters** while a typed search was still pending re-applied that search. | Any change to the search parameter cancels the pending debounced search. |
 | Ordering through "Save & place order" didn't re-check that the supplier and products were still active (the detail-page button did). | Both paths enforce it. |
 | TypeScript target ES2017 rejected BigInt literals. | Target ES2020 (type-checking only). |
+| **After the migration, a running `npm run dev` failed on every purchase query** ("Invalid value for argument `in`. Expected RecordStatus"). The dev server hot-reloaded the new code but kept the Prisma Client instance cached on `globalThis`, built for the old schema. | `lib/prisma.ts` ties the cached client to the `PrismaClient` class it came from: after `prisma generate`, the next reload replaces the stale client automatically (logged as "Prisma Client was regenerated"). Verified on the running dev server without a restart. |
 
 ### Remaining work and known limitations
 

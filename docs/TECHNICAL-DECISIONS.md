@@ -42,3 +42,4 @@ Decisions that shape the code, with the reason for each. Newest stage last. Busi
 | T24 | Payment made when ordering is dated with the **purchase date**; cancellation reversals with the **cancellation day**. | Cashbook reflects when money actually moved. |
 | T25 | TypeScript target raised to **ES2020** (type-checking only; Next compiles for the browser itself). | Needed for BigInt literals; BigInt is supported by every target browser and the Android WebView. |
 | T26 | **Unit tests** (`npm run test:unit`, Node test runner via tsx) for pure logic: decimal arithmetic, purchase validation and workflow/receipt rules. | Fast, exact checks of rules the GRN module will rely on. |
+| T27 | In development the Prisma client cached on `globalThis` is **tied to the generated `PrismaClient` class**; a regenerated client replaces it. | Otherwise a running dev server keeps validating against the pre-migration schema after `prisma generate`. |
