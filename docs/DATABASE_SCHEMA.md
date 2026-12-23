@@ -1,6 +1,6 @@
 # Database Schema Proposal
 
-**Status:** APPROVED 2026-12-23 (including decisions D1–D7). Applied to Neon in migration `20261223064551_init`.
+**Status:** APPROVED 2026-12-23 (including decisions D1–D7). Applied to Neon in migrations `20261223064551_init` and `20261223082705_master_data_fields` (Stage 4: four optional columns + guards).
 **Source:** SRS v5.3 (`docs/Retail_Distribution_Inventory_Management_SRS_v5.2_Cloudinary.pdf`)
 **Files:** [`prisma/schema.prisma`](../prisma/schema.prisma) (tables), [`prisma/constraints.sql`](../prisma/constraints.sql) (DB-level guards)
 **Stack:** PostgreSQL 18 on Neon · Prisma ORM 7.10.1 · `@prisma/adapter-pg`
@@ -108,9 +108,9 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 |---|---|
 | `categories` | `name` (unique), `is_active` |
 | `units` | `name`, `symbol` (unique), `allows_decimal` (piece = no, kg = yes) |
-| `products` | `product_name_en` (required), `product_name_si` (optional), `sku` (unique, optional), `category_id`, `unit_id`, `minimum_stock`, `is_active`, Cloudinary `image_url` + `cloudinary_public_id` + width/height/format/bytes |
-| `suppliers` | name, contact person, phone, email, address, notes, `is_active` |
-| `shops` | name, owner name, phone, address, notes, `is_active` (shops never get a login) |
+| `products` | `product_name_en` (required), `product_name_si` (optional), `sku` (unique, optional, stored trimmed + upper-case), `description` (Stage 4), `category_id`, `unit_id`, `minimum_stock`, `is_active`, Cloudinary `image_url` + `cloudinary_public_id` + width/height/format/bytes |
+| `suppliers` | name, contact person, phone, email, address, `registration_no` (Stage 4), notes, `is_active` |
+| `shops` | name, owner name, phone, `email` and `city` (Stage 4, indexed city), address, notes, `is_active` (shops never get a login) |
 
 ### 3.3 Purchasing, GRN and inventory
 

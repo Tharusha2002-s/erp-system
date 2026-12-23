@@ -1,6 +1,6 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
-// Source: SRS v5.3 (docs/). STATUS: APPROVED - applied in migration 20261223064551_init.
+// Source: SRS v5.3 (docs/). Migrations: 20261223064551_init, 20261223082705_master_data_fields.
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -312,7 +312,8 @@ model Product {
   id           String  @id @default(uuid(7)) @db.Uuid
   nameEn       String  @map("product_name_en")
   nameSi       String? @map("product_name_si") /// Sinhala (Unicode text)
-  sku          String? @unique
+  sku          String? @unique /// stored trimmed + upper-case (CHECK), so uniqueness is case-insensitive
+  description  String?
   categoryId   String? @map("category_id") @db.Uuid
   unitId       String  @map("unit_id") @db.Uuid
   minimumStock Decimal @default(0) @map("minimum_stock") @db.Decimal(14, 3)
@@ -346,16 +347,17 @@ model Product {
 }
 
 model Supplier {
-  id            String   @id @default(uuid(7)) @db.Uuid
-  name          String
-  contactPerson String?  @map("contact_person")
-  phone         String?
-  email         String?
-  address       String?
-  notes         String?
-  isActive      Boolean  @default(true) @map("is_active")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id             String   @id @default(uuid(7)) @db.Uuid
+  name           String
+  contactPerson  String?  @map("contact_person")
+  phone          String?
+  email          String?
+  address        String?
+  registrationNo String?  @map("registration_no") /// business registration number
+  notes          String?
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   purchases        Purchase[]
   stockBatches     StockBatch[]
@@ -372,7 +374,9 @@ model Shop {
   name      String
   ownerName String?  @map("owner_name")
   phone     String?
+  email     String?
   address   String?
+  city      String?
   notes     String?
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -382,6 +386,7 @@ model Shop {
   customerPayments CustomerPayment[]
 
   @@index([name])
+  @@index([city])
   @@map("shops")
 }
 
