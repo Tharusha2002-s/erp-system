@@ -558,7 +558,7 @@ test.describe("overview and reports", () => {
     await page.goto(`/reports?report=gross-profit&from=${daysAgo(3)}`);
     await expect(v(page.getByTestId("report-row")).filter({ hasText: "Tea Dust" })).toContainText(rs(3900)); // (10,000+2,500+4,000+3,000) - 0.8 x that
     await page.goto(`/reports?report=statement&shop=${ids.ruwan}&from=${daysAgo(30)}`);
-    await expect(v(page.getByTestId("statement-closing"))).toHaveText(rs(6800)); // 3,800 + the voided 3,000 payment
+    await expect(v(page.getByTestId("report-total-balance"))).toHaveText(rs(6800)); // 3,800 + the voided 3,000 payment
     if (process.env.E2E_SCREENSHOTS) await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/finance-report.png`, fullPage: true });
   });
 

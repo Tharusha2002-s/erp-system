@@ -12,12 +12,37 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 6 | GRN: receive goods into batches, discrepancies, print/PDF | 4.5 (GRN), 7.3, App. B | Done |
 | 7 | Inventory: batches, stock movements, adjustments, low stock, valuation and reports | 4.6, 8.1–8.2 (stock) | Done |
 | 8 | Deliveries and shop invoices (manual batch selection, batch-level cost and profit, Sinhala invoice, void) | 4.7, 4.9, 7.4–7.5, App. D | Done |
-| 9 | **Payments and finance: shop collections and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports** | 4.8, 4.10, 4.11, 7.6–7.8, 8.1–8.2 (finance) | **Done** |
-| 10 | **Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile settings, Excel export of all reports** | 4.9, 4.12, 6, App. D | **Done** (requested after Stage 9) |
-| 11 | Audit log views, remaining settings (numbering, units), report dashboards by period | 4.1, 4.12, 8.2 | Next |
-| 12 | Settings (business profile, numbering, units), Android APK (Capacitor) | 4.1, 2.3 | Planned |
-
+| 9 | Payments and finance: shop collections and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | 4.8, 4.10, 4.11, 7.6–7.8, 8.1–8.2 (finance) | Done |
+| 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile settings, Excel export | 4.9, 4.12, 6, App. D | Done (requested after Stage 9) |
+| 10 | **Reports & analytics: dashboard (KPIs, 9 charts), 14 report categories / 43 reports, period presets, per-report filters, CSV / Excel / print-PDF** | 4.13, 8.1–8.2 | **Done** |
+| 11 | Audit log views, remaining settings (numbering, units) | 4.1, 4.12 | Next (not started) |
+| 12 | Android APK (Capacitor) | 2.3 | Planned |
 ---
+
+## Stage 10: Reports & analytics (implemented)
+
+```
+  /reports        period chips (Today … This year, Custom) ─► KPIs + charts + report library
+  /reports/view   grouped menu ─► report ─► filters it declares ─► table (50 rows/page, totals over all rows)
+                                                                 ├► CSV (UTF-8 BOM) / Excel  (/api/export/report?scope=reports)
+                                                                 └► Print / Save as PDF (A4 landscape, app chrome hidden)
+  Every figure recomputed from records with the module rules (valid invoices, accepted GRN qty,
+  batch costs never averaged, outstanding from shopBalances / supplierBalances, cashbook active totals)
+```
+
+| Module | Purpose |
+|---|---|
+| `lib/reports/catalog.ts` | 14 categories, 43 reports and the filters each one uses |
+| `lib/reports/period.ts`, `filters.ts`, `filter-fields.ts`, `links.ts` | Period presets and buckets; validated filter parsing; filter labels and descriptions; links and Stage 9 redirects (pure, unit-tested) |
+| `lib/reports/build-trade.ts`, `build-accounts.ts`, `build-profit.ts`, `run.ts` | Report builders (server-side SQL aggregation) and the dispatcher |
+| `lib/reports/analytics.ts` | Dashboard KPIs, trends and rankings |
+| `lib/export/csv.ts`, `report-export.ts` | CSV writer; report export (CSV / Excel) with heading, period and filters |
+| `components/reports/*` | Column chart (1–2 series, tooltip, table view), bar list, stock status bar, period picker, filter bar, report select |
+
+### Hand-off to Stage 11
+
+- Report kinds are added in `catalog.ts` + a builder + one `case` in `run.ts`; the menu, filters and exports follow automatically.
+- Audit entries are not written for report views or exports (read-only); Stage 11 can add export auditing if wanted.
 
 ## Stage 9: Payments and finance (implemented)
 

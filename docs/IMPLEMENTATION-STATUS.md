@@ -1,7 +1,7 @@
 # Implementation Status
 
-**Last updated:** 2026-12-23
-**Current stage:** Stage 9 (Payments and financial management) and the requested follow-up (thermal receipt printing, business profile, Excel export): **complete** (all migrations applied to the live database).
+**Last updated:** 2026-12-24
+**Current stage:** Stage 10 (Reports & analytics): **complete**. No database changes in this stage. Stage 11 has not been started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -13,11 +13,80 @@
 | 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | Done |
 | 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | Done |
 | 8 | Deliveries and shop invoices: manual multi-batch selection, batch-level cost and profit, Sinhala invoice, void and correction | Done |
-| 9 | Payments and finance: shop payments and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | **Done** |
-| 10 | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile, Excel export of all reports | **Done** |
+| 9 | Payments and finance: shop payments and balance adjustments, supplier payments, expenses, cashbook, financial overview and reports | Done |
+| 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile, Excel export of all reports | Done |
+| 10 | Reports & analytics: dashboard with KPIs and charts, 14 report categories (43 reports), period presets and filters, CSV / Excel / print-PDF | **Done** |
 | 11+ | Audit views, remaining settings, Android APK | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 10 summary: Reports & analytics
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Analytics dashboard** (`/reports`) | Period chips (Today, Yesterday, This week, This month, Last month, This year) and a custom from / to, resolved in the business time zone. KPIs: invoiced sales (valid invoices, average invoice), collections, gross profit and margin, net profit / loss, expenses, purchases, paid to suppliers, shops owe now, owed to suppliers now, stock value now; each links to its report. Charts: sales vs collections, gross profit, purchases (per day / week / month), expenses by category, top products, top shops, shop outstanding, supplier outstanding, stock status. Report library of all 14 categories. |
+| **Report viewer** (`/reports/view?report=…`) | Grouped menu (sidebar on large screens, select on phones); period picker and only the filters that report uses (shop, supplier, product, category, invoice / payment / purchase / GRN / record status, movement type, method, adjustment type, direction, reversal state, grouping); heading with business name, period, active filters, generated time; 50 rows per page with totals over all rows; "show all rows" for printing; needs-a-shop / needs-a-supplier prompt for statements; "internal report" label on cost and profit reports. |
+| **Reports (43)** | **Sales**: trend, invoice lines, by shop, by product, by category, invoice history, voided invoices. **Purchases**: trend, lines, by supplier, by product, by status, outstanding. **GRN**: history, by supplier, by product, partial deliveries, discrepancies, damaged and rejected. **Inventory**: current, low, out of stock, valuation. **Batches**: batch-wise stock and value. **Stock movements**. **Shops**: performance, account statement. **Suppliers**: performance, account statement. **Payments**: shop, supplier. **Outstanding**: shops, suppliers. **Balance adjustments**. **Expenses**: history, trend, by category. **Cashbook**. **Profit**: profit and loss, trend, by product, by shop, by batch. |
+| **Exports** | **CSV** (UTF-8 with BOM for Sinhala, formula-injection guard) and **Excel** for every report, with the same filters and a heading (business, title, period, filters, generated time, currency, internal note); **Print / Save as PDF** on an A4-landscape print view. Owner login required. |
+| **Old links** | Stage 9 `/reports?report=…` links redirect to the same report in the viewer. |
+
+### Formulas (all recomputed from records; nothing stored or edited)
+
+| Figure | Formula |
+|---|---|
+| Sales | Σ `total_amount` of POSTED invoices dated in the period (voided invoices listed separately, never summed); line reports use `line_total` |
+| Collections | Σ POSTED shop payments in the period (not sales) |
+| Purchases | Σ total of ORDERED / PARTIALLY_RECEIVED / RECEIVED purchases dated in the period (not payments) |
+| GRN stock | Accepted quantity only; damaged / rejected valued at the line's buying price; short = expected − delivered |
+| Stock value | Σ remaining × that batch's buying price, per batch (never averaged, batches never merged) |
+| COGS / gross profit | Σ `line_cost` (each line's batch cost snapshot); gross = sales − COGS |
+| Net profit | gross − discounts − bad debts written off − expenses (corrections excluded, T65) |
+| Shop outstanding | invoices − payments + increases − reductions (`shopBalances()`); statement closing = outstanding |
+| Supplier outstanding | purchases − payments − supplier credits (`supplierBalances()`) |
+| Cashbook active totals | Σ IN / OUT excluding reversed entries and REVERSAL rows (both still listed) |
+
+### Database changes
+
+None. No migration; existing indexes on the date and status columns are used. No records are written by reports.
+
+### Code
+
+| Module | Purpose |
+|---|---|
+| `lib/reports/catalog.ts`, `period.ts`, `filters.ts`, `filter-fields.ts`, `links.ts`, `cells.ts` | Catalogue, periods, validated filters, filter descriptions, links, exact decimal sums (pure) |
+| `lib/reports/build-trade.ts`, `build-accounts.ts`, `build-profit.ts`, `run.ts`, `analytics.ts`, `options.ts` | Report builders, dispatcher, dashboard data, filter options (owner session checked) |
+| `lib/inventory/queries.ts` | + `listMovementsForReport` (capped movement list) |
+| `lib/export/csv.ts`, `report-export.ts`, `/api/export/report` | CSV writer; `scope=reports&format=csv|xlsx` |
+| `components/reports/*` | Column chart, bar list, stock status bar, period picker, filter bar, report select |
+| `app/(app)/reports/page.tsx`, `reports/view/page.tsx` | Dashboard and viewer |
+| `app/globals.css` | Second chart series colour (light / dark) |
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit`, `npx eslint .` | Clean |
+| `npm run test:unit` | **Pass: 116/116** (13 new: period presets incl. year end and leap year, Monday weeks, zero-filled buckets, automatic grouping, catalogue integrity, filter parsing ignores undeclared and invalid values, filter descriptions, Stage 9 link mapping, exact decimal sums, CSV quoting / BOM / formula guard / file names) |
+| `npm run test:e2e` | **Pass: 144/144** in a full run (9 new in `tests/e2e/reports.spec.ts`; 2 existing specs updated for the new viewer) |
+| Production build | Pass (part of the e2e run) |
+
+The 9 new tests use a self-contained fixture (own supplier, product, category, shops, dated six weeks back) and compare with hand-computed values or SQL: dashboard KPIs equal SQL for the period, charts show the fixture's products and shops, tooltip and table view work, presets change the period; sales count valid invoices only (voided listed, not summed); filter bar changes the URL and rows, undeclared filters are hidden, bad values ignored; GRN reports count only accepted quantity, damaged and rejected values, batch-wise stock keeps two batches separate and valuation = Σ remaining × batch price; profit by batch uses each batch's own price (4,000 + 900), P&L gross and expenses; shop and supplier statements reconcile with outstanding, cashbook active totals equal SQL without reversed entries; CSV has BOM, heading, filters, Sinhala and totals, Excel has the same totals, statement export without a shop is refused; old links redirect, print view hides the menu and filters; exports and pages need login; no horizontal overflow at phone width.
+
+#### Problem found and fixed during Stage 10
+
+- An impossible date such as `2026-02-30` passed the date check (JavaScript rolls it into March) and would have reached PostgreSQL; the period parser now round-trips the date. Found by the new unit test.
+
+### Remaining work and known limitations
+
+- **PDF** is the browser's "Save as PDF" from the print view; page numbers come from the browser's "Headers and footers" option. There is no server-generated PDF.
+- Detail reports list at most **5,000 rows**; beyond that the page, CSV and workbook say the report is incomplete and ask to narrow the period or filters.
+- Reports read live records, so a past period's figures change if one of its invoices or payments is voided later (the voided record drops out of its original period). Adjustment reversals and cashbook reversals are dated when they are made.
+- Pre-existing (Stages 5–9): list pages and some forms accept an impossible date such as 2026-02-30 in the URL or a tampered form, which PostgreSQL then rejects with an error page. The Stage 10 period parser rejects such dates; the older parsers can get the same check in a later stage.
+- Report views and exports are not written to the audit log.
 
 ---
 
