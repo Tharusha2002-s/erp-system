@@ -1,6 +1,7 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
-// Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving).
+// Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving,
+// inventory_adjustments).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -574,6 +575,8 @@ model GrnLine {
 
 /// Manual stock correction with mandatory reason (FR-STK-05). A mistaken
 /// adjustment is reversed by a new adjustment pointing at it (reversal_of_id).
+/// Loss reasons (damaged, expired, lost, returned) can only reduce stock (CHECK).
+/// Never changes stock_batches.initial_quantity (the accepted GRN quantity).
 model StockAdjustment {
   id               String                @id @default(uuid(7)) @db.Uuid
   adjustmentNumber String                @unique @map("adjustment_number")
@@ -583,6 +586,7 @@ model StockAdjustment {
   reason           StockAdjustmentReason
   reasonNote       String                @map("reason_note")
   reversalOfId     String?               @unique @map("reversal_of_id") @db.Uuid
+  requestId        String?               @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't adjust twice
   createdById      String                @map("created_by_id") @db.Uuid
   createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -629,6 +633,7 @@ model StockMovement {
   @@index([batchId, createdAt])
   @@index([productId, movementDate])
   @@index([movementDate])
+  @@index([movementType, movementDate])
   @@map("stock_movements")
 }
 
