@@ -8,9 +8,9 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 2 | Owner authentication, sessions, app shell | 4.1 | Done |
 | 3 | Dashboard from live data | 8.1 | Done |
 | 4 | Products (Cloudinary images), categories, suppliers, shops | 4.2–4.4 | Done |
-| 5 | **Purchases** | 4.5, 7.2 | **Done** |
-| 6 | GRN: receive goods into batches, discrepancies, print/PDF | 4.5 (GRN), 7.3, App. B | Next |
-| 7 | Inventory: batch list, stock movements, adjustments, valuation | 4.6 | Planned |
+| 5 | Purchases | 4.5, 7.2 | Done |
+| 6 | **GRN: receive goods into batches, discrepancies, print/PDF** | 4.5 (GRN), 7.3, App. B | **Done** |
+| 7 | Inventory: batch list, stock movements, adjustments, valuation | 4.6 | Next |
 | 8 | Deliveries and shop invoices (manual batch selection, Sinhala PDF) | 4.7, 4.9, 7.4–7.5, App. D | Planned |
 | 9 | Payments: shop collections, supplier settlements, allocations, adjustments | 4.8, 4.10, 7.6–7.7 | Planned |
 | 10 | Expenses and cashbook | 4.11, 7.8 | Planned |
@@ -18,6 +18,25 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 12 | Settings (business profile, numbering, units), Android APK (Capacitor) | 4.1, 2.3 | Planned |
 
 ---
+
+## Stage 6: GRN (implemented)
+
+```
+  ORDERED / PARTIALLY_RECEIVED purchase
+        │  Receive goods → enter received / damaged / rejected per line (+ close short)
+        ▼  Confirm (one transaction, purchase + lines locked, one-time request id)
+  GRN (CONFIRMED) ──► accepted qty into each line's batch  (+ GRN_RECEIPT movement)
+        │           ──► purchase_lines.received (+closed) ──► purchase status recomputed
+        │           ──► GRN_REJECTION / GRN_SHORTAGE adjustments ──► supplier payable reduced (capped)
+        └─ Void (reason) ──► GRN_REVERSAL movements, quantities and adjustments reversed (only if stock unused)
+```
+
+### Hand-off to Stage 7 (Inventory)
+
+- **Batches:** `stock_batches` (one per purchase line) hold `initial_quantity` (total accepted) and `remaining_quantity`; available stock = Σ remaining of ACTIVE batches.
+- **Receipts:** each is a `GRN_RECEIPT` movement linked to its `grn_lines` row (GRN, purchase line, unit cost, received date). List these per batch instead of creating another receipt table.
+- **Ledger:** every stock change must be a `stock_movements` row with `balance_after`; Σ movements per batch = remaining (already true for GRN receipts and reversals).
+- **Adjustments:** use `stock_adjustments` with the ADJUSTMENT movement type. Reducing a batch below what a GRN accepted makes that GRN non-voidable (already enforced).
 
 ## Stage 5: Purchases (implemented)
 

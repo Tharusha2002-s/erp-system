@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 5 (Purchase management): **complete**. Stage 6 (GRN) not started.
+**Current stage:** Stage 6 (GRN / goods receiving): **complete**. Stage 7 (Inventory) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -9,10 +9,111 @@
 | 2 | Database implementation, owner authentication, app shell UI | Done |
 | 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | Done |
 | 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | Done |
-| 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | **Done** |
-| 6+ | GRN, inventory, deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | Done |
+| 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | **Done** |
+| 7+ | Inventory, deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 6 summary: Goods Received Notes (GRN)
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **GRN list** (`/grn`) | GRN number, purchase (linked), supplier, received date and time, products, received and accepted quantities, status, created date. Search by GRN number, purchase reference or delivery note; filters for supplier, status and received-date range; pagination; card layout on phones; empty states. |
+| **Receive goods** (`/grn/new`) | Choose from **eligible purchases only** (Ordered / Partially received with something outstanding), searchable; or open it from the purchase's **Receive goods** button. Shows supplier details, and per product the ordered, previously received and **remaining** quantities, buying price and batch. You enter **received now**, **damaged** and **rejected**; the form shows the accepted quantity and value live (exact decimals). Also: **Receive all remaining**, a per-line discrepancy note, **"No more will be delivered"** (close a short line), the received date and time, the supplier delivery note and notes. A confirmation dialog summarises what goes into stock. |
+| **Stock** | Only **accepted** quantity goes into that purchase line's batch (initial + remaining; batch becomes ACTIVE), with one **GRN_RECEIPT** movement per line (accepted quantity, balance after, received date, unit-cost snapshot). Damaged and rejected goods are recorded but never stocked. |
+| **Purchase integration** | The received (and closed) quantities update the purchase lines, and the status is recomputed: Ordered → Partially received → Received. Several GRNs per purchase work. A purchase is never marked fully received while anything is outstanding. |
+| **Supplier balance** | The value of damaged and rejected goods (optional, on by default) and of closed shortfalls is deducted from the payable as purchase adjustments, **capped at what is still owed**; any excess is flagged for the Payments stage. |
+| **GRN document** (`/grn/[id]`) | Business name, GRN number, purchase and supplier bill references, delivery note, supplier details, received date and time and person. Per product: English and **Sinhala** names, code, batch, ordered, received, accepted, damaged/rejected, short (closed), unit price and accepted value; totals; notes and discrepancies; supplier-balance deductions; three signature areas. **Print / PDF** (app chrome hidden). Internal only: no selling prices or profit. |
+| **Void** | With a reason: reverses stock (only if it's still in the batch), received/closed quantities and deductions; the purchase status is recomputed and the document is marked VOID. Refused if stock from the GRN has already been used. |
+
+### Stock calculation rules
+
+- **Available stock** of a product = Σ `remaining_quantity` of its ACTIVE batches (unchanged rule, now fed by GRNs).
+- **Per GRN line:** received = accepted + damaged + rejected; short = outstanding − received (both DB CHECKs).
+- **Stock change** = +accepted (GRN_RECEIPT) or −accepted on void (GRN_REVERSAL). Σ movements per batch = remaining (tested).
+- **Purchase line:** received + closed ≤ ordered (DB CHECK). A line is complete when received + closed = ordered.
+
+### Database changes
+
+Migration **`20261223170141_grn_receiving`**, applied with `migrate deploy`. It is **additive only**. It was hand-written: Prisma's diff added required columns with no values, so the new required columns are added, **backfilled**, then made NOT NULL. Verified on a throwaway schema to match `schema.prisma` exactly.
+
+| Change | Purpose |
+|---|---|
+| `goods_received_notes.delivery_reference`, `request_id UUID UNIQUE`, index on `received_at` | Supplier delivery note; one-time submission ID (no double receipts); date filters |
+| `grn_lines.unit_cost NUMERIC(14,4)`, `accepted_value NUMERIC(14,2)`, `closes_line BOOLEAN` | Buying-price snapshot per receipt, receipt value, closed-short flag |
+| `purchase_lines.closed_quantity NUMERIC(14,3)` | Shortfall that will not be delivered |
+| CHECK `purchase_lines_receipt_range` (replaces `purchase_lines_received_range`) | received + closed ≤ ordered: the database-level over-receiving guard |
+| CHECKs `grn_lines_accepted_value`, `grn_lines_unit_cost_nonneg`, `grn_lines_close_needs_short`, `grn_delivery_reference_not_blank` | Formula and consistency guards |
+
+The existing GRN, GRN line, stock movement and purchase adjustment tables from the approved Stage 1 schema are reused. **No separate receipt table:** each receipt is a GRN line plus its movement (decision T29).
+
+### Server actions and queries
+
+| Module | Operations |
+|---|---|
+| `lib/grn/actions.ts` (Server Actions, session-checked) | `confirmGrn(purchaseId)`: one transaction (locks, idempotency, stock, movements, purchase, adjustments, audit). `voidGrn(id, reason)`: guarded reversal. |
+| `lib/grn/queries.ts` | `listGrns`, `getGrn` (document data, void eligibility), `listReceivablePurchases`, `getPurchaseForReceiving` |
+| `lib/grn/validation.ts` (pure) | `validateGrn`, `outstandingOf` |
+| `lib/purchases/rules.ts` | `canReceive`; `deriveReceiptStatus` counts closed quantity; `canCancel` ignores voided GRNs |
+| `lib/time.ts` | `zonedLocalToUtc`, `utcToZonedLocal`, `zonedDayRange` (Asia/Colombo wall clock ↔ UTC) |
+
+### Pages and components
+
+- Pages: `/grn`, `/grn/new` (purchase chooser, or `?purchase=` form), `/grn/[id]` (document, print, void)
+- GRN components: `components/grn/`
+  - `grn-form.tsx`: line entry, live values, close short, confirmation
+  - `grn-document.tsx`: printable document
+  - `grn-actions.tsx`: Print / PDF, void dialog
+- Updated:
+  - `GrnStatusBadge`
+  - purchase detail: **Receive goods** button, linked GRN list, "closed short" on lines
+  - purchase rules and queries
+  - success messages
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | **Pass** |
+| `npm run build` | **Pass** (3 new GRN routes) |
+| `npm run test:unit` | **Pass: 38/38** (13 new: GRN quantities, discrepancies, closing short, over-receiving, times, receipt status with closed lines, cancel/receive rules, time-zone conversion) |
+| `npm run test:e2e` | **Pass: 86/86** (with screenshot tests): 30 auth + 10 dashboard + 20 master data + 15 purchases + **11 GRN**; a second full run without screenshots: **84/84** |
+
+What the 11 GRN tests (`tests/e2e/receiving.spec.ts`) cover, against real PostgreSQL:
+
+1. **Eligibility:** only ordered purchases with something outstanding are offered; search works.
+2. **Partial delivery with damage:** 20 received, 2 damaged, 1 rejected → batch +17 (not 20), one receipt movement, purchase Partially received, Rs. 625.00 deducted, product stock 17, document totals and discrepancy text correct.
+3. **Second GRN on the same purchase:** a short line closed and the other line fully received → purchase **Received**; **two separate receipts in one batch**; Rs. 208.33 shortage deducted; outstanding payable Rs. 5,666.67; "Receive goods" disappears.
+4. **Over-receiving rejected** by the browser and the server; fully received purchases can't be received again.
+5. **Duplicate submission:** replaying the exact form POST creates no second GRN and adds no stock.
+6. **Concurrency:** two people receive the last 6 units at once → exactly one GRN succeeds and the other is refused; received = ordered; stock correct.
+7. **Void:** stock reversed (−17 reversal movement), received quantity and Rs. 625 deduction reversed, purchase back to Partially received and receivable again.
+8. **Void blocked** when a GRN's stock has already been used.
+9. **Filters:** GRN number, purchase reference, delivery note, status, supplier, date range.
+10. **Printable document:** app chrome hidden in print; Sinhala names; signature areas; no selling prices or profit; **PDF generated** (1-page A4). Visually reviewed.
+11. **Access and layout:** login required; no sideways scrolling on a phone.
+
+Stage 2–5 tests all still pass, including purchase status rules now driven by real GRNs.
+
+#### Problems found and fixed during Stage 6
+
+| Problem | Fix |
+|---|---|
+| Prisma's migration diff added required columns with no values (would fail on existing data). | Hand-written add → backfill → NOT NULL migration, verified against the schema. |
+| A failed test made Playwright re-run the purchases spec's `beforeAll`, inserting duplicate suppliers and cascading into unrelated failures. | Fixture inserts are idempotent. |
+
+### Remaining work and known limitations
+
+- **Inventory screens** (Stage 7): batch list, receipt history per batch, stock adjustments, valuation. The data is in place (decision T29 and the hand-off notes in IMPLEMENTATION-PLAN.md).
+- **Supplier credits and refunds** (Payments stage): when the deduction for damaged, rejected or short goods exceeds the unpaid balance, the GRN reports the excess but nothing records a refund yet.
+- **Draft GRNs** are not supported (decision T28); a GRN is confirmed in one step.
+- **Expiry dates** per receipt are not in the SRS and not captured.
+- **PDF** comes from the browser's Print → Save as PDF. Server-side PDF with embedded Sinhala fonts arrives with shop invoices (Stage 8).
 
 ---
 

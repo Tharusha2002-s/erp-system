@@ -48,8 +48,9 @@ test.describe.configure({ timeout: 90_000 });
 
 test.beforeAll(async () => {
   await withTestDb(async (client) => {
-    await client.query("INSERT INTO suppliers (id, name, phone, updated_at) VALUES (gen_random_uuid(), 'Lanka Wholesale', '011 222 3333', now())");
-    await client.query("INSERT INTO suppliers (id, name, is_active, updated_at) VALUES (gen_random_uuid(), 'Old Supplier', false, now())");
+    // Idempotent: Playwright re-runs beforeAll in a fresh worker after a failure.
+    await client.query("INSERT INTO suppliers (id, name, phone, updated_at) SELECT gen_random_uuid(), 'Lanka Wholesale', '011 222 3333', now() WHERE NOT EXISTS (SELECT 1 FROM suppliers WHERE name = 'Lanka Wholesale')");
+    await client.query("INSERT INTO suppliers (id, name, is_active, updated_at) SELECT gen_random_uuid(), 'Old Supplier', false, now() WHERE NOT EXISTS (SELECT 1 FROM suppliers WHERE name = 'Old Supplier')");
   });
 });
 
@@ -239,7 +240,7 @@ test.describe("purchase lifecycle", () => {
       withTestDb((client) =>
         client.query("UPDATE purchase_lines SET received_quantity = 10.001 WHERE purchase_id = (SELECT id FROM purchases WHERE purchase_number = 'PUR-TEST-0002')"),
       ),
-    ).rejects.toThrow(/purchase_lines_received_range/);
+    ).rejects.toThrow(/purchase_lines_receipt_range/);
 
     await login(page);
     await page.goto("/purchases?q=PUR-TEST-0002");

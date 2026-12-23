@@ -97,6 +97,7 @@ test.describe("signed in", () => {
         "/suppliers": "New supplier",
         "/shops": "New shop",
         "/purchases": "New purchase",
+        "/grn": "Receive goods",
       };
       await expect(page.getByRole("main").getByText(bodyText[path] ?? `${label} module coming in a later stage`).first()).toBeVisible();
       await expect(sidebar.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
