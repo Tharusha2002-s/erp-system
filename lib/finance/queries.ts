@@ -7,7 +7,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import type { BalanceDirection, CashbookEntryType, PaymentMethod, PaymentStatus, RecordStatus, ShopAdjustmentType } from "@/lib/generated/prisma/enums";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
+import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
 import { type OpenItem, type StatementEvent, buildStatement, sortItems } from "./rules";
 import { METHODS } from "./validation";
 
@@ -17,14 +17,13 @@ import { METHODS } from "./validation";
  * nothing is read from a separately maintained total.
  */
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO = new Prisma.Decimal(0);
 const dec = (v: unknown) => new Prisma.Decimal(v === null || v === undefined ? 0 : String(v));
 const m2 = (v: unknown) => dec(v).toFixed(2);
 
 export const idParam = (raw: RawSearchParams, key: string) => (UUID_RE.test(first(raw, key)) ? first(raw, key) : "");
-export const dayParam = (raw: RawSearchParams, key: string) => (DAY_RE.test(first(raw, key)) ? first(raw, key) : "");
+export const dayParam = (raw: RawSearchParams, key: string) => (isCalendarDay(first(raw, key)) ? first(raw, key) : "");
 export const searchParam = (raw: RawSearchParams) => first(raw, "q").normalize("NFC").trim().slice(0, 100);
 export const pageParam = (raw: RawSearchParams) => Math.min(Math.max(Number.parseInt(first(raw, "page"), 10) || 1, 1), 10_000);
 export const methodParam = (raw: RawSearchParams) => (METHODS.includes(first(raw, "method") as PaymentMethod) ? (first(raw, "method") as PaymentMethod) : "");

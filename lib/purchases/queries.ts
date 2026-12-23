@@ -6,7 +6,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentStatus, PurchaseStatus } from "@/lib/generated/prisma/enums";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
+import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
 import { type PurchaseFacts, PURCHASE_STATUS_LABEL } from "./rules";
 
 /** Purchase queries (owner-facing). Every export verifies the session. */
@@ -14,7 +14,6 @@ import { type PurchaseFacts, PURCHASE_STATUS_LABEL } from "./rules";
 const STATUSES = Object.keys(PURCHASE_STATUS_LABEL) as PurchaseStatus[];
 const SORTS = ["date", "total", "reference"] as const;
 type PurchaseSort = (typeof SORTS)[number];
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type PurchaseListParams = {
@@ -39,8 +38,8 @@ export function parsePurchaseListParams(raw: RawSearchParams): PurchaseListParam
     q: first(raw, "q").normalize("NFC").trim().slice(0, 100),
     supplier: UUID_RE.test(supplier) ? supplier : "",
     status: STATUSES.includes(status) ? status : "",
-    from: DAY_RE.test(from) ? from : "",
-    to: DAY_RE.test(to) ? to : "",
+    from: isCalendarDay(from) ? from : "",
+    to: isCalendarDay(to) ? to : "",
     sort: SORTS.includes(sort) ? sort : "date",
     dir: dir === "asc" || dir === "desc" ? dir : sort === "reference" ? "asc" : "desc",
     page: Math.min(Math.max(Number.parseInt(first(raw, "page"), 10) || 1, 1), 10_000),

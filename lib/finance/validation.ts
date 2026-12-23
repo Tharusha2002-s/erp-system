@@ -1,6 +1,7 @@
 import { compare, parseFixed, toPlainString as fmt, add, zero } from "@/lib/fixed-decimal";
 import type { BalanceDirection, PaymentMethod, ShopAdjustmentType } from "@/lib/generated/prisma/enums";
 import { ADJUSTMENT_TYPES } from "./rules";
+import { isCalendarDay } from "@/lib/time";
 
 /**
  * Server-side validation for the finance forms. Amounts and allocations are
@@ -10,7 +11,6 @@ import { ADJUSTMENT_TYPES } from "./rules";
 
 const MAX_MONEY = parseFixed("999999999999.99", 2)!;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const METHODS: PaymentMethod[] = ["CASH", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"];
 
 type Errors = Record<string, string[]>;
@@ -28,7 +28,7 @@ function collector() {
 
 function day(formData: FormData, key: string, today: string, fail: (k: string, m: string) => void, label: string): string {
   const value = text(formData.get(key));
-  if (!DAY_RE.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) fail(key, `Enter the ${label}.`);
+  if (!isCalendarDay(value)) fail(key, `Enter the ${label}.`);
   else if (value > today) fail(key, `The ${label} can't be in the future.`);
   else if (value < "2000-01-01") fail(key, "Enter a realistic date.");
   return value;

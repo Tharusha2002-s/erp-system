@@ -1,6 +1,7 @@
 import { compare, parseFixed, toPlainString as fmt } from "@/lib/fixed-decimal";
 import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/validation";
 import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
+import { isCalendarDay } from "@/lib/time";
 
 /**
  * Server-side validation of the delivery form (SRS 7.4). The browser's
@@ -12,7 +13,6 @@ import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
 export const MAX_LINES = 100;
 const MAX_MONEY = parseFixed("999999999999.99", 2)!; // NUMERIC(14,2)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type LineInput = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string };
 
@@ -99,7 +99,7 @@ export function validateDelivery(
   else if (!context.shop.isActive) fail("shopId", "This shop is inactive. Reactivate it before delivering.");
 
   const deliveryDate = text(formData.get("deliveryDate"));
-  const validDate = DAY_RE.test(deliveryDate) && !Number.isNaN(Date.parse(`${deliveryDate}T00:00:00Z`));
+  const validDate = isCalendarDay(deliveryDate);
   if (!validDate) fail("deliveryDate", "Enter the delivery date.");
   else if (deliveryDate > context.today) fail("deliveryDate", "The delivery date can't be in the future.");
 

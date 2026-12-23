@@ -95,3 +95,13 @@ export function zonedDayRange(day: string, timeZone: string): { start: Date; end
   const end = zonedLocalToUtc(`${next.toISOString().slice(0, 10)}T00:00`, timeZone)!;
   return { start, end };
 }
+
+/**
+ * True for a real calendar day written as YYYY-MM-DD. "2026-02-30" is
+ * rejected: JavaScript would roll it into March and PostgreSQL would refuse it.
+ */
+export function isCalendarDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const t = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === value;
+}

@@ -8,7 +8,7 @@ import { shopBalances } from "@/lib/finance/queries";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
+import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
 import { type CustomerLine, deliveryVoidBlock } from "./rules";
 
 /**
@@ -20,13 +20,12 @@ import { type CustomerLine, deliveryVoidBlock } from "./rules";
  * they can't leak into the printed page, its PDF or its page data.
  */
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO = new Prisma.Decimal(0);
 const PAYMENT_STATUSES: PaymentStatus[] = ["UNPAID", "PARTIALLY_PAID", "PAID"];
 
 const idParam = (raw: RawSearchParams, key: string) => (UUID_RE.test(first(raw, key)) ? first(raw, key) : "");
-const dayParam = (raw: RawSearchParams, key: string) => (DAY_RE.test(first(raw, key)) ? first(raw, key) : "");
+const dayParam = (raw: RawSearchParams, key: string) => (isCalendarDay(first(raw, key)) ? first(raw, key) : "");
 
 // =================================================================== list ===
 

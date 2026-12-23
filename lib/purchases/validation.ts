@@ -1,4 +1,5 @@
 import { add, compare, lineTotal, parseFixed, toPlainString as fmt, zero } from "@/lib/fixed-decimal";
+import { isCalendarDay } from "@/lib/time";
 
 /**
  * Server-side validation of the purchase form. Returns either clean values
@@ -70,7 +71,7 @@ export function validatePurchase(
   else if (!UUID_RE.test(supplierId)) fail("supplierId", "Choose a valid supplier.");
 
   const purchaseDate = text(formData.get("purchaseDate"));
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || Number.isNaN(Date.parse(`${purchaseDate}T00:00:00Z`))) {
+  if (!isCalendarDay(purchaseDate)) {
     fail("purchaseDate", "Enter a valid date.");
   } else if (purchaseDate > options.today) {
     fail("purchaseDate", "The purchase date can't be in the future.");

@@ -8,7 +8,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import type { StockAdjustmentReason, StockMovementType } from "@/lib/generated/prisma/enums";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, fromDbDate, toDbDate, zonedDayRange } from "@/lib/time";
+import { calendarDateIn, fromDbDate, toDbDate, zonedDayRange, isCalendarDay } from "@/lib/time";
 import { type BatchState, type StockStatus, batchStateOf, movementKindOf } from "./rules";
 
 /**
@@ -20,14 +20,13 @@ import { type BatchState, type StockStatus, batchStateOf, movementKindOf } from 
  * (FR-STK-07), so each batch's shown value adds up exactly to every total.
  */
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO = new Prisma.Decimal(0);
 const str = (value: unknown) => (value === null || value === undefined ? "0" : String(value));
 const like = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 const pageOf = (raw: RawSearchParams) => Math.min(Math.max(Number.parseInt(first(raw, "page"), 10) || 1, 1), 10_000);
 const idParam = (raw: RawSearchParams, key: string) => (UUID_RE.test(first(raw, key)) ? first(raw, key) : "");
-const dayParam = (raw: RawSearchParams, key: string) => (DAY_RE.test(first(raw, key)) ? first(raw, key) : "");
+const dayParam = (raw: RawSearchParams, key: string) => (isCalendarDay(first(raw, key)) ? first(raw, key) : "");
 const search = (raw: RawSearchParams) => first(raw, "q").normalize("NFC").trim().slice(0, 100);
 
 // ================================================================ summary ===

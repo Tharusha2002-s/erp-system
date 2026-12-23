@@ -1,6 +1,7 @@
 import { compare, lineTotal, parseFixed, toPlainString } from "@/lib/fixed-decimal";
 import type { BatchStatus, StockAdjustmentReason } from "@/lib/generated/prisma/enums";
 import { ADJUSTMENT_REASONS, type AdjustmentDirection } from "./rules";
+import { isCalendarDay } from "@/lib/time";
 
 /**
  * Server-side validation of a manual stock adjustment (FR-STK-05) against the
@@ -9,7 +10,6 @@ import { ADJUSTMENT_REASONS, type AdjustmentDirection } from "./rules";
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const ADJUSTMENT_NOTE_MAX = 500;
 export const REORDER_LEVEL_MAX_DIGITS = 11;
@@ -89,7 +89,7 @@ export function validateAdjustment(
   else if (note.length > ADJUSTMENT_NOTE_MAX) fail("note", `Keep the explanation under ${ADJUSTMENT_NOTE_MAX} characters.`);
 
   const day = text(formData.get("date"));
-  if (!DAY_RE.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) {
+  if (!isCalendarDay(day)) {
     fail("date", "Enter the adjustment date.");
   } else if (day > ctx.today) {
     fail("date", "The adjustment date can't be in the future.");

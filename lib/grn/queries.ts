@@ -7,11 +7,10 @@ import type { GrnStatus } from "@/lib/generated/prisma/enums";
 import { grnLineVoidable } from "@/lib/inventory/rules";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, fromDbDate, utcToZonedLocal, zonedDayRange } from "@/lib/time";
+import { calendarDateIn, fromDbDate, utcToZonedLocal, zonedDayRange, isCalendarDay } from "@/lib/time";
 
 /** GRN queries (owner-facing, internal documents). Every export verifies the session. */
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO = new Prisma.Decimal(0);
 
@@ -24,8 +23,8 @@ export function parseGrnListParams(raw: RawSearchParams): GrnListParams {
     q: first(raw, "q").normalize("NFC").trim().slice(0, 100),
     supplier: UUID_RE.test(supplier) ? supplier : "",
     status: status === "CONFIRMED" || status === "VOIDED" ? status : "",
-    from: DAY_RE.test(first(raw, "from")) ? first(raw, "from") : "",
-    to: DAY_RE.test(first(raw, "to")) ? first(raw, "to") : "",
+    from: isCalendarDay(first(raw, "from")) ? first(raw, "from") : "",
+    to: isCalendarDay(first(raw, "to")) ? first(raw, "to") : "",
     page: Math.min(Math.max(Number.parseInt(first(raw, "page"), 10) || 1, 1), 10_000),
   };
 }
