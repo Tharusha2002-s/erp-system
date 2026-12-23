@@ -214,7 +214,7 @@ export function parseFinanceReportParams(raw: RawSearchParams, period: { from: s
   };
 }
 
-export type Cell = { text: string; kind?: "money" | "signed" | "date" | "month" | "qty"; href?: string; tone?: "muted" | "negative" | "strong" };
+export type Cell = { text: string; kind?: "money" | "signed" | "date" | "month" | "qty" | "price"; href?: string; tone?: "muted" | "negative" | "strong" };
 export type Column = { key: string; label: string; align?: "right" };
 export type ReportTable = {
   title: string;

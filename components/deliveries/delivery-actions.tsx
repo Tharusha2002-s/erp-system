@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, CopyPlus, Loader2, Printer } from "lucide-react";
+import { Ban, CopyPlus, FileText, Loader2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Field } from "@/components/forms/field";
 import { FormAlert } from "@/components/forms/form-alert";
@@ -32,10 +32,16 @@ export function DeliveryActions({
   return (
     <div className="flex flex-col gap-1.5 md:max-w-md md:items-end print:hidden">
       <div className="flex flex-wrap gap-2 md:justify-end">
+        <Button asChild className="h-9 px-3">
+          <Link href={`/deliveries/${id}/receipt`}>
+            <Printer aria-hidden />
+            Print receipt
+          </Link>
+        </Button>
         <Button asChild variant="outline" className="h-9 px-3">
           <Link href={`/deliveries/${id}/invoice`}>
-            <Printer aria-hidden />
-            Shop invoice
+            <FileText aria-hidden />
+            A4 invoice
           </Link>
         </Button>
         {voided && (

@@ -1,0 +1,141 @@
+import { cn } from "cn";
+import type { ReceiptData } from "@/lib/printing/receipt-data";
+
+/**
+ * The shop receipt for a 58 mm or 80 mm thermal printer, following the
+ * owner's design. Black on white only, no shading (thermal paper). 80 mm
+ * prints the five columns side by side; 58 mm puts each item's figures on a
+ * second line so nothing is cut off.
+ */
+export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 | 80 }) {
+  const wide = paper === 80;
+  const rule = "border-t-[2px] border-black";
+  const dashed = "border-t-[1.5px] border-dashed border-black";
+  return (
+    <div
+      className={cn("thermal-receipt mx-auto bg-white px-[3mm] py-[4mm] text-black", wide ? "w-[80mm] text-[11px]" : "w-[58mm] text-[9.5px]")}
+      style={{ fontFamily: "var(--font-geist-sans), var(--font-noto-sinhala), sans-serif", lineHeight: 1.35 }}
+      data-testid="thermal-receipt"
+      data-paper={paper}
+    >
+      <p className={cn("text-center font-extrabold tracking-tight break-words uppercase", wide ? "text-[19px] leading-[1.15]" : "text-[15px] leading-[1.15]")} data-testid="receipt-business">
+        {data.business.name}
+      </p>
+      <div className={cn(rule, "mt-[2.5mm]")} />
+      <p className={cn("my-[2mm] text-center font-bold", wide ? "text-[15px] tracking-[0.45em]" : "text-[12px] tracking-[0.35em]")}>INVOICE</p>
+      {data.voided && <p className="mb-[1.5mm] border-2 border-black text-center font-bold tracking-widest">VOID</p>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-2 font-semibold">
+        <dt>Invoice No:</dt>
+        <dd className="text-right font-normal" data-testid="receipt-number">
+          {data.number}
+        </dd>
+        <dt>Date Invoice:</dt>
+        <dd className="text-right font-normal" data-testid="receipt-date">
+          {data.date}
+        </dd>
+      </dl>
+      <div className={cn(dashed, "my-[2mm]")} />
+      <p>Invoice to:</p>
+      <p className={cn("font-bold break-words", wide ? "text-[14px]" : "text-[12px]")} data-testid="receipt-shop">
+        {data.shop.name}
+      </p>
+      {data.shop.owner && <p className="break-words">{data.shop.owner}</p>}
+      {data.shop.address && <p className="break-words">{data.shop.address}</p>}
+      {data.shop.phone && <p>{data.shop.phone}</p>}
+      <div className={cn(rule, "mt-[2.5mm]")} />
+
+      {wide ? (
+        <table className="w-full table-fixed border-collapse text-[10px]" data-testid="receipt-items">
+          <colgroup>
+            <col />
+            <col className="w-[15%]" />
+            <col className="w-[16%]" />
+            <col className="w-[16%]" />
+            <col className="w-[19%]" />
+          </colgroup>
+          <thead>
+            <tr className="border-b-[2px] border-black text-left font-bold">
+              <th className="py-[1.2mm] pr-1">Item</th>
+              <th className="py-[1.2mm] pr-1">Qty / Unit</th>
+              <th className="py-[1.2mm] pr-1 text-right">Unit Price</th>
+              <th className="py-[1.2mm] pr-1 text-right">Retail Price</th>
+              <th className="py-[1.2mm] text-right">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((r, i) => (
+              <tr key={i} className="border-b border-dotted border-black align-top" data-testid="receipt-item">
+                <td className="py-[1.2mm] pr-1 break-words" data-testid="receipt-item-name">
+                  {r.name}
+                </td>
+                <td className="py-[1.2mm] pr-1">
+                  {r.qty} {r.unit}
+                </td>
+                <td className="py-[1.2mm] pr-1 text-right tabular-nums">{r.unitPrice}</td>
+                <td className="py-[1.2mm] pr-1 text-right tabular-nums">{r.retailPrice}</td>
+                <td className="py-[1.2mm] text-right tabular-nums" data-testid="receipt-item-total">
+                  {r.total}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div data-testid="receipt-items">
+          <div className="flex justify-between border-b-[2px] border-black py-[1mm] font-bold">
+            <span>Item / Qty × Price (Retail)</span>
+            <span>Total</span>
+          </div>
+          {data.rows.map((r, i) => (
+            <div key={i} className="border-b border-dotted border-black py-[1mm]" data-testid="receipt-item">
+              <p className="font-semibold break-words" data-testid="receipt-item-name">
+                {r.name}
+              </p>
+              <p className="flex justify-between gap-2 tabular-nums">
+                <span>
+                  {r.qty} {r.unit} × {r.unitPrice} ({r.retailPrice})
+                </span>
+                <span data-testid="receipt-item-total">{r.total}</span>
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={cn(rule, "mt-[2mm]")} />
+      <p className={cn("flex items-baseline justify-between py-[1.5mm] font-extrabold", wide ? "text-[16px]" : "text-[13px]")}>
+        <span>TOTAL</span>
+        <span className="tabular-nums" data-testid="receipt-total">
+          {data.total}
+        </span>
+      </p>
+      <div className={rule} />
+      <p className="flex justify-between pt-[1.5mm] font-semibold">
+        <span>Amount Paid</span>
+        <span className="font-normal tabular-nums" data-testid="receipt-paid">
+          {data.paid}
+        </span>
+      </p>
+      <p className="flex justify-between py-[1.5mm] font-semibold">
+        <span>Outstanding Balance</span>
+        <span className="font-bold tabular-nums" data-testid="receipt-outstanding">
+          {data.outstanding}
+        </span>
+      </p>
+      <div className={rule} />
+      <div className={cn(dashed, "mt-[1mm]")} />
+      {data.note && <p className="mt-[2mm] break-words">{data.note}</p>}
+
+      <div className="mt-[12mm] flex flex-col items-center text-center">
+        <div className="w-[70%] border-t-[1.5px] border-black" />
+        {data.business.signatoryName && <p className="mt-[1.5mm] font-semibold">{data.business.signatoryName}</p>}
+        {data.business.signatoryTitle && <p className="font-bold uppercase">{data.business.signatoryTitle}</p>}
+        {data.business.phone && <p className="mt-[1mm]">Tel: {data.business.phone}</p>}
+      </div>
+      <div className={cn(dashed, "mt-[3mm]")} />
+      <p className="mt-[2mm] text-center font-bold" data-testid="receipt-footer">
+        {data.business.footer}
+      </p>
+    </div>
+  );
+}

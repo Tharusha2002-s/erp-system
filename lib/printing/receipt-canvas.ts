@@ -1,0 +1,204 @@
+import { PRINT_DOTS } from "./escpos";
+import type { ReceiptData } from "./receipt-data";
+
+/**
+ * Draws the shop receipt on a canvas at printer resolution (384 dots for
+ * 58 mm, 576 for 80 mm), following the owner's design, for Bluetooth
+ * printing and "share as image". Uses the page's fonts (Geist + Noto Sans
+ * Sinhala), so Sinhala is shaped by the browser exactly as on screen.
+ */
+
+type Ctx = CanvasRenderingContext2D;
+
+function fontFamily(): string {
+  const style = getComputedStyle(document.documentElement);
+  const latin = style.getPropertyValue("--font-geist-sans").trim();
+  const sinhala = style.getPropertyValue("--font-noto-sinhala").trim();
+  return [latin, sinhala, "sans-serif"].filter(Boolean).join(", ");
+}
+
+export async function loadReceiptFonts(): Promise<void> {
+  const family = fontFamily();
+  await Promise.all([document.fonts.load(`400 20px ${family}`, "Invoice 0123"), document.fonts.load(`700 20px ${family}`, "සබන් TOTAL")]);
+  await document.fonts.ready;
+}
+
+const graphemes = (text: string) => (typeof Intl !== "undefined" && "Segmenter" in Intl ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((s) => s.segment) : [...text]);
+
+/** Word wrap (breaking inside long words by grapheme, so Sinhala vowel signs stay attached). */
+export function wrap(ctx: Pick<Ctx, "measureText">, text: string, width: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split(/\n/)) {
+    let line = "";
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (ctx.measureText(candidate).width <= width) {
+        line = candidate;
+        continue;
+      }
+      if (line) lines.push(line);
+      if (ctx.measureText(word).width <= width) {
+        line = word;
+        continue;
+      }
+      line = "";
+      for (const g of graphemes(word)) {
+        if (ctx.measureText(line + g).width > width && line) {
+          lines.push(line);
+          line = g;
+        } else line += g;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/** Renders the receipt; returns the canvas (height fitted to the content). */
+export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper: 58 | 80): HTMLCanvasElement {
+  const W = PRINT_DOTS[paper];
+  const wide = paper === 80;
+  const pad = 6;
+  const inner = W - pad * 2;
+  const family = fontFamily();
+  const size = wide ? { base: 22, small: 20, title: 40, heading: 30, shop: 28, total: 32 } : { base: 19, small: 18, title: 32, heading: 24, shop: 23, total: 26 };
+
+  const run = (ctx: Ctx, draw: boolean): number => {
+    let y = pad;
+    const font = (px: number, weight = 400) => (ctx.font = `${weight} ${px}px ${family}`);
+    const text = (t: string, x: number, align: CanvasTextAlign = "left") => {
+      if (!draw) return;
+      ctx.textAlign = align;
+      ctx.fillText(t, x, y);
+    };
+    const line = (gap: number, thickness: number, dash: number[] = []) => {
+      y += gap;
+      if (draw) {
+        ctx.setLineDash(dash);
+        ctx.lineWidth = thickness;
+        ctx.beginPath();
+        ctx.moveTo(pad, y);
+        ctx.lineTo(W - pad, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      y += gap;
+    };
+    const lines = (t: string, px: number, weight: number, align: CanvasTextAlign = "left", width = inner, x?: number) => {
+      font(px, weight);
+      for (const l of wrap(ctx, t, width)) {
+        y += px * 1.25;
+        text(l, x ?? (align === "center" ? W / 2 : align === "right" ? W - pad : pad), align);
+      }
+    };
+    const pair = (label: string, value: string, px: number, labelWeight: number, valueWeight: number) => {
+      y += px * 1.3;
+      font(px, labelWeight);
+      text(label, pad);
+      font(px, valueWeight);
+      text(value, W - pad, "right");
+    };
+
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#000";
+    ctx.strokeStyle = "#000";
+    lines(data.business.name.toUpperCase(), size.title, 800, "center");
+    line(10, 4);
+    font(size.heading, 700);
+    y += size.heading * 1.25;
+    if (draw) {
+      ctx.textAlign = "center";
+      const spaced = "INVOICE".split("").join(" ");
+      ctx.fillText(spaced, W / 2, y);
+    }
+    if (data.voided) lines("*** VOID ***", size.heading, 800, "center");
+    y += 6;
+    pair("Invoice No:", data.number, size.base, 600, 400);
+    pair("Date Invoice:", data.date, size.base, 600, 400);
+    line(8, 2, [10, 7]);
+    lines("Invoice to:", size.base, 400);
+    lines(data.shop.name, size.shop, 700);
+    for (const t of [data.shop.owner, data.shop.address, data.shop.phone]) if (t) lines(t, size.base, 400);
+    line(8, 4);
+
+    // Items
+    font(size.small, 700);
+    if (wide) {
+      const cols = [0.34, 0.15, 0.16, 0.16, 0.19].map((f) => f * inner);
+      const xs = cols.reduce<number[]>((acc, w, i) => [...acc, i === 0 ? pad : acc[i - 1] + cols[i - 1]], []);
+      y += size.small * 1.3;
+      text("Item", xs[0]);
+      text("Qty/Unit", xs[1]);
+      text("Unit Price", xs[2] + cols[2] - 4, "right");
+      text("Retail", xs[3] + cols[3] - 4, "right");
+      text("Total", W - pad, "right");
+      line(8, 3);
+      for (const r of data.rows) {
+        font(size.small, 400);
+        const nameLines = wrap(ctx, r.name, cols[0] - 6);
+        const top = y;
+        nameLines.forEach((l, i) => {
+          y = top + size.small * 1.3 * (i + 1);
+          text(l, xs[0]);
+        });
+        y = top + size.small * 1.3;
+        text(`${r.qty} ${r.unit}`, xs[1]);
+        text(r.unitPrice, xs[2] + cols[2] - 4, "right");
+        text(r.retailPrice, xs[3] + cols[3] - 4, "right");
+        text(r.total, W - pad, "right");
+        y = top + size.small * 1.3 * Math.max(1, nameLines.length);
+        line(6, 1, [2, 4]);
+      }
+    } else {
+      y += size.small * 1.3;
+      text("Item / Qty x Price (Retail)", pad);
+      text("Total", W - pad, "right");
+      line(8, 3);
+      for (const r of data.rows) {
+        lines(r.name, size.small, 700);
+        y += size.small * 1.3;
+        font(size.small, 400);
+        text(`${r.qty} ${r.unit} x ${r.unitPrice} (${r.retailPrice})`, pad);
+        text(r.total, W - pad, "right");
+        line(6, 1, [2, 4]);
+      }
+    }
+
+    line(4, 4);
+    pair("TOTAL", data.total, size.total, 800, 800);
+    line(8, 3);
+    pair("Amount Paid", data.paid, size.base, 600, 400);
+    pair("Outstanding Balance", data.outstanding, size.base, 600, 700);
+    line(8, 3);
+    line(2, 2, [10, 7]);
+    if (data.note) lines(data.note, size.small, 400);
+
+    // Signature block
+    y += 60;
+    if (draw) {
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(W * 0.15, y);
+      ctx.lineTo(W * 0.85, y);
+      ctx.stroke();
+    }
+    y += 4;
+    if (data.business.signatoryName) lines(data.business.signatoryName, size.base, 600, "center");
+    if (data.business.signatoryTitle) lines(data.business.signatoryTitle.toUpperCase(), size.small, 700, "center");
+    if (data.business.phone) lines(`Tel: ${data.business.phone}`, size.base, 400, "center");
+    line(10, 2, [10, 7]);
+    lines(data.business.footer, size.base + 2, 700, "center");
+    return Math.ceil(y + pad + 10);
+  };
+
+  const measure = canvas.getContext("2d")!;
+  canvas.width = W;
+  const height = run(measure, false);
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, height);
+  run(ctx, true);
+  return canvas;
+}

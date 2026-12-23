@@ -109,6 +109,8 @@ export type CustomerLine = {
   displayName: string;
   nameEn: string;
   unit: string;
+  /** Short unit for narrow receipts ("pcs", "kg"). */
+  unitSymbol: string;
   quantity: string;
   distributorPrice: string;
   retailPrice: string;

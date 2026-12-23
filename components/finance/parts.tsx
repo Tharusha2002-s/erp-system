@@ -3,7 +3,7 @@ import { ChevronRight, Search } from "lucide-react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import type { Cell, ReportTable } from "@/lib/finance/reports";
-import { formatCalendarDate, formatMoney, formatMonthKey, formatQuantity } from "@/lib/format";
+import { formatCalendarDate, formatMoney, formatMonthKey, formatQuantity, formatUnitPrice } from "@/lib/format";
 
 export function Money({ value, currency, className, testId }: { value: string; currency: string; className?: string; testId?: string }) {
   return (
@@ -25,6 +25,8 @@ function cellText(cell: Cell, currency: string): string {
       return formatMonthKey(cell.text, "long");
     case "qty":
       return formatQuantity(cell.text);
+    case "price":
+      return formatUnitPrice(cell.text);
     default:
       return cell.text;
   }

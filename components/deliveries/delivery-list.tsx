@@ -158,10 +158,10 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                     <TableCell>
                       <div className="flex justify-end">
                         <Link
-                          href={`/deliveries/${row.id}/invoice`}
+                          href={`/deliveries/${row.id}/receipt`}
                           className="flex size-8 items-center justify-center rounded-lg hover:bg-muted"
-                          aria-label={`Print invoice ${row.number}`}
-                          title="Print invoice"
+                          aria-label={`Print receipt ${row.number}`}
+                          title="Print receipt"
                         >
                           <Printer className="size-4" aria-hidden />
                         </Link>

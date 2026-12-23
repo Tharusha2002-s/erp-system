@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { Qty } from "@/components/inventory/parts";
 import { PrintButton } from "@/components/inventory/print-button";
+import { ExcelExportButton } from "@/components/list/export-button";
 import { DateFilter, FilterSelect } from "@/components/list/list-controls";
 import { ListSkeleton } from "@/components/page-parts";
 import { StockStatusBadge } from "@/components/status-badge";
@@ -111,7 +112,8 @@ async function Report({ searchParams }: { searchParams: PageProps<"/inventory/re
             </div>
           </>
         )}
-        <div className="sm:ml-auto">
+        <div className="flex gap-2 sm:ml-auto">
+          <ExcelExportButton scope="inventory" raw={raw} />
           <PrintButton />
         </div>
       </div>

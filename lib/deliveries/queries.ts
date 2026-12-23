@@ -543,6 +543,9 @@ export type CustomerInvoice = {
     registrationNo: string | null;
     footerNote: string | null;
     logoUrl: string | null;
+    signatoryName: string | null;
+    signatoryTitle: string | null;
+    receiptPaperMm: 58 | 80;
   };
   showShopProfit: boolean;
   shop: { name: string; ownerName: string | null; phone: string | null; address: string | null };
@@ -594,13 +597,26 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
             shopRetailUnitPrice: true,
             lineTotal: true,
             shopPotentialProfit: true,
+            product: { select: { unit: { select: { symbol: true } } } },
           },
         },
       },
     }),
     prisma.businessSettings.findUnique({
       where: { id: 1 },
-      select: { businessName: true, addressLine: true, phone: true, email: true, registrationNo: true, invoiceFooterNote: true, logoUrl: true, showShopProfitOnInvoice: true },
+      select: {
+        businessName: true,
+        addressLine: true,
+        phone: true,
+        email: true,
+        registrationNo: true,
+        invoiceFooterNote: true,
+        logoUrl: true,
+        showShopProfitOnInvoice: true,
+        signatoryName: true,
+        signatoryTitle: true,
+        receiptPaperMm: true,
+      },
     }),
     getBusinessContext(),
   ]);
@@ -617,6 +633,9 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
       registrationNo: settings?.registrationNo ?? null,
       footerNote: settings?.invoiceFooterNote ?? null,
       logoUrl: settings?.logoUrl ?? null,
+      signatoryName: settings?.signatoryName ?? null,
+      signatoryTitle: settings?.signatoryTitle ?? null,
+      receiptPaperMm: settings?.receiptPaperMm === 58 ? 58 : 80,
     },
     showShopProfit: settings?.showShopProfitOnInvoice ?? true,
     shop: { name: delivery.shopNameSnapshot, ownerName: delivery.shopOwnerNameSnapshot, phone: delivery.shopPhoneSnapshot, address: delivery.shopAddressSnapshot },
@@ -625,6 +644,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
       displayName: l.invoiceDisplayNameSnapshot,
       nameEn: l.productNameEnSnapshot,
       unit: l.unitNameSnapshot,
+      unitSymbol: l.product.unit.symbol,
       quantity: l.quantity.toString(),
       distributorPrice: l.distributorUnitPrice.toFixed(2),
       retailPrice: l.shopRetailUnitPrice.toFixed(2),

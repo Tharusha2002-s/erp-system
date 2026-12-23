@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { ReportView } from "@/components/finance/parts";
 import { StatementView } from "@/components/finance/statement-view";
 import { PrintButton } from "@/components/inventory/print-button";
+import { ExcelExportButton } from "@/components/list/export-button";
 import { DateFilter, FilterSelect } from "@/components/list/list-controls";
 import { ListSkeleton, PageIntro } from "@/components/page-parts";
 import { getBusinessContext } from "@/lib/business-context";
@@ -97,7 +98,8 @@ async function Report({ searchParams }: { searchParams: PageProps<"/reports">["s
             ]}
           />
         )}
-        <span className="ml-auto">
+        <span className="ml-auto flex gap-2">
+          {!("needsShop" in result) && <ExcelExportButton scope="finance" raw={raw} />}
           <PrintButton />
         </span>
       </div>
