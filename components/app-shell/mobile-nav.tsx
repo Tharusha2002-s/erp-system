@@ -24,7 +24,7 @@ export function MobileNav() {
           <Menu />
         </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="w-72 bg-sidebar p-0 text-sidebar-foreground">
+      <SheetContent side="left" className="w-72 bg-sidebar p-0 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] text-sidebar-foreground">
         <SheetHeader className="border-b border-sidebar-border px-4 py-4">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
           <SheetDescription className="sr-only">Go to a section of the system.</SheetDescription>

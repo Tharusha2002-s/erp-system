@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Noto_Sans_Sinhala } from "next/font/google";
+import { NativeApp } from "@/components/native/native-app";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -39,7 +41,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${notoSinhala.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-background text-foreground">{children}</body>
+      <body className="min-h-full bg-background text-foreground">
+        {children}
+        {/* Android app only: splash, back button, unsaved-form warning. It reads the
+            path, so it streams in after the prerendered page (renders nothing). */}
+        <Suspense fallback={null}>
+          <NativeApp />
+        </Suspense>
+      </body>
     </html>
   );
 }

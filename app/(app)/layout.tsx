@@ -11,7 +11,7 @@ import { Sidebar } from "@/components/app-shell/sidebar";
  */
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="min-h-dvh bg-muted/30 print:bg-white">
+    <div className="min-h-dvh bg-muted/30 pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)] print:bg-white print:p-0">
       <Sidebar />
       <div className="flex min-h-dvh flex-col lg:pl-64 print:pl-0">
         <Header />

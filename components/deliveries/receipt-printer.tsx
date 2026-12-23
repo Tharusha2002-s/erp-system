@@ -4,6 +4,9 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Bluetooth, Image as ImageIcon, Loader2, Printer } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { shareFile } from "@/lib/native/files";
+import { isNativeApp } from "@/lib/native/platform";
+import { printDocument } from "@/lib/native/print";
 import { bluetoothAvailable, connectPrinter, connectedPrinterName, sendToPrinter } from "@/lib/printing/bluetooth";
 import { rasterJob, toMonochrome, trimBottom } from "@/lib/printing/escpos";
 import { drawReceipt, loadReceiptFonts } from "@/lib/printing/receipt-canvas";
@@ -62,6 +65,11 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
     // Size the page to the receipt: one continuous page on a roll printer.
     const el = receiptRef.current?.querySelector<HTMLElement>("[data-testid=thermal-receipt]");
     const heightMm = el ? Math.ceil((el.getBoundingClientRect().height * 25.4) / 96) + 4 : 297;
+    if (isNativeApp()) {
+      // Android print screen with the paper set to the receipt (also "Save as PDF").
+      void printDocument({ name: data.number, widthMm: paper, heightMm }).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      return;
+    }
     const style = document.createElement("style");
     style.dataset.receiptPage = "true";
     style.textContent = `@page { size: ${paper}mm ${heightMm}mm; margin: 0; }`;
@@ -80,7 +88,7 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
     try {
       let name = connectedPrinterName();
       if (!name) {
-        setStatus("Choose your printer in the browser's Bluetooth window…");
+        setStatus(isNativeApp() ? "Choose your printer in the list…" : "Choose your printer in the browser's Bluetooth window…");
         name = await connectPrinter();
         setPrinter(name);
       }
@@ -109,7 +117,10 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
       const canvas = await render();
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't create the image."))), "image/png"));
       const file = new File([blob], `${data.number}.png`, { type: "image/png" });
-      if (navigator.canShare?.({ files: [file] })) {
+      if (isNativeApp()) {
+        await shareFile(blob, file.name, data.number);
+        setStatus("Shared. Choose your printer app to print it.");
+      } else if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: data.number });
         setStatus("Shared. Choose your printer app to print it.");
       } else {
@@ -123,7 +134,7 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (!/abort/i.test(message)) setError(message);
+      if (!/abort|cancel/i.test(message)) setError(message);
     } finally {
       setBusy(false);
     }

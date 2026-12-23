@@ -1,6 +1,7 @@
 import { FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { RawSearchParams } from "@/lib/list-params";
+import { DownloadLink } from "./download-link";
 
 /** Downloads the current report (same filters) as an Excel workbook. */
 export function ExcelExportButton({ scope, raw }: { scope: "finance" | "inventory"; raw: RawSearchParams }) {
@@ -11,10 +12,10 @@ export function ExcelExportButton({ scope, raw }: { scope: "finance" | "inventor
   }
   return (
     <Button asChild variant="outline" className="h-9 px-3 print:hidden">
-      <a href={`/api/export/report?${query.toString()}`} download data-testid="excel-export">
+      <DownloadLink href={`/api/export/report?${query.toString()}`} shareTitle="Excel report" download data-testid="excel-export">
         <FileSpreadsheet aria-hidden />
         Excel
-      </a>
+      </DownloadLink>
     </Button>
   );
 }
@@ -32,16 +33,16 @@ export function ReportExportButtons({ raw }: { raw: RawSearchParams }) {
   return (
     <>
       <Button asChild variant="outline" className="h-9 px-3 print:hidden">
-        <a href={href("csv")} download data-testid="csv-export">
+        <DownloadLink href={href("csv")} shareTitle="CSV report" download data-testid="csv-export">
           <FileText aria-hidden />
           CSV
-        </a>
+        </DownloadLink>
       </Button>
       <Button asChild variant="outline" className="h-9 px-3 print:hidden">
-        <a href={href("xlsx")} download data-testid="excel-export">
+        <DownloadLink href={href("xlsx")} shareTitle="Excel report" download data-testid="excel-export">
           <FileSpreadsheet aria-hidden />
           Excel
-        </a>
+        </DownloadLink>
       </Button>
     </>
   );

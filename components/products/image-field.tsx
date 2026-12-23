@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { Camera, ImagePlus, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cloudinaryVariant } from "@/lib/cloudinary-url";
 import { formatBytes } from "@/lib/format";
@@ -105,6 +105,21 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
   const message = clientError ?? error;
   const errorId = `${id}-error`;
 
+
+  // "capture" opens the camera on phones; the gallery picker omits it. The
+  // server checks the real file format either way.
+  const openPicker = (source: "gallery" | "camera") => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (source === "camera") {
+      input.setAttribute("capture", "environment");
+      input.accept = "image/*";
+    } else {
+      input.removeAttribute("capture");
+      input.accept = TYPES.join(",");
+    }
+    input.click();
+  };
   return (
     <div className="flex flex-col gap-3 sm:col-span-2">
       <div className="flex flex-wrap items-start gap-4">
@@ -120,9 +135,15 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
         </div>
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={processing}>
+            <Button type="button" variant="outline" size="sm" onClick={() => openPicker("gallery")} disabled={processing}>
               <ImagePlus aria-hidden />
               {shown ? "Replace image" : "Choose image"}
+            </Button>
+            {/* Phones and tablets (and the Android app): the camera opens directly. Needs no
+                app permission: the system camera app takes the photo. */}
+            <Button type="button" variant="outline" size="sm" className="hidden pointer-coarse:inline-flex" onClick={() => openPicker("camera")} disabled={processing}>
+              <Camera aria-hidden />
+              Take photo
             </Button>
             {preview && (
               <Button type="button" variant="ghost" size="sm" onClick={clearSelection}>

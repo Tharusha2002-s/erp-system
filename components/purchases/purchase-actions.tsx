@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Decision } from "@/lib/purchases/rules";
 import { type PurchaseFormState, cancelPurchase, placeOrder } from "@/lib/purchases/actions";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
+import { printDocument } from "@/lib/native/print";
 
 const METHOD_LABEL: Record<string, string> = { CASH: "Cash", BANK_TRANSFER: "Bank transfer", CARD: "Card", CHEQUE: "Cheque", OTHER: "Other" };
 
@@ -49,7 +50,7 @@ export function PurchaseActions({
   return (
     <div className="flex flex-col gap-1.5 md:max-w-md md:items-end print:hidden">
       <div className="flex flex-wrap gap-2 md:justify-end">
-        <Button variant="outline" className="h-9 px-3" onClick={() => window.print()}>
+        <Button variant="outline" className="h-9 px-3" onClick={() => void printDocument({ name: document.title })}>
           <Printer aria-hidden />
           Print
         </Button>

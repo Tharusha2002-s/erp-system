@@ -27,7 +27,7 @@ function FormSkeleton() {
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-muted/40 px-4 py-10">
+    <main className="flex min-h-dvh items-center justify-center bg-muted/40 px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]">
       <Suspense fallback={null}>
         <RedirectIfSignedIn />
       </Suspense>

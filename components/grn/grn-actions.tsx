@@ -11,13 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { voidGrn } from "@/lib/grn/actions";
+import { printDocument } from "@/lib/native/print";
 
 /** Print and (when allowed) void. The server re-checks every rule. */
 export function GrnActions({ id, number, canVoid, voidBlockedReason }: { id: string; number: string; canVoid: boolean; voidBlockedReason: string | null }) {
   return (
     <div className="flex flex-col gap-1.5 md:max-w-md md:items-end print:hidden">
       <div className="flex flex-wrap gap-2 md:justify-end">
-        <Button variant="outline" className="h-9 px-3" onClick={() => window.print()}>
+        <Button variant="outline" className="h-9 px-3" onClick={() => void printDocument({ name: document.title })}>
           <Printer aria-hidden />
           Print / PDF
         </Button>
