@@ -1,17 +1,18 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "cn";
 import { NAV_ITEMS } from "@/lib/navigation";
 
-export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname();
+type NavProps = { onNavigate?: () => void };
 
+function NavList({ pathname, onNavigate }: NavProps & { pathname: string | null }) {
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href || pathname.startsWith(`${href}/`);
+        const active = pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
         return (
           <Link
             key={href}
@@ -31,5 +32,22 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         );
       })}
     </nav>
+  );
+}
+
+function ActiveNavList(props: NavProps) {
+  return <NavList {...props} pathname={usePathname()} />;
+}
+
+/**
+ * Main navigation. The current path is URL data that dynamic routes only know
+ * at request time, so the highlight streams in behind a Suspense boundary;
+ * until then the same links render without the active state.
+ */
+export function NavLinks(props: NavProps) {
+  return (
+    <Suspense fallback={<NavList {...props} pathname={null} />}>
+      <ActiveNavList {...props} />
+    </Suspense>
   );
 }

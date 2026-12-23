@@ -1,4 +1,7 @@
+import { Suspense } from "react";
 import { Header } from "@/components/app-shell/header";
+import { NoticeToast } from "@/components/feedback/notice-toast";
+import { Toaster } from "@/components/feedback/toaster";
 import { Sidebar } from "@/components/app-shell/sidebar";
 
 /**
@@ -16,6 +19,10 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           {children}
         </main>
       </div>
+      <Toaster />
+      <Suspense fallback={null}>
+        <NoticeToast />
+      </Suspense>
     </div>
   );
 }

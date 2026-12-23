@@ -15,6 +15,14 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Server Action calls (POST with a Next-Action header) must reach the action:
+  // every action verifies the session itself and answers with a redirect the
+  // client router understands. Redirecting the POST here would hand the client
+  // an HTML login page where it expects an action response.
+  if (request.method === "POST" && request.headers.has("next-action")) {
+    return NextResponse.next();
+  }
+
   if (!request.cookies.has(SESSION_COOKIE_NAME)) {
     const loginUrl = new URL(LOGIN_PATH, request.nextUrl);
     if (pathname !== "/") {

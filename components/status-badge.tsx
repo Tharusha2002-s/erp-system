@@ -1,4 +1,4 @@
-import { Ban, CheckCircle2, CircleAlert, CircleDashed, CircleX, PackageX, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, PackageX, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import type { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 
@@ -52,5 +52,13 @@ export function StockLevelBadge({ outOfStock }: { outOfStock: boolean }) {
     <StatusBadge icon={PackageX} tone="critical" label="Out of stock" />
   ) : (
     <StatusBadge icon={CircleX} tone="warning" label="Low stock" />
+  );
+}
+
+export function ActiveBadge({ active }: { active: boolean }) {
+  return active ? (
+    <StatusBadge icon={CheckCircle2} tone="good" label="Active" />
+  ) : (
+    <StatusBadge icon={CirclePause} tone="neutral" label="Inactive" />
   );
 }

@@ -1,0 +1,41 @@
+"use client";
+
+import { useEffect } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
+
+/**
+ * Shows a success toast after a redirect from a Server Action
+ * (`?notice=product-created`), then removes the parameter from the URL so a
+ * refresh doesn't show it again. Only known notice keys are displayed.
+ */
+const NOTICES: Record<string, string> = {
+  "product-created": "Product created.",
+  "product-updated": "Product saved.",
+  "product-deleted": "Product deleted.",
+  "supplier-created": "Supplier created.",
+  "supplier-updated": "Supplier saved.",
+  "supplier-deleted": "Supplier deleted.",
+  "shop-created": "Shop created.",
+  "shop-updated": "Shop saved.",
+  "shop-deleted": "Shop deleted.",
+};
+
+export function NoticeToast() {
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const notice = params.get("notice");
+
+  useEffect(() => {
+    if (!notice) return;
+    const message = NOTICES[notice];
+    if (message) toast.success(message, { id: notice });
+    const rest = new URLSearchParams(params);
+    rest.delete("notice");
+    const query = rest.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [notice, params, pathname, router]);
+
+  return null;
+}

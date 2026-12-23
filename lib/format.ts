@@ -60,3 +60,21 @@ export function formatMonthKey(key: string, style: "short" | "long" = "short"): 
   const [year, month] = key.split("-").map(Number);
   return style === "short" ? MONTHS[month - 1] : `${MONTHS[month - 1]} ${year}`;
 }
+
+/** ISO timestamp -> "23 Dec 2026, 14:05" in the business time zone. */
+export function formatDateTime(iso: string, timeZone = "Asia/Colombo"): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(iso));
+}
+
+/** Bytes -> "1.2 MB" / "340 KB". */
+export function formatBytes(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
