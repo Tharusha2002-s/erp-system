@@ -1,7 +1,7 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
 // Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow, grn_receiving,
-// inventory_adjustments, deliveries_invoices).
+// inventory_adjustments, deliveries_invoices, payments_finance, payments_finance_series).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -118,6 +118,26 @@ enum InvoiceAdjustmentType {
   @@map("invoice_adjustment_type")
 }
 
+/// Manual shop outstanding-balance adjustment (Stage 9). DISCOUNT and
+/// BAD_DEBT_WRITE_OFF only reduce; CORRECTION and OTHER go either way;
+/// REVERSAL undoes an earlier adjustment (opposite direction).
+enum ShopAdjustmentType {
+  DISCOUNT
+  BAD_DEBT_WRITE_OFF
+  CORRECTION
+  OTHER
+  REVERSAL
+
+  @@map("shop_adjustment_type")
+}
+
+enum BalanceDirection {
+  INCREASE
+  REDUCTION
+
+  @@map("balance_direction")
+}
+
 enum PurchaseAdjustmentType {
   GRN_SHORTAGE // ordered but never arrived
   GRN_REJECTION // arrived but rejected / damaged, not paid for
@@ -156,6 +176,7 @@ enum DocumentType {
   SUPPLIER_PAYMENT
   EXPENSE
   STOCK_ADJUSTMENT
+  SHOP_ADJUSTMENT // manual shop balance adjustment (SBA-), Stage 9
 
   @@map("document_type")
 }
@@ -185,23 +206,24 @@ model User {
 
   sessions Session[]
 
-  purchasesCreated           Purchase[]           @relation("PurchaseCreatedBy")
-  purchasesVoided            Purchase[]           @relation("PurchaseVoidedBy")
-  grnsReceived               GoodsReceivedNote[]  @relation("GrnReceivedBy")
-  grnsVoided                 GoodsReceivedNote[]  @relation("GrnVoidedBy")
-  deliveriesCreated          Delivery[]           @relation("DeliveryCreatedBy")
-  deliveriesVoided           Delivery[]           @relation("DeliveryVoidedBy")
-  customerPaymentsCreated    CustomerPayment[]    @relation("CustomerPaymentCreatedBy")
-  customerPaymentsVoided     CustomerPayment[]    @relation("CustomerPaymentVoidedBy")
-  invoiceAdjustmentsCreated  InvoiceAdjustment[]  @relation("InvoiceAdjustmentCreatedBy")
-  invoiceAdjustmentsVoided   InvoiceAdjustment[]  @relation("InvoiceAdjustmentVoidedBy")
-  supplierPaymentsCreated    SupplierPayment[]    @relation("SupplierPaymentCreatedBy")
-  supplierPaymentsVoided     SupplierPayment[]    @relation("SupplierPaymentVoidedBy")
-  purchaseAdjustmentsCreated PurchaseAdjustment[] @relation("PurchaseAdjustmentCreatedBy")
-  purchaseAdjustmentsVoided  PurchaseAdjustment[] @relation("PurchaseAdjustmentVoidedBy")
-  expensesCreated            Expense[]            @relation("ExpenseCreatedBy")
-  expensesVoided             Expense[]            @relation("ExpenseVoidedBy")
+  purchasesCreated           Purchase[]              @relation("PurchaseCreatedBy")
+  purchasesVoided            Purchase[]              @relation("PurchaseVoidedBy")
+  grnsReceived               GoodsReceivedNote[]     @relation("GrnReceivedBy")
+  grnsVoided                 GoodsReceivedNote[]     @relation("GrnVoidedBy")
+  deliveriesCreated          Delivery[]              @relation("DeliveryCreatedBy")
+  deliveriesVoided           Delivery[]              @relation("DeliveryVoidedBy")
+  customerPaymentsCreated    CustomerPayment[]       @relation("CustomerPaymentCreatedBy")
+  customerPaymentsVoided     CustomerPayment[]       @relation("CustomerPaymentVoidedBy")
+  invoiceAdjustmentsCreated  InvoiceAdjustment[]     @relation("InvoiceAdjustmentCreatedBy")
+  invoiceAdjustmentsVoided   InvoiceAdjustment[]     @relation("InvoiceAdjustmentVoidedBy")
+  supplierPaymentsCreated    SupplierPayment[]       @relation("SupplierPaymentCreatedBy")
+  supplierPaymentsVoided     SupplierPayment[]       @relation("SupplierPaymentVoidedBy")
+  purchaseAdjustmentsCreated PurchaseAdjustment[]    @relation("PurchaseAdjustmentCreatedBy")
+  purchaseAdjustmentsVoided  PurchaseAdjustment[]    @relation("PurchaseAdjustmentVoidedBy")
+  expensesCreated            Expense[]               @relation("ExpenseCreatedBy")
+  expensesVoided             Expense[]               @relation("ExpenseVoidedBy")
   stockAdjustmentsCreated    StockAdjustment[]
+  shopAdjustmentsCreated     ShopBalanceAdjustment[]
   stockMovementsCreated      StockMovement[]
   cashbookEntriesCreated     CashbookEntry[]
   auditLogs                  AuditLog[]
@@ -394,8 +416,9 @@ model Shop {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  deliveries       Delivery[]
-  customerPayments CustomerPayment[]
+  deliveries         Delivery[]
+  customerPayments   CustomerPayment[]
+  balanceAdjustments ShopBalanceAdjustment[]
 
   @@index([name])
   @@index([city])
@@ -679,12 +702,13 @@ model Delivery {
   voidedById  String?   @map("voided_by_id") @db.Uuid
   voidReason  String?   @map("void_reason")
 
-  shop        Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  createdBy   User                        @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  voidedBy    User?                       @relation("DeliveryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
-  lines       DeliveryLine[]
-  allocations CustomerPaymentAllocation[]
-  adjustments InvoiceAdjustment[]
+  shop                  Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  createdBy             User                        @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy              User?                       @relation("DeliveryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  lines                 DeliveryLine[]
+  allocations           CustomerPaymentAllocation[]
+  adjustments           InvoiceAdjustment[] /// superseded by shop balance adjustments (Stage 9); not written
+  adjustmentAllocations ShopAdjustmentAllocation[]
 
   @@index([shopId, deliveryDate])
   @@index([deliveryDate])
@@ -758,6 +782,7 @@ model CustomerPayment {
   voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
   voidedById    String?       @map("voided_by_id") @db.Uuid
   voidReason    String?       @map("void_reason")
+  requestId     String?       @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't record twice
 
   shop          Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
   createdBy     User                        @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -770,18 +795,91 @@ model CustomerPayment {
   @@map("customer_payments")
 }
 
+/// Part of a payment applied to ONE receivable item of the same shop: an
+/// invoice (delivery) or a balance increase (CHECK: exactly one target).
+/// Valid while the payment is POSTED.
 model CustomerPaymentAllocation {
-  id         String  @id @default(uuid(7)) @db.Uuid
-  paymentId  String  @map("payment_id") @db.Uuid
-  deliveryId String  @map("delivery_id") @db.Uuid
-  amount     Decimal @db.Decimal(14, 2)
+  id                  String  @id @default(uuid(7)) @db.Uuid
+  paymentId           String  @map("payment_id") @db.Uuid
+  deliveryId          String? @map("delivery_id") @db.Uuid
+  balanceAdjustmentId String? @map("balance_adjustment_id") @db.Uuid /// an INCREASE adjustment (Stage 9)
+  amount              Decimal @db.Decimal(14, 2)
 
-  payment  CustomerPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  delivery Delivery        @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  payment           CustomerPayment        @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  delivery          Delivery?              @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  balanceAdjustment ShopBalanceAdjustment? @relation("AdjustmentPayments", fields: [balanceAdjustmentId], references: [id], onDelete: Restrict)
 
   @@unique([paymentId, deliveryId])
+  @@unique([paymentId, balanceAdjustmentId])
   @@index([deliveryId])
+  @@index([balanceAdjustmentId])
   @@map("customer_payment_allocations")
+}
+
+/// Manual change to a shop's outstanding balance by the owner (Stage 9):
+/// discount, bad-debt write-off, correction (either way) or other. Never a
+/// cash movement. Numbered SBA-YYYY-NNNNNN; balance before/after snapshots.
+///   INCREASE  -> itself a receivable item (payments can settle it; caches
+///                paid_amount / adjusted_amount / payment_status).
+///   REDUCTION -> applied to the shop's open items, oldest first, through
+///                shop_adjustment_allocations (updates their adjusted amount).
+/// A mistake is corrected by a REVERSAL adjustment (reversal_of_id UNIQUE).
+/// Outstanding(shop) = Σ invoice (total - paid - adjusted) + Σ increase (amount - paid - adjusted)
+///                   = invoices - payments + increases - reductions.
+model ShopBalanceAdjustment {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  adjustmentNumber String             @unique @map("adjustment_number")
+  shopId           String             @map("shop_id") @db.Uuid
+  shopNameSnapshot String             @map("shop_name_snapshot")
+  adjustmentDate   DateTime           @map("adjustment_date") @db.Date
+  direction        BalanceDirection
+  type             ShopAdjustmentType
+  amount           Decimal            @db.Decimal(14, 2) /// always positive; direction gives the sign
+  balanceBefore    Decimal            @map("balance_before") @db.Decimal(14, 2)
+  balanceAfter     Decimal            @map("balance_after") @db.Decimal(14, 2)
+  reason           String
+  notes            String?
+  paidAmount       Decimal            @default(0) @map("paid_amount") @db.Decimal(14, 2) /// INCREASE only
+  adjustedAmount   Decimal            @default(0) @map("adjusted_amount") @db.Decimal(14, 2) /// INCREASE only
+  paymentStatus    PaymentStatus      @default(UNPAID) @map("payment_status") /// INCREASE only
+  reversalOfId     String?            @unique @map("reversal_of_id") @db.Uuid
+  requestId        String?            @unique @map("request_id") @db.Uuid
+  createdById      String             @map("created_by_id") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  shop        Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  createdBy   User                        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reversalOf  ShopBalanceAdjustment?      @relation("ShopAdjustmentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy  ShopBalanceAdjustment?      @relation("ShopAdjustmentReversal")
+  allocations ShopAdjustmentAllocation[]  @relation("AdjustmentCredits") /// a REDUCTION applied to items
+  credits     ShopAdjustmentAllocation[]  @relation("AdjustmentItemCredits") /// reductions applied to this INCREASE
+  payments    CustomerPaymentAllocation[] @relation("AdjustmentPayments")
+
+  @@index([shopId, adjustmentDate])
+  @@index([adjustmentDate])
+  @@index([type, adjustmentDate])
+  @@map("shop_balance_adjustments")
+}
+
+/// How a REDUCTION adjustment was applied to one open item: an invoice or an
+/// INCREASE adjustment (exactly one). Valid until the reduction is reversed.
+model ShopAdjustmentAllocation {
+  id               String  @id @default(uuid(7)) @db.Uuid
+  adjustmentId     String  @map("adjustment_id") @db.Uuid
+  deliveryId       String? @map("delivery_id") @db.Uuid
+  itemAdjustmentId String? @map("item_adjustment_id") @db.Uuid
+  amount           Decimal @db.Decimal(14, 2)
+
+  adjustment     ShopBalanceAdjustment  @relation("AdjustmentCredits", fields: [adjustmentId], references: [id], onDelete: Restrict)
+  delivery       Delivery?              @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  itemAdjustment ShopBalanceAdjustment? @relation("AdjustmentItemCredits", fields: [itemAdjustmentId], references: [id], onDelete: Restrict)
+
+  @@unique([adjustmentId, deliveryId])
+  @@unique([adjustmentId, itemAdjustmentId])
+  @@index([deliveryId])
+  @@index([itemAdjustmentId])
+  @@map("shop_adjustment_allocations")
 }
 
 /// "Approved adjustment" in: outstanding = total - payments - adjustments.
@@ -829,6 +927,7 @@ model SupplierPayment {
   voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
   voidedById    String?       @map("voided_by_id") @db.Uuid
   voidReason    String?       @map("void_reason")
+  requestId     String?       @unique @map("request_id") @db.Uuid /// one per form submission
 
   supplier      Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   createdBy     User                        @relation("SupplierPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -908,6 +1007,7 @@ model Expense {
   method        PaymentMethod
   payee         String?
   description   String
+  notes         String? /// optional extra details (Stage 9)
   reference     String?
   status        RecordStatus  @default(POSTED)
   createdById   String        @map("created_by_id") @db.Uuid
@@ -915,6 +1015,7 @@ model Expense {
   voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
   voidedById    String?       @map("voided_by_id") @db.Uuid
   voidReason    String?       @map("void_reason")
+  requestId     String?       @unique @map("request_id") @db.Uuid /// one per form submission
 
   category      ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   createdBy     User            @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -942,6 +1043,7 @@ model CashbookEntry {
   supplierPaymentId String?           @unique @map("supplier_payment_id") @db.Uuid
   expenseId         String?           @unique @map("expense_id") @db.Uuid
   reversalOfId      String?           @unique @map("reversal_of_id") @db.Uuid
+  requestId         String?           @unique @map("request_id") @db.Uuid /// manual entries: one per form submission
   createdById       String            @map("created_by_id") @db.Uuid
   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 

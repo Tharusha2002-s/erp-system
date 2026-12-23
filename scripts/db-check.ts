@@ -42,7 +42,7 @@ async function main() {
     prisma.documentNumberSeries.count(),
     prisma.user.count(),
   ]);
-  check("reference data", units >= 4 && series === 8, `${units} units, ${series} numbering series (run \`npx prisma db seed\` if missing)`);
+  check("reference data", units >= 4 && series === 9, `${units} units, ${series} numbering series (run \`npx prisma db seed\` if missing)`);
   // Informational only: a fresh database legitimately has no owner yet.
   console.log(
     `${owners === 1 ? "OK  " : "WARN"}  ${"owner account".padEnd(22)} ${owners === 0 ? "none yet: run `npm run owner:create`" : `${owners} account(s)`}`,
