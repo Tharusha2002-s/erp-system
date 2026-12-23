@@ -1,6 +1,6 @@
 # Database Schema Proposal
 
-**Status:** APPROVED 2026-12-23 (including decisions D1–D7). Applied to Neon in migrations `20261223064551_init` and `20261223082705_master_data_fields` (Stage 4: four optional columns + guards).
+**Status:** APPROVED 2026-12-23 (including decisions D1–D7). Applied to Neon in migrations `20261223064551_init`, `20261223082705_master_data_fields` (Stage 4: four optional columns + guards) and `20261223095014_purchase_workflow` (Stage 5: `purchase_status` enum replacing POSTED/VOIDED on purchases, `purchase_lines.received_quantity`, guards; see [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md) T15–T19).
 **Source:** SRS v5.3 (`docs/Retail_Distribution_Inventory_Management_SRS_v5.2_Cloudinary.pdf`)
 **Files:** [`prisma/schema.prisma`](../prisma/schema.prisma) (tables), [`prisma/constraints.sql`](../prisma/constraints.sql) (DB-level guards)
 **Stack:** PostgreSQL 18 on Neon · Prisma ORM 7.10.1 · `@prisma/adapter-pg`
@@ -116,8 +116,8 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `purchases` | Supplier purchase header | `purchase_number`, `supplier_id`, `purchase_date`, `supplier_invoice_ref`, `total_amount`, cached `paid_amount` / `adjusted_amount` / `payment_status`, `status` + void fields |
-| `purchase_lines` | One product per line | `quantity` (ordered), `unit_cost` (4 dp), `recommended_unit_price`, `line_total`, product-name/SKU/unit **snapshots** |
+| `purchases` | Supplier purchase header | `purchase_number`, `supplier_id`, `purchase_date`, `supplier_invoice_ref`, `total_amount`, cached `paid_amount` / `adjusted_amount` / `payment_status`, `status` (DRAFT / ORDERED / PARTIALLY_RECEIVED / RECEIVED / CANCELLED, Stage 5) + cancellation fields |
+| `purchase_lines` | One product per line | `quantity` (ordered), `received_quantity` (Stage 5, CHECK ≤ ordered), `unit_cost` (4 dp), `recommended_unit_price`, `line_total`, product-name/SKU/unit **snapshots** |
 | `stock_batches` | **One per purchase line, never merged** | `batch_number`, `purchase_line_id` (unique, so it is 1:1), `unit_cost`, `recommended_unit_price`, `initial_quantity`, `remaining_quantity`, `status` |
 | `goods_received_notes` | Internal receiving record | `grn_number` (assigned on confirm), `purchase_id`, `received_at`, `received_by_id`, `status` DRAFT/CONFIRMED/VOIDED |
 | `grn_lines` | Per purchase line | `quantity_expected`, `received`, `accepted`, `rejected`, `damaged`, `short`, `batch_id`, `discrepancy_note`, snapshots |

@@ -1,6 +1,6 @@
 // =============================================================================
 // Retail Distribution & Inventory Management System - database schema
-// Source: SRS v5.3 (docs/). Migrations: 20261223064551_init, 20261223082705_master_data_fields.
+// Source: SRS v5.3 (docs/). Migrations: see prisma/migrations (init, master_data_fields, purchase_workflow).
 //
 // Conventions
 //   * Primary keys: UUID v7 (time-ordered) stored as native `uuid`.
@@ -38,6 +38,17 @@ enum RecordStatus {
   VOIDED
 
   @@map("record_status")
+}
+
+/// Purchase lifecycle (Stage 5). Receipt states are set only by GRNs.
+enum PurchaseStatus {
+  DRAFT // being prepared: no batches, payments or stock
+  ORDERED // confirmed: batches created (qty 0), counts in supplier payable
+  PARTIALLY_RECEIVED // some ordered quantity received through confirmed GRNs
+  RECEIVED // every line fully received
+  CANCELLED // kept for history; voided_at/by/reason hold the cancellation
+
+  @@map("purchase_status")
 }
 
 enum GrnStatus {
@@ -398,23 +409,23 @@ model Shop {
 /// paid_amount / adjusted_amount / payment_status are caches maintained inside
 /// the same transaction as the allocations/adjustments that change them.
 model Purchase {
-  id                 String        @id @default(uuid(7)) @db.Uuid
-  purchaseNumber     String        @unique @map("purchase_number")
-  supplierId         String        @map("supplier_id") @db.Uuid
-  purchaseDate       DateTime      @map("purchase_date") @db.Date
-  supplierInvoiceRef String?       @map("supplier_invoice_ref")
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  purchaseNumber     String         @unique @map("purchase_number")
+  supplierId         String         @map("supplier_id") @db.Uuid
+  purchaseDate       DateTime       @map("purchase_date") @db.Date
+  supplierInvoiceRef String?        @map("supplier_invoice_ref")
   notes              String?
-  totalAmount        Decimal       @map("total_amount") @db.Decimal(14, 2)
-  paidAmount         Decimal       @default(0) @map("paid_amount") @db.Decimal(14, 2)
-  adjustedAmount     Decimal       @default(0) @map("adjusted_amount") @db.Decimal(14, 2)
-  paymentStatus      PaymentStatus @default(UNPAID) @map("payment_status")
-  status             RecordStatus  @default(POSTED)
-  createdById        String        @map("created_by_id") @db.Uuid
-  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  voidedAt           DateTime?     @map("voided_at") @db.Timestamptz(6)
-  voidedById         String?       @map("voided_by_id") @db.Uuid
-  voidReason         String?       @map("void_reason")
+  totalAmount        Decimal        @map("total_amount") @db.Decimal(14, 2)
+  paidAmount         Decimal        @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  adjustedAmount     Decimal        @default(0) @map("adjusted_amount") @db.Decimal(14, 2)
+  paymentStatus      PaymentStatus  @default(UNPAID) @map("payment_status")
+  status             PurchaseStatus @default(DRAFT)
+  createdById        String         @map("created_by_id") @db.Uuid
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt           DateTime?      @map("voided_at") @db.Timestamptz(6)
+  voidedById         String?        @map("voided_by_id") @db.Uuid
+  voidReason         String?        @map("void_reason")
 
   supplier    Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   createdBy   User                        @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -427,6 +438,7 @@ model Purchase {
   @@index([supplierId, purchaseDate])
   @@index([purchaseDate])
   @@index([paymentStatus])
+  @@index([status, purchaseDate])
   @@map("purchases")
 }
 
@@ -437,6 +449,7 @@ model PurchaseLine {
   lineNo                Int     @map("line_no")
   productId             String  @map("product_id") @db.Uuid
   quantity              Decimal @db.Decimal(14, 3) /// ordered quantity
+  receivedQuantity      Decimal @default(0) @map("received_quantity") @db.Decimal(14, 3) /// physically received via confirmed GRNs (CHECK <= quantity)
   unitCost              Decimal @map("unit_cost") @db.Decimal(14, 4) /// batch buying price
   recommendedUnitPrice  Decimal @map("recommended_unit_price") @db.Decimal(14, 2)
   lineTotal             Decimal @map("line_total") @db.Decimal(14, 2) /// round(quantity x unit_cost, 2)
