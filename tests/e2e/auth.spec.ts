@@ -1,81 +1,20 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  COOKIE,
+  MODULES,
+  OWNER,
+  expect,
+  fillLogin,
+  formAlert,
+  login,
+  logoutViaHeader,
+  pageHeading,
+  test,
+} from "./helpers";
 
-/** Every test also fails if the browser reports a page error or console error. */
-const test = base.extend<{ browserErrors: string[] }>({
-  browserErrors: [
-    async ({ page }, use) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
-      });
-      await use(errors);
-      expect(errors, "browser errors during the test").toEqual([]);
-    },
-    { auto: true },
-  ],
-});
-
-/**
- * Authentication end-to-end tests. Run with `npm run test:e2e` (see
- * scripts/e2e.ts): it provides a disposable database schema and a throwaway
- * owner whose random password arrives in E2E_OWNER_PASSWORD.
- */
-
-const OWNER = {
-  name: required("E2E_OWNER_NAME"),
-  email: required("E2E_OWNER_EMAIL"),
-  password: required("E2E_OWNER_PASSWORD"),
-};
-const COOKIE = "__Host-erp_session"; // production cookie name
-
-const MODULES = [
-  ["/dashboard", "Dashboard"],
-  ["/products", "Products"],
-  ["/suppliers", "Suppliers"],
-  ["/shops", "Shops"],
-  ["/purchases", "Purchases"],
-  ["/grn", "GRN"],
-  ["/inventory", "Inventory"],
-  ["/deliveries", "Deliveries"],
-  ["/invoices", "Invoices"],
-  ["/payments", "Payments"],
-  ["/expenses", "Expenses"],
-  ["/reports", "Reports"],
-  ["/settings", "Settings"],
-] as const;
-
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set. Run the suite with \`npm run test:e2e\`.`);
-  return value;
-}
-
-/** The form's own alert (Next.js also renders a route announcer with role="alert"). */
-function formAlert(page: Page) {
-  return page.locator('form [role="alert"]');
-}
-
-async function fillLogin(page: Page, email: string, password: string) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
-async function login(page: Page, password = OWNER.password) {
-  await page.goto("/login");
-  await fillLogin(page, OWNER.email, password);
-  await expect(page).toHaveURL(/\/dashboard$/);
-}
-
-async function logoutViaHeader(page: Page) {
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/login$/);
-}
+/** Authentication end-to-end tests (see helpers.ts for how the suite runs). */
 
 // Tests run in file order on one worker (playwright.config.ts). The password
-// change test is last-but-one because later logins would need the new password.
+// change test restores the original password so later specs can sign in.
 
 test.describe("protected routes (signed out)", () => {
   for (const [path] of [...MODULES, ["/account", "Account"] as const]) {
@@ -138,8 +77,8 @@ test.describe("signed in", () => {
     expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/" });
     expect(cookie!.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
-    await expect(page.getByText(`Welcome back, ${OWNER.name}.`)).toBeVisible();
+    await expect(pageHeading(page, "Dashboard")).toBeVisible();
+    await expect(page.getByText(new RegExp(`^Good (morning|afternoon|evening), ${OWNER.name.split(" ")[0]}$`))).toBeVisible();
     await page.getByRole("button", { name: "Account menu" }).click();
     await expect(page.getByTestId("account-email")).toHaveText(OWNER.email);
   });
@@ -150,7 +89,9 @@ test.describe("signed in", () => {
     for (const [path, label] of MODULES) {
       await sidebar.getByRole("link", { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
-      await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
+      await expect(pageHeading(page, label)).toBeVisible();
+      // The page body (not just the header) rendered for this module.
+      await expect(page.getByRole("main").getByText(path === "/dashboard" ? "Total Products" : `${label} module coming in a later stage`)).toBeVisible();
       await expect(sidebar.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });
@@ -187,7 +128,7 @@ test.describe("mobile layout", () => {
     await sheet.getByRole("link", { name: "Suppliers" }).click();
     await expect(page).toHaveURL(/\/suppliers$/);
     await expect(sheet).toBeHidden();
-    await expect(page.getByRole("heading", { level: 1, name: "Suppliers" })).toBeVisible();
+    await expect(pageHeading(page, "Suppliers")).toBeVisible();
   });
 });
 
@@ -246,6 +187,14 @@ test.describe("change password", () => {
     await expect(formAlert(page)).toHaveText("Invalid email or password.");
     await fillLogin(page, OWNER.email, newPassword);
     await expect(page).toHaveURL(/\/dashboard$/);
+
+    // Restore the original password for the specs that run after this one.
+    await page.goto("/account");
+    await page.getByLabel("Current password").fill(newPassword);
+    await page.getByLabel("New password", { exact: true }).fill(OWNER.password);
+    await page.getByLabel("Confirm new password").fill(OWNER.password);
+    await submit();
+    await expect(page.locator(`form [role="status"]`)).toContainText("Password changed.");
   });
 });
 

@@ -1,13 +1,131 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 2 (Database implementation and authentication): **complete**
+**Current stage:** Stage 3 (Dashboard UI): **complete**
 
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Prisma + Neon setup, database schema design ([DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)) | Done |
-| 2 | Database implementation, owner authentication, app shell UI | **Done** |
-| 3+ | Business modules (products, suppliers, purchases, GRN, ...) | Not started |
+| 2 | Database implementation, owner authentication, app shell UI | Done |
+| 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | **Done** |
+| 4+ | Business modules (products, suppliers, shops, purchases, GRN, ...) | Not started |
+
+---
+
+## Stage 3 summary: Dashboard UI
+
+### Completed features
+
+| Area | What was built |
+|---|---|
+| Layout | The header now shows the **page title** (as the page's `<h1>`) next to the account menu, on every page. Sidebar with 13 modules and active state (from Stage 2). Responsive: fixed sidebar at 1024 px and up; below that, a slide-out menu. |
+| Summary cards (6) | **Total Products** (active, plus inactive count) · **Total Stock Value** (at buying cost, batches in stock) · **Total Sales** (this month, invoice count, today) · **Total Purchases** (this month, count, today) · **Outstanding Shop Payments** (shops and unpaid invoices) · **Supplier Payables** (suppliers and unpaid purchases). Each card links to its module. |
+| Monthly Sales chart | Posted sales per calendar month, last 12 months. |
+| Monthly Purchases chart | Posted purchases per calendar month, last 12 months. |
+| Business Overview | Gross profit (month), collections (month), supplier payments (month), expenses (month), net cash (cashbook), active shops, active suppliers, low-stock count. Labelled "Owner-only figures". |
+| Low Stock Products | Top 6 by shortfall, with English and Sinhala names, SKU, available vs minimum with unit, and an "Out of stock" / "Low stock" status. |
+| Recent Sales | Latest 5 posted invoices: number, shop, date, amount, payment status. |
+| Recent Purchases | Latest 5 posted purchases: number, supplier, date, lines, amount, payment status. |
+| Recent Deliveries | Latest 5 recorded deliveries, **including voided ones (marked "Voided")**. |
+| Loading states | Every section streams in behind its own `<Suspense>` with a skeleton sized like the real content, so nothing jumps. |
+| Empty states | "No transactions recorded yet" notice, plus a per-section empty state ("No sales recorded yet", "No low-stock products", ...). **No sample or invented figures anywhere.** Module placeholders were restyled as empty states. |
+
+**Chart design.** Charts follow the project's data-visualisation rules:
+- Single series per chart in one validated hue (blue `#257de0` light / `#338ced` dark), so no legend is needed.
+- Columns at most 24 px wide with 4 px rounded tops; solid hairline gridlines; clean axis ticks.
+- A tooltip on hover **and** keyboard focus, and a "View as table" view so every value is reachable without hovering.
+- The current month's exact figure is shown in the card header.
+- Status colours (good / warning / critical) are always paired with an icon and a text label.
+
+### Database queries implemented (`lib/dashboard/queries.ts`)
+
+All queries are **server-only**, and **every exported function calls `verifySession()` itself**. They read only **POSTED** records (voided documents are excluded everywhere) and use the business calendar day in the business time zone (`business_settings.timezone`, default Asia/Colombo). Money is summed in PostgreSQL `NUMERIC` and combined with `Prisma.Decimal`; results are returned as decimal strings.
+
+| Figure | Query |
+|---|---|
+| Total products | `products` count, `is_active` true / false |
+| Stock value (FR-STK-07) | `ROUND(SUM(remaining_quantity × unit_cost), 2)` over `stock_batches` with status ACTIVE and stock remaining (raw SQL) |
+| Sales month / today, COGS | `deliveries` aggregate of `total_amount` and `cogs_amount`; `delivery_date` within this month / equal to today |
+| Purchases month / today | `purchases` aggregate of `total_amount` by `purchase_date` |
+| Outstanding shop payments (SRS 5.2) | Σ(`total_amount − paid_amount − adjusted_amount`) for posted deliveries that are not PAID; distinct shops via `groupBy(shopId)` |
+| Supplier payables (SRS 5.2) | Same formula on `purchases`; distinct suppliers via `groupBy(supplierId)` |
+| Gross profit (month) | sales − COGS (batch cost snapshots on the invoices) |
+| Collections / supplier payments / expenses (month) | aggregate `amount` of posted `customer_payments` / `supplier_payments` / `expenses` by date |
+| Net cash | `cashbook_entries` grouped by direction: IN − OUT (reversal rows carry the opposite direction) |
+| Low stock (SRS 8.1) | Active products where Σ remaining in ACTIVE batches ≤ `minimum_stock` (no stock counts as out of stock), ordered by shortfall (raw SQL CTE) |
+| Recent sales / purchases / deliveries | `findMany` with the narrow fields needed, ordered by business date, then creation time |
+| Monthly series | `groupBy` business date over the trailing 12 months, bucketed into calendar months with Decimal sums |
+
+Raw SQL uses `sqlTable()` (`lib/db/sql.ts`) for schema-qualified table names, so it also works in the isolated test schema. All values are bound parameters.
+
+**Security and privacy.** The dashboard is owner-facing and is the only place that shows stock cost and gross profit. The query module is documented as **never to be reused for shop-facing pages** (SRS 5.3). Nothing is cached across requests (no `use cache`), so financial figures are always current. Only display-ready DTOs reach the browser.
+
+### Test and build results (Stage 3)
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | **Pass**: 0 errors |
+| `npm run lint` | **Pass**: 0 problems |
+| `npm run build` | **Pass**: `/dashboard` and all module routes are partial prerender (static shell, streamed data) |
+| `npm run test:e2e` | **Pass: 40/40**, three consecutive full runs (30 auth + 10 dashboard) |
+| Visual review | Screenshots at 390 px, 820 px and 1440 px reviewed. Two chart label collisions were found and fixed (top tick label overlapping the subtitle; current-month label overlapping a taller neighbouring bar). |
+
+Dashboard tests (`tests/e2e/dashboard.spec.ts`):
+
+- **Empty database:** every card shows a real `0` / `Rs. 0.00`, and every section shows its empty state; no sample data.
+- **Recorded transactions:** the tests insert a fixture **into the disposable test schema only** (`tests/e2e/fixtures/dashboard-data.ts`): 2 purchases, 3 deliveries (one **voided**), payments and batches across this month and last month. They then check every figure against hand calculation:
+
+  | Figure | Expected | How it's calculated |
+  |---|---|---|
+  | Stock value | Rs. 3,583.33 | 10 × 208.3333 + 10 × 150 |
+  | Sales this month | Rs. 2,200.00 | voided invoice and last month's sale excluded |
+  | Purchases this month | Rs. 1,500.00 | |
+  | Receivables | Rs. 1,200.00 | |
+  | Payables | Rs. 4,500.00 | 3,000 + 1,500 |
+  | Gross profit | Rs. 116.67 | |
+  | Collections this month | Rs. 1,000.00 | |
+  | Net cash | −Rs. 80.00 | |
+  | Low-stock products | 2 | Biscuit out of stock, Soap low; Rice above its minimum |
+
+- **Lists:** correct order and statuses; the voided invoice is absent from Recent Sales but shown as "Voided" in Recent Deliveries.
+- **Charts:** bars for the right months with exact amounts, the tooltip on hover and on keyboard focus, and the table view.
+- **Links:** summary cards link to their modules.
+- **Layout:** no horizontal scrolling at mobile, tablet or desktop widths; sidebar vs menu button at each width; every module page shows its title in the header on mobile.
+- **Navigation:** every sidebar link checks that the header title **and** the page body rendered (in `auth.spec.ts`), plus all the protected-route and auth tests from Stage 2.
+
+Optional screenshots: `E2E_SCREENSHOTS=<folder> npm run test:e2e`.
+
+### Files created and modified (Stage 3)
+
+**Created**
+- `lib/dashboard/queries.ts`: all dashboard data (server-only, session-checked)
+- `lib/business-context.ts`: currency, time zone and business name, with SRS defaults
+- `lib/format.ts`: money ("Rs. 1,234.50"), quantities, dates and months (display only)
+- `lib/time.ts`: business-calendar helpers (today and months in the business time zone; DATE column conversions)
+- `lib/db/sql.ts`: schema-qualified table names for raw SQL
+- `components/dashboard/kpi-cards.tsx`, `sections.tsx`, `monthly-chart.tsx`, `greeting.tsx`, `skeletons.tsx`
+- `components/app-shell/page-title.tsx`: header page title (`<h1>`)
+- `components/empty-state.tsx`, `components/status-badge.tsx`
+- `components/ui/skeleton.tsx`, `components/ui/table.tsx` (shadcn)
+- `tests/e2e/dashboard.spec.ts`, `tests/e2e/helpers.ts`, `tests/e2e/fixtures/dashboard-data.ts`
+
+**Modified**
+- `app/(app)/dashboard/page.tsx`: the dashboard (replaces the placeholder)
+- `components/app-shell/header.tsx`: page title
+- `components/module-placeholder.tsx`, `app/(app)/account/page.tsx`: the title moved to the header; empty-state styling
+- `app/globals.css`: chart series and status colour tokens
+- `tests/e2e/auth.spec.ts`: uses shared helpers; header-title checks; the password test restores the original password
+- `scripts/e2e.ts`: seeds reference data into the test schema
+
+No database schema changes and no migrations in Stage 3.
+
+### Remaining unfinished functionality
+
+- **All business modules are still placeholders:** Products, Suppliers, Shops, Purchases, GRN, Inventory, Deliveries, Invoices, Payments, Expenses, Reports, Settings. Until those modules record data, the dashboard on the real database shows zeros and empty states (by design).
+- **Settings:** the business name, currency and time zone come from `business_settings`, which the Settings module will fill in. The dashboard uses the defaults (LKR, Asia/Colombo) until then.
+- **Not on the dashboard yet** (Reports stage): a date-range filter, period comparisons, and PDF/Excel export.
+- **Dark mode:** colour tokens for dark mode are defined (including chart colours), but there's no theme switch yet; the app follows light mode.
+- The "View all" links and summary cards lead to module placeholders until those modules exist.
 
 ---
 
@@ -162,9 +280,9 @@ What the 30 tests cover:
 
 ---
 
-## Remaining issues and notes
+## Remaining issues and notes (from Stage 2, still current)
 
-1. **Create your owner account:** run `npm run owner:create` in a terminal. Until then nobody can sign in (by design: no public registration).
+1. **Owner account:** created (1 user exists in the real database).
 2. **VPN slows database connections.** On this PC about 1 in 7 new connections to Neon stalled for about 16 s. The app now keeps connections warm, but deploy close to the Neon region (AWS ap-southeast-1, Singapore) and expect smoother behaviour without the VPN.
 3. **pg SSL warning:** `pg` prints a notice that `sslmode=require` will change meaning in its next major version. Current behaviour is already the strict `verify-full`. To silence it, change `sslmode=require` to `sslmode=verify-full` in both URLs in `.env.local`.
 4. **HTTPS required in production:** the session cookie is `Secure`. Over plain `http://` on a LAN IP (for example, testing the APK against `next start` on your PC), login won't persist. Use HTTPS, or `npm run dev` (which uses a non-Secure dev cookie).

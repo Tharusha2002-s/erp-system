@@ -1,5 +1,5 @@
 /**
- * End-to-end test runner for authentication.
+ * End-to-end test runner (authentication and dashboard).
  *
  *   npm run test:e2e            build, then test
  *   SKIP_BUILD=1 npm run test:e2e   reuse the existing .next build
@@ -7,7 +7,8 @@
  * Runs against the real Neon database but in an ISOLATED, DISPOSABLE schema
  * (`e2e_auth`), so production data in "public" is never read or modified:
  *   1. create the schema by applying the real migrations to it
- *   2. create a throwaway owner with a random per-run password
+ *   2. seed reference data and create a throwaway owner with a random
+ *      per-run password (dashboard tests add their own fixture rows)
  *   3. start the production server pointed at that schema
  *   4. run Playwright (installed Edge/Chrome, no browser download)
  *   5. stop the server and drop the test schema
@@ -97,6 +98,7 @@ async function main(): Promise<number> {
     run("Apply migrations to test schema", [BIN.prisma, "migrate", "deploy"], {
       DIRECT_URL: withSchema(directUrl, SCHEMA),
     });
+    run("Seed reference data into test schema", [BIN.tsx, "prisma/seed.ts"], schemaEnv);
     run("Create throwaway owner", [BIN.tsx, "scripts/owner.ts", "create"], { ...schemaEnv, ...owner });
 
     if (!process.env.SKIP_BUILD) run("Production build", [BIN.next, "build"]);
