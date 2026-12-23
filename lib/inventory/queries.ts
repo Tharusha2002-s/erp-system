@@ -952,3 +952,10 @@ export async function getValuationReport(params: ReportParams) {
   return { byProduct, byCategory, bySupplier, total };
 }
 
+
+/** Movements for the Stage 10 reports (type, product, period), oldest first, capped. */
+export async function listMovementsForReport(filters: { type: MovementFilter; product: string; from: string; to: string }, cap: number) {
+  await verifySession();
+  const { rows } = await listMovementRows(filters, { take: cap + 1, order: "asc" });
+  return { rows: rows.slice(0, cap), truncated: rows.length > cap };
+}

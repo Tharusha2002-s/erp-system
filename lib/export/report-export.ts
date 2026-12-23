@@ -10,6 +10,11 @@ import { getBatchStockReport, getMovementReport, getProductStockReport, getValua
 import { MOVEMENT_LABEL, STOCK_STATUS_LABEL } from "@/lib/inventory/rules";
 import type { RawSearchParams } from "@/lib/list-params";
 import { calendarDateIn } from "@/lib/time";
+import { describeFilters } from "@/lib/reports/filter-fields";
+import { parseReportFilters } from "@/lib/reports/filters";
+import { getEntityOptions } from "@/lib/reports/options";
+import { runReport } from "@/lib/reports/run";
+import { buildCsv, csvFileName } from "./csv";
 import { type XlsxSheet, type XlsxValue, buildXlsx, xlsxFileName } from "./xlsx";
 
 /**
@@ -262,19 +267,45 @@ async function inventoryTable(raw: RawSearchParams, today: string): Promise<{ ta
   }
 }
 
-/** Builds the workbook for the report described by the query string. */
-export async function exportReport(raw: RawSearchParams): Promise<{ bytes: Uint8Array; fileName: string } | { error: string }> {
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+export type ExportFile = { bytes: Uint8Array; fileName: string; contentType: string };
+
+/**
+ * Builds the download for the report described by the query string:
+ * scope=reports (Stage 10 catalogue, format=csv|xlsx), or the Stage 8/9
+ * scopes inventory and finance (Excel).
+ */
+export async function exportReport(raw: RawSearchParams): Promise<ExportFile | { error: string }> {
   await verifySession();
   const business = await getBusinessContext();
   const generated = `Generated ${formatDateTime(new Date().toISOString(), business.timezone)}`;
   const name = business.businessName ?? "Retail Distribution";
   const scope = typeof raw.scope === "string" ? raw.scope : "finance";
 
+  if (scope === "reports") {
+    const today = calendarDateIn(business.timezone);
+    const f = parseReportFilters(raw, today);
+    const [result, options] = await Promise.all([runReport(f), getEntityOptions(f.def.filters, f.def.category)]);
+    if ("needs" in result) return { error: `Choose a ${result.needs} for the statement.` };
+    const table = { ...result.table, title: f.def.label };
+    const heading = [
+      name,
+      ...describeFilters(f, options, formatCalendarDate),
+      generated,
+      `Amounts in ${business.currency === "LKR" ? "Rs. (LKR)" : business.currency}`,
+      ...(f.def.internal ? ["Internal report: shows buying costs / profit. Not for customers."] : []),
+      ...(table.truncated ? [`INCOMPLETE: only the first ${table.rows.length} rows are included. Narrow the period or filters.`] : []),
+    ];
+    const parts = f.def.filters.includes("period") ? [f.def.label, f.period.from, f.period.to] : [f.def.label, today];
+    if (raw.format === "csv") return { bytes: new TextEncoder().encode(buildCsv(table, heading)), fileName: csvFileName(...parts), contentType: "text/csv; charset=utf-8" };
+    return { bytes: buildXlsx([tableToSheet(table, heading)]), fileName: xlsxFileName(...parts), contentType: XLSX_TYPE };
+  }
+
   if (scope === "inventory") {
     const today = calendarDateIn(business.timezone);
     const { table, extra, period } = await inventoryTable(raw, today);
     const heading = [name, ...(period ? [period] : []), generated, "Internal report: shows buying costs."];
-    return { bytes: buildXlsx([tableToSheet(table, heading), ...extra.map((t) => tableToSheet(t, [name]))]), fileName: xlsxFileName(table.title, today) };
+    return { bytes: buildXlsx([tableToSheet(table, heading), ...extra.map((t) => tableToSheet(t, [name]))]), fileName: xlsxFileName(table.title, today), contentType: XLSX_TYPE };
   }
 
   const period = await periodOf(raw);
@@ -287,5 +318,6 @@ export async function exportReport(raw: RawSearchParams): Promise<{ bytes: Uint8
   return {
     bytes: buildXlsx([tableToSheet(table, [name, periodText, generated, "Internal report: shows costs and profit."])]),
     fileName: xlsxFileName(table.title, usesPeriod ? params.from : "", usesPeriod ? params.to : period.today),
+    contentType: XLSX_TYPE,
   };
 }

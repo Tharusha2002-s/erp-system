@@ -225,6 +225,8 @@ export type ReportTable = {
   summary?: { label: string; value: string; strong?: boolean; indent?: boolean; negative?: boolean }[];
   note?: string;
   empty: string;
+  /** More rows matched than the report shows (narrow the filters). */
+  truncated?: boolean;
 };
 
 const c = (text: string | null | undefined, href?: string, tone?: Cell["tone"]): Cell => ({ text: text ?? "—", href, tone });
