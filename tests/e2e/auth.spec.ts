@@ -91,7 +91,13 @@ test.describe("signed in", () => {
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(pageHeading(page, label)).toBeVisible();
       // The page body (not just the header) rendered for this module.
-      await expect(page.getByRole("main").getByText(path === "/dashboard" ? "Total Products" : `${label} module coming in a later stage`)).toBeVisible();
+      const bodyText: Record<string, string> = {
+        "/dashboard": "Total Products",
+        "/products": "New product",
+        "/suppliers": "New supplier",
+        "/shops": "New shop",
+      };
+      await expect(page.getByRole("main").getByText(bodyText[path] ?? `${label} module coming in a later stage`).first()).toBeVisible();
       await expect(sidebar.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });

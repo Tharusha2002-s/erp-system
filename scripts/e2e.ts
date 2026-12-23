@@ -11,15 +11,19 @@
  *      per-run password (dashboard tests add their own fixture rows)
  *   3. start the production server pointed at that schema
  *   4. run Playwright (installed Edge/Chrome, no browser download)
- *   5. stop the server and drop the test schema
+ *   5. stop the server, drop the test schema and delete the test images
+ *      (Cloudinary folder retail-distribution/e2e-tests only)
  */
 import "./lib/env";
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { v2 as cloudinary } from "cloudinary";
 import { Client } from "pg";
 
 const SCHEMA = "e2e_auth";
+// Product images uploaded by the tests go here and are deleted afterwards.
+const CLOUDINARY_TEST_PREFIX = "retail-distribution/e2e-tests";
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 const BASE_URL = `http://localhost:${PORT}`;
 const node = process.execPath;
@@ -59,6 +63,21 @@ async function dropSchema(): Promise<void> {
   }
 }
 
+/** Deletes every Cloudinary asset the tests uploaded (test folder only). */
+async function cleanCloudinary(): Promise<void> {
+  if (!process.env.CLOUDINARY_API_SECRET) return;
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+  await cloudinary.api.delete_resources_by_prefix(`${CLOUDINARY_TEST_PREFIX}/`, { invalidate: true });
+  for (const folder of [`${CLOUDINARY_TEST_PREFIX}/products`, CLOUDINARY_TEST_PREFIX]) {
+    await cloudinary.api.delete_folder(folder).catch(() => undefined); // absent folder is fine
+  }
+}
+
 async function waitForServer(server: ChildProcess): Promise<void> {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
@@ -89,7 +108,7 @@ async function main(): Promise<number> {
     OWNER_EMAIL: "owner@e2e.test",
     OWNER_PASSWORD: `E2e-${randomBytes(18).toString("base64url")}`,
   };
-  const schemaEnv = { DATABASE_SCHEMA: SCHEMA };
+  const schemaEnv = { DATABASE_SCHEMA: SCHEMA, CLOUDINARY_PRODUCTS_FOLDER: `${CLOUDINARY_TEST_PREFIX}/products` };
   let server: ChildProcess | undefined;
 
   try {
@@ -127,6 +146,10 @@ async function main(): Promise<number> {
     console.log(`\n▶ Dropping disposable schema "${SCHEMA}"`);
     await dropSchema().catch((error) => {
       console.error(`Could not drop "${SCHEMA}"; drop it manually:`, error);
+    });
+    console.log(`▶ Deleting test images under Cloudinary "${CLOUDINARY_TEST_PREFIX}/"`);
+    await cleanCloudinary().catch((error) => {
+      console.error(`Could not clean Cloudinary "${CLOUDINARY_TEST_PREFIX}/"; delete it manually:`, error);
     });
   }
 }

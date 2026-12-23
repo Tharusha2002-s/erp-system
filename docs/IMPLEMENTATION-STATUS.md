@@ -1,14 +1,157 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 3 (Dashboard UI): **complete**
+**Current stage:** Stage 4 (Master data management): **complete**
 
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Prisma + Neon setup, database schema design ([DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)) | Done |
 | 2 | Database implementation, owner authentication, app shell UI | Done |
-| 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | **Done** |
-| 4+ | Business modules (products, suppliers, shops, purchases, GRN, ...) | Not started |
+| 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | Done |
+| 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | **Done** |
+| 5+ | Purchases, GRN, inventory, deliveries, invoices, payments, expenses, reports, settings | Not started |
+
+---
+
+## Stage 4 summary: Master data management
+
+### Completed functionality
+
+| Module | What works |
+|---|---|
+| **Products** | List with **search across English name, Sinhala name and code**, filters (category incl. "No category", status), **sorting** (column headers plus a sort menu that also works on phones), **pagination** (20 per page), available stock and a low/out-of-stock badge. **Create / edit** form: English name (required), Sinhala name, product code/SKU, description, category, unit, minimum stock, photo, active status. **Detail page**: all fields, photo, stock (available across active batches, batches with stock), usage counts. **Activate / deactivate** with confirmation. **Delete** only when the product has never been used. |
+| **Product images** | Upload, preview, replace, remove, all via a server action to **Cloudinary** (`retail-distribution/products`). The PostgreSQL row stores the secure URL, public ID, width, height, format, size and upload time. Lists and pages request thumbnails at display size from Cloudinary (`c_fill`, `f_auto`, `q_auto`). |
+| **Categories** | Tab inside Products: list with search, status filter, sorting, and **product count** per category (with active count). Create and edit in a dialog; activate/deactivate; delete only when no product uses it. |
+| **Suppliers** | List (search name, contact, phone, email, registration number; status filter; sorting; purchases count and **outstanding payable**). Create, edit, detail (contact details, registration number, notes, account summary, recent purchases), activate/deactivate, delete only without history. |
+| **Shops** | List (search name, owner, phone, email, city, address; **city filter**; status filter; sorting; **outstanding balance** and invoice count). Create, edit, detail (contact details, city, address, internal notes, account summary, recent invoices incl. voided), activate/deactivate, delete only without deliveries or payments. |
+
+The supplier and shop detail pages already read purchases, GRNs, payments, deliveries and balances from the existing tables, so they fill in automatically when the purchasing and delivery modules start writing data.
+
+### Rules and edge cases enforced (server-side)
+
+| Rule | How |
+|---|---|
+| Duplicate product codes | SKUs are stored trimmed and **upper-case** (DB CHECK), so the existing UNIQUE index is case-insensitive. Pre-check plus unique-violation handling give a field error. |
+| Duplicate category names | Case-insensitive check ("Personal care" = "Personal Care") plus the DB unique index. |
+| Sinhala text | Every text input is Unicode **NFC-normalised** and trimmed, so Sinhala names typed with different keyboards/IMEs match in search. |
+| Historical names preserved | Purchase, GRN and delivery lines keep name snapshots. **Tested**: renaming a product's Sinhala name leaves past invoice lines unchanged. |
+| Safe deletion | Products, categories, suppliers and shops are deleted only if nothing references them (checked first, and enforced by `RESTRICT` foreign keys). Otherwise the UI shows why and offers **Deactivate**. |
+| Unit changes | A product's unit can't change once it has stock or transactions (it would silently change recorded quantities). |
+| Quantities | Minimum stock ≥ 0 with up to 3 decimals; **whole numbers only** for units like Piece/Packet. |
+| Inactive records | Inactive categories are hidden from product forms (a product's current category still shows, marked "(inactive)"). Inactive products, suppliers and shops stay in history. |
+| Contact data | Email validated and stored lower-case; phone 7–15 digits with `+ ( ) -` and spaces; optional fields stored as NULL, never as empty strings (DB CHECKs). |
+| Authentication | Every query and Server Action calls `verifySession()`. **Tested**: a save submitted after the session ended is rejected and redirected to login, and nothing is written. |
+| Audit | `product.*`, `category.*`, `supplier.*`, `shop.*` create/update/activate/deactivate/delete actions are written to `audit_logs` with changed fields (before/after). |
+| Database errors | Unique and foreign-key violations become friendly messages; anything else is logged on the server and shown as a generic error (never silently ignored). |
+
+### Cloudinary integration
+
+| Item | Implementation |
+|---|---|
+| Credentials | `CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET` read only in `lib/cloudinary.ts` (`server-only`). **Verified**: none of them appear in the browser bundle. |
+| Upload path | Product form → Server Action → `upload_stream` to folder `retail-distribution/products` (configurable via `CLOUDINARY_PRODUCTS_FOLDER`). Stored originals are limited to 1600 px. |
+| Validation | Server: ≤ 5 MB and the **actual file content** must be JPEG/PNG/WebP (magic bytes; the name and MIME type are not trusted). Browser: same checks for quick feedback. |
+| Phone photos | Before upload, the browser **resizes** photos larger than 1600 px or 1.5 MB and re-encodes them as JPEG, showing "Resized for upload: 12 MB → 1.4 MB". Camera photos therefore stay under the limit and upload quickly on mobile data. |
+| Replace / remove | The new image is uploaded first; the DB row is updated in a transaction; the **old asset is deleted only after the DB no longer references it** (FR-PROD-13). If the DB write fails, the just-uploaded asset is deleted (no orphans). |
+| Product delete | The image is deleted from Cloudinary after the product row is removed. |
+| Body size | `experimental.serverActions.bodySizeLimit = "6mb"` (the default 1 MB is too small for photos). **Tested** with a 1.1 MB upload. |
+
+### Pages and components
+
+**Pages**
+- `/products`, `/products/new`, `/products/[id]`, `/products/[id]/edit`
+- `/products/categories`
+- `/suppliers`, `/suppliers/new`, `/suppliers/[id]`, `/suppliers/[id]/edit`
+- `/shops`, `/shops/new`, `/shops/[id]`, `/shops/[id]/edit`
+- `app/(app)/not-found.tsx`: friendly "Not found" for deleted or wrong ids
+
+**Reusable components**
+- **Lists:** `components/list/list-controls.tsx` (URL-synced search with debounce, filter and sort selects, clear filters) and `list-parts.tsx` (sortable headers, pagination, empty states, list card)
+- **Forms:** `components/forms/*`
+  - `field.tsx`: label, hint, error and aria wiring
+  - `use-form-action.ts`: server validation never wipes typed input
+  - `fresh-on-navigate.tsx`: forms start fresh on each visit and get unique field ids
+  - `form-alert.tsx`
+- **Feedback:** `components/feedback/*` (toasts via sonner, `?notice=` success toasts after redirects, confirmation dialog for any action)
+- **Record pages:** `components/master-data/*` (record actions with in-use protection; a config-driven contact form shared by suppliers and shops)
+- **Products:** `components/products/*` (product form, image field with resize and preview, Cloudinary-sized product image, category dialog and row actions)
+- **Shared:** `components/page-parts.tsx` (page intro, detail header, sub-navigation tabs, detail list, skeletons) and `components/ui/native-select.tsx`
+- **Badges:** `ActiveBadge` added to `status-badge.tsx` (icon + label)
+- **shadcn:** alert-dialog, dialog, switch, textarea
+
+### Database changes
+
+Migration **`20261223082705_master_data_fields`**, applied with `prisma migrate deploy` (never reset). It is **additive only**: no existing data was touched.
+
+| Change | Purpose |
+|---|---|
+| `products.description TEXT NULL` | Product description |
+| `suppliers.registration_no TEXT NULL` | Business registration number |
+| `shops.email TEXT NULL`, `shops.city TEXT NULL` + index `shops_city_idx` | Shop email, city filter |
+| CHECK `products_sku_normalized` | SKU trimmed + upper-case → case-insensitive uniqueness |
+| CHECKs `*_not_blank` (description, registration_no, email, city) | Optional text is NULL, never `''` |
+
+Reference data unchanged (4 units, 8 numbering series).
+
+### Server operations
+
+All are Server Actions (`'use server'`), each calling `verifySession()` first, validating with Zod, writing an audit row in the same transaction, and revalidating affected pages.
+
+| Area | Operations |
+|---|---|
+| Products (`lib/master-data/product-actions.ts`) | `createProduct`, `updateProduct`, `setProductActive`, `deleteProduct` |
+| Categories (`category-actions.ts`) | `saveCategory` (create/update), `setCategoryActive`, `deleteCategory` |
+| Suppliers (`supplier-actions.ts`) | `createSupplier`, `updateSupplier`, `setSupplierActive`, `deleteSupplier` |
+| Shops (`shop-actions.ts`) | `createShop`, `updateShop`, `setShopActive`, `deleteShop` |
+| Queries (`products.ts`, `categories.ts`, `suppliers.ts`, `shops.ts`) | Paginated lists with search, filter and sort; detail with usage, stock and balances; form options |
+
+### Test results (Stage 4)
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | **Pass**: 0 errors |
+| `npm run lint` | **Pass**: 0 problems |
+| `npm run build` | **Pass**: 28 routes, all partial prerender (static shell + streamed data) |
+| `npm run test:e2e` | **Pass: 60/60** on the final run (30 auth + 10 dashboard + 19 master data + 1 opt-in screenshot test); the previous full run was also clean |
+| Real `public` data | Untouched (0 products, suppliers, shops, categories; no leftover test schema) |
+| Cloudinary | All test uploads went to `retail-distribution/e2e-tests/` and were deleted by the runner (0 assets left) |
+
+What the 19 master-data tests (`tests/e2e/master-data.spec.ts`) cover:
+
+- **Categories:** create, case-insensitive duplicate rejected, deactivate, delete unused, product counts.
+- **Product validation:** server errors keep everything typed (name, invalid code, decimal minimum for Piece); a fake `.png` is rejected by the content check; files over 5 MB are rejected.
+- **Image resizing:** a 2400×1800 camera-sized photo is resized to JPEG under the limit in the browser.
+- **Create:** Sinhala name, lower-case code (stored upper-case), category, description and a 1.1 MB photo. Verified in PostgreSQL, in **Cloudinary** (asset exists in the test folder) and in the audit log.
+- **Duplicate code:** a different-case duplicate SKU is rejected.
+- **Search and filters:** English, Sinhala (partial, and matching two products), and code; category filter incl. "No category"; clear-then-filter race; category count.
+- **Image replace and remove:** the new asset exists and the old one is **deleted from Cloudinary**; removing nulls the DB fields and deletes the asset.
+- **History:** editing the Sinhala name of a product with invoices leaves `delivery_lines` snapshots unchanged; the unit is locked and Delete is blocked with a reason.
+- **Status and delete:** deactivate, filter inactive, delete unused product (toast, row gone, audit row).
+- **Pagination and sorting:** 25 bulk products: page 1 and page 2, header sort descending, sort menu.
+- **Suppliers:** validation (email, phone), create (email stored lower-case), edit, search by contact and phone; payable Rs. 4,500.00 for the fixture supplier; delete blocked; deactivate, filter, delete unused.
+- **Shops:** required name, create with city and email, edit address, city filter, search by owner; balance Rs. 1,200.00 and invoice history incl. voided; delete blocked; deactivate and activate.
+- **Protection:** new pages require login; a save after the session ended is rejected server-side.
+- **Layout:** no horizontal scroll on a 390 px phone for all lists and forms; card list on phones.
+
+Visual review (`E2E_SCREENSHOTS=<folder>`): product list, detail and edit; categories; supplier detail; shops; mobile list and form. Reviewing them led to a fix: detail headers now put the actions beside the title.
+
+#### Problems found and fixed during Stage 4
+
+| Problem | Fix |
+|---|---|
+| Next.js keeps recently visited pages mounted but hidden (React Activity, part of Cache Components). Hidden forms kept **duplicate element ids** (labels could point at the hidden field), and a create form reopened with the **previous entry's values**. | Forms use `useId`-based ids and are keyed by `router.bfcacheId` (fresh on each visit, draft kept on Back/Forward). Tests use visibility-aware locators, as the Next.js docs recommend. |
+| With the session gone, the proxy redirected **Server Action POSTs** to the login page; the client then got HTML instead of an action response (console errors). | The proxy lets Server Action requests through; the action's own `verifySession()` redirects properly. |
+| Quickly changing a filter right after "Clear filters" could bring the old search back (URL updates are asynchronous transitions). | List controls build on the last requested URL until navigation commits. |
+| `usePathname()` in the shared header and sidebar blocked prerendering of dynamic routes like `/shops/[id]`. | The nav highlight and the header title stream in behind Suspense; the nav renders immediately without the highlight. |
+| Phone photos (3–8 MB) would be slow on mobile data and often over the limit. Measured here: ~80 KB/s upload to Cloudinary through the VPN. | Browser-side resize before upload. |
+
+### Remaining issues and notes (Stage 4)
+
+- **Units** are managed only through the seed (Piece, Packet, Kilogram, Litre); a units screen belongs to Settings.
+- **Search** uses `ILIKE` contains; fine for the SRS target of 1,000 products. A trigram index can be added if lists grow much larger.
+- **Supplier / shop duplicates:** names may repeat (two shops can share a name in different towns); there's no "possible duplicate" warning yet.
+- **Uploads on this PC** are slow because of the VPN (~1 MB takes ~15 s). Resizing keeps typical photos small, but expect faster uploads without the VPN or from the hosted server.
+- **Stage 3 branch:** `feature/dashboard` was never pushed or merged; Stage 4 is built on top of it on branch `feature/master-data`.
 
 ---
 
