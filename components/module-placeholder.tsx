@@ -6,35 +6,29 @@ import { getNavItem } from "@/lib/navigation";
 /**
  * Placeholder for a module that hasn't been built yet. It still performs the
  * server-side session check, so every protected route is guarded even before
- * its real content exists.
+ * its real content exists. The page <h1> lives in the header.
  */
 export async function ModulePlaceholder({ href }: { href: string }) {
-  const { user } = await verifySession();
+  await verifySession();
   const { label, description, planned, icon: Icon } = getNavItem(href);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <Icon className="size-6 text-muted-foreground" aria-hidden />
-          {label}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {href === "/dashboard" ? `Welcome back, ${user.name}. ` : ""}
-          {description}
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">{description}</p>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+        <CardHeader className="items-center text-center">
+          <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <Icon className="size-6" aria-hidden />
+          </span>
+          <CardTitle className="flex items-center justify-center gap-2 pt-2">
             <Construction className="size-4 text-muted-foreground" aria-hidden />
-            Coming in a later stage
+            {label} module coming in a later stage
           </CardTitle>
-          <CardDescription>This module hasn&apos;t been built yet. It will include:</CardDescription>
+          <CardDescription>Nothing to show yet. When it&apos;s built, this module will include:</CardDescription>
         </CardHeader>
         <CardContent>
-          <ul className="grid gap-2 text-sm sm:grid-cols-2">
+          <ul className="mx-auto grid max-w-2xl gap-2 text-sm sm:grid-cols-2">
             {planned.map((feature) => (
               <li key={feature} className="flex gap-2">
                 <span className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />

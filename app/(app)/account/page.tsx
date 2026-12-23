@@ -11,15 +11,10 @@ export default async function AccountPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <KeyRound className="size-6 text-muted-foreground" aria-hidden />
-          Account
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Signed in as {user.name} ({user.email}).
-        </p>
-      </div>
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <KeyRound className="size-4" aria-hidden />
+        Signed in as {user.name} ({user.email}).
+      </p>
       <Card>
         <CardHeader>
           <CardTitle>Change password</CardTitle>

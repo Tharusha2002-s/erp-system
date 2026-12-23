@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { MobileNav } from "./mobile-nav";
+import { PageTitle } from "./page-title";
 import { UserMenu } from "./user-menu";
 
 async function HeaderAccount() {
@@ -21,7 +22,9 @@ export function Header() {
   return (
     <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-4 lg:px-6">
       <MobileNav />
-      <div className="flex-1" />
+      <div className="min-w-0 flex-1">
+        <PageTitle />
+      </div>
       {/* Reads the session, so it streams in behind its own boundary. */}
       <Suspense fallback={<AccountSkeleton />}>
         <HeaderAccount />
