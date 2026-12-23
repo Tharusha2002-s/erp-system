@@ -14,6 +14,10 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Generated Prisma client:
     "lib/generated/**",
+    // Android project: Gradle build output and web assets Capacitor copies in.
+    "android/**/build/**",
+    "android/app/src/main/assets/**",
+    "mobile/www/**",
   ]),
 ]);
 

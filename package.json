@@ -21,9 +21,21 @@
     "owner:create": "tsx scripts/owner.ts create",
     "owner:reset-password": "tsx scripts/owner.ts reset-password",
     "test:e2e": "tsx scripts/e2e.ts",
-    "test:unit": "tsx --test tests/unit/*.test.ts"
+    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "android:debug": "tsx scripts/android.ts build debug",
+    "android:release": "tsx scripts/android.ts build release",
+    "android:sync": "tsx scripts/android.ts sync debug",
+    "android:keystore": "tsx scripts/android.ts keystore",
+    "android:open": "tsx scripts/android.ts open"
   },
   "dependencies": {
+    "@capacitor-community/bluetooth-le": "8.4.0",
+    "@capacitor/android": "9.1.1",
+    "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.1.1",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/share": "9.0.2",
+    "@capacitor/splash-screen": "9.0.2",
     "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -44,6 +56,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "9.1.1",
     "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
@@ -60,6 +73,7 @@
   },
   "overrides": {
     "effect": "3.22.6",
-    "mysql2": "3.25.0"
+    "mysql2": "3.25.0",
+    "tar": "8.1.7"
   }
 }

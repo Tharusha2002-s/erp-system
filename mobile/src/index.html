@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Retail Distribution</title>
+  </head>
+  <body>
+    <!-- Not normally shown: the app loads the hosted site (capacitor.config.ts server.url). -->
+    <script>window.APP_CONFIG = /*APP_CONFIG*/ null;</script>
+    <script>
+      var server = window.APP_CONFIG && window.APP_CONFIG.serverUrl;
+      window.location.replace(server ? server : "error.html");
+    </script>
+  </body>
+</html>

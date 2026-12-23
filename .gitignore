@@ -49,3 +49,9 @@ next-env.d.ts
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# android (Capacitor) - generated per build, signing keys never in git
+/mobile/www/
+*.jks
+*.keystore
+keystore.properties

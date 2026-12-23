@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Retail Distribution</title>
+    <style>
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex; align-items: center; justify-content: center;
+        padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+        background: #ffffff; color: #0a0a0a;
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      main { width: 100%; max-width: 360px; text-align: center; }
+      .icon { width: 56px; height: 56px; margin: 0 auto 20px; border-radius: 14px; background: #171717; display: grid; place-items: center; }
+      h1 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+      p { margin: 0 0 24px; color: #525252; font-size: 15px; }
+      button { display: block; width: 100%; min-height: 48px; margin: 0 0 12px; border-radius: 10px; font: inherit; font-weight: 500; cursor: pointer; }
+      .primary { border: 0; background: #171717; color: #fff; }
+      .secondary { border: 1px solid #d4d4d4; background: #fff; color: #0a0a0a; }
+      .note { margin-top: 12px; font-size: 13px; color: #737373; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="icon" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/></svg>
+      </div>
+      <h1 id="title">Can't open the app</h1>
+      <p id="message">The server didn't respond. Check the internet connection and try again.</p>
+      <button class="primary" id="retry" type="button">Try again</button>
+      <button class="secondary" id="home" type="button">Go to the dashboard</button>
+      <p class="note">Nothing is saved on this phone: every sale, payment and stock change is stored on the server, so no work is lost while the app can't connect.</p>
+    </main>
+    <script>window.APP_CONFIG = /*APP_CONFIG*/ null;</script>
+    <script>
+      (function () {
+        // The hosted site's address, written in by scripts/android.ts at build time.
+        var server = (window.APP_CONFIG && window.APP_CONFIG.serverUrl) || "";
+        var plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+        if (plugins.SplashScreen) plugins.SplashScreen.hide();
+
+        function show() {
+          var offline = navigator.onLine === false;
+          document.getElementById("title").textContent = offline ? "No internet connection" : "Can't open this page";
+          document.getElementById("message").textContent = offline
+            ? "Connect to mobile data or Wi-Fi, then try again. The app opens again by itself when the connection is back."
+            : "The server didn't respond or couldn't show this page. Try again in a moment.";
+        }
+        function go(path) {
+          if (server) window.location.replace(server.replace(/\/$/, "") + path);
+        }
+        document.getElementById("retry").addEventListener("click", function () { go("/"); });
+        document.getElementById("home").addEventListener("click", function () { go("/dashboard"); });
+        window.addEventListener("online", function () { show(); go("/"); });
+        window.addEventListener("offline", show);
+        show();
+      })();
+    </script>
+  </body>
+</html>
