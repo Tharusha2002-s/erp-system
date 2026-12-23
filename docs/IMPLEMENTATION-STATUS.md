@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-23
-**Current stage:** Stage 6 (GRN / goods receiving): **complete**. Stage 7 (Inventory) not started.
+**Current stage:** Stage 7 (Inventory and batches): **complete**, except that its additive migration is waiting for approval to be applied to the live database. Stage 8 (Deliveries) not started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -10,10 +10,101 @@
 | 3 | Owner dashboard: KPIs, charts, overview and recent activity from live data | Done |
 | 4 | Master data: products (with Cloudinary images), categories, suppliers, shops | Done |
 | 5 | Purchases: drafts, orders, payment at purchase, cancellation, receipt status rules | Done |
-| 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | **Done** |
-| 7+ | Inventory, deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 6 | GRN: receiving goods into batches, discrepancies, purchase status, void, printable document | Done |
+| 7 | Inventory: overview, product stock, batches, movement ledger, adjustments, low stock, reports | **Done** |
+| 8+ | Deliveries/invoices, payments, expenses, reports, settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 7 summary: Inventory and batch management
+
+### Completed functionality
+
+| Feature | What works |
+|---|---|
+| **Overview** (`/inventory`) | Tiles from live data: active products, stock on hand, stock value at cost, batches in stock (+ depleted / awaiting receipt), low-stock and out-of-stock counts. A **ledger check** line (every batch's quantity matches its movements). Stock alerts card, recent movements, and the **product stock list**: search (English, Sinhala, code), category, stock status (in / low / out), product status, sorting (name, quantity, value) and pages. Empty states throughout. |
+| **Product stock** (`/inventory/products/[id]`) | Available quantity, value, batches in stock, reorder level (**Set reorder level** dialog), every batch (supplier, purchase, received date, accepted, remaining, buying and recommended price, value, status), recent movements. |
+| **Batches** (`/inventory/batches`, `/[id]`) | Reference, product, supplier, purchase, GRN(s), received date, original (accepted) and remaining quantity, buying price, value, status (In stock / Depleted / Awaiting receipt / Voided). Search by batch, product, code, purchase or GRN number; supplier, status and received-date filters; sorting; product filter chip. Batch page: ordered → received → accepted → remaining, prices, **each GRN receipt** (received / damaged / rejected / accepted), full **movement ledger** with reconciliation. |
+| **Movement history** (`/inventory/movements`) | Every increase and decrease: date and time, type (GRN receipt, GRN void, adjustment increase/decrease, shop delivery, delivery void), reference (GRN / ADJ / invoice, linked), product, batch, **before → change → after**, reason, user. Search; type, product, batch and date filters. |
+| **Stock adjustments** (`/inventory/adjustments`, `/new`, `/[id]`) | Choose a product, then **manually choose the batch** (nothing pre-selected), increase or decrease, quantity, reason, date, mandatory explanation; live before → after preview with value at cost; **review dialog** before saving. Decreases can't exceed the batch; loss reasons can't add stock. Detail page with **Reverse adjustment** (new linked adjustment). List with search, direction, reason and date filters. |
+| **Low stock** (`/inventory/low-stock`) | Active products that are low or out, most urgent first, with current quantity, reorder level and an inline **Set level** action. Inactive products never alert. |
+| **Reports** (`/inventory/reports`) | Current stock, batch-wise stock, stock movements (period and type, with totals per type), low stock, out of stock, **stock valuation** (by product, category and supplier). Filters by category / supplier / period; **Print / PDF**; marked internal because they show buying costs. |
+| **Stage 8 readiness** | `listSelectableBatches` / `fetchSelectableBatches`, `<BatchSelector>` and `moveStock(DELIVERY_OUT)`; see the hand-off in IMPLEMENTATION-PLAN.md. |
+| **Elsewhere** | Products list and dashboard use the same stock-status and valuation rules; product page links to its batches and movements; GRN void rule refined (T43). |
+
+### Calculation rules
+
+- **Available stock** (per product) = Σ `remaining_quantity` of ACTIVE batches. Nothing else stores stock.
+- **Stock value** = Σ per batch `ROUND(remaining × batch unit cost, 2)` (FR-STK-07); never selling prices.
+- **Status:** Out of stock = 0; Low stock = 0 < available ≤ reorder level; else In stock (active products only).
+- **Ledger:** for every batch, Σ `stock_movements.quantity_change` = `remaining_quantity`, and each movement's `balance_after` follows the previous one (checked on screen and in tests).
+- **Adjustment:** remaining ± quantity, never below 0; `initial_quantity` (accepted through GRNs) is never changed.
+
+### Database changes
+
+Migration **`20261223200000_inventory_adjustments`**, additive only, verified on a throwaway schema (applied cleanly after the four existing migrations, no difference from `schema.prisma`) and used by the whole e2e run. **Not yet applied to the live database:** that step was held for your approval.
+
+| Change | Purpose |
+|---|---|
+| `stock_adjustments.request_id UUID UNIQUE` (nullable) | One-time form id: a resubmitted adjustment can't change stock twice |
+| Index `stock_movements(movement_type, movement_date)` | Movement report / filters by type and period |
+| CHECK `stock_adjustments_reason_direction` | Damaged / expired / lost / returned can only decrease stock |
+
+Everything else reuses the approved Stage 1 tables (`stock_batches`, `stock_movements`, `stock_adjustments`, `products.minimum_stock`, the `ADJ` number series). No tables were removed or rewritten.
+
+### Server code
+
+| Module | Purpose |
+|---|---|
+| `lib/inventory/posting.ts` | `moveStock()`: the one way to change stock (conditional UPDATE + movement, same transaction); `lockBatch()`; `InsufficientStockError` |
+| `lib/inventory/actions.ts` | `createStockAdjustment`, `reverseStockAdjustment`, `setReorderLevel`, `fetchSelectableBatches` (all session-checked, audited) |
+| `lib/inventory/queries.ts` | Summary, product stock, product inventory, batches, batch detail, movements, adjustments, selectable batches, reports |
+| `lib/inventory/rules.ts`, `validation.ts` (pure) | Stock status, batch state, movement kinds, reasons by direction, reversal and GRN-void rules; adjustment and reorder-level validation |
+
+### Pages and components
+
+- Pages: `/inventory` (+ section tabs layout), `/inventory/products/[id]`, `/inventory/batches`, `/inventory/batches/[id]`, `/inventory/movements`, `/inventory/adjustments`, `/inventory/adjustments/new`, `/inventory/adjustments/[id]`, `/inventory/low-stock`, `/inventory/reports`
+- Components (`components/inventory/`): `inventory-nav`, `parts` (quantities, stat tiles, movement table), `batch-selector`, `adjustment-form`, `reverse-adjustment`, `reorder-level-dialog`, `print-button`; `StockStatusBadge`, `BatchStateBadge`
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | **Pass** |
+| `npm run build` | **Pass** (10 inventory routes) |
+| `npm run test:unit` | **Pass: 58/58** (20 new: stock status, batch states, movement kinds, adjustment validation (quantities, units, reasons, dates, batch state, request id), reorder levels, reversal and GRN-void rules) |
+| `npm run test:e2e` | **Pass: 101/101** with screenshots (15 new inventory tests); a second full run without screenshots: **99/99** |
+
+What the 15 inventory tests (`tests/e2e/stock.spec.ts`) cover, against real PostgreSQL, with stock entering only through GRNs confirmed in the UI:
+
+1. **GRN stock appears in inventory** as **separate batches at their own buying prices**; damaged/rejected excluded (40 received, 3 not accepted → 37); product total 67 kg, value Rs. 12,551.00.
+2. **Partial GRNs:** a second GRN adds 8 kg to the same line's batch; the batch shows ordered 50, received 48, accepted 45, both receipts and a reconciled ledger.
+3. **Batch list** search (batch, GRN number), supplier, status, date and product filters.
+4. **Manual decrease** on the chosen batch only (no pre-selection): 30 → 25, received quantity untouched, movement + audit record, `ADJ-` number.
+5. **Manual increase** (count correction) 100 → 103 without changing the accepted quantity.
+6. **Invalid adjustments rejected** (no batch, fractions for pieces, more than available, missing reason/explanation; increase reasons limited); **database refuses** negative stock, edited movements and loss-reason increases.
+7. **Resubmission** of the same form adjusts once.
+8. **Concurrency:** two users take 60 of 103 at once → exactly one succeeds, the other is told "Only 43 available"; no overselling.
+9. **Reversal** restores 25 → 30 through a linked REVERSAL adjustment; can't be reversed twice.
+10. **Movement history complete:** 6 movements for Sugar in order with before/after; filters; every batch reconciles.
+11. **Low / out-of-stock alerts** from real quantities and reorder levels; inactive products excluded; reorder level edits (whole units enforced).
+12. **Batch selection:** depleted batches can't be chosen for decreases, ordered-but-unreceived batches are never offered; a GRN whose stock left its batch can't be voided.
+13. **Overview figures** equal SQL computed from the database (products, value, batches, low, out, ledger check); category / status / Sinhala search.
+14. **Reports:** valuation total = SQL; batch-wise and current stock totals Rs. 8,468.75; low/out lists; movement totals; print layout and PDF.
+15. **Access and phone layout** for every inventory page.
+
+Stage 2–6 tests all still pass (one GRN test now simulates used stock with a proper adjustment + movement instead of editing the batch directly).
+
+### Remaining work and known limitations
+
+- **Live database migration:** `20261223200000_inventory_adjustments` must be applied (`npx prisma migrate deploy`) before adjustments work on your own data; it was blocked pending your approval.
+- **Batch granularity** follows the SRS (one per purchase line; decision T38). If you want a separate batch for every GRN receipt instead, that is a schema redesign to approve first.
+- **Supplier returns** are recorded as stock decreases only; the supplier credit belongs to the Payments stage.
+- **Expiry dates and stock transfers** are not in the SRS and were not built.
+- **Excel export and server-side PDF** for reports come with the Reports stage; Print → PDF works now.
+- The e2e database's dashboard fixture seeds two batches without movements, so the overview's ledger check (correctly) flags them there; real data always goes through `moveStock()`.
 
 ---
 

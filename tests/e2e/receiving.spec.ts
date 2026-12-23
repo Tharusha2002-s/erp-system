@@ -4,7 +4,8 @@ import { FIXTURE_DATES } from "./fixtures/dashboard-data";
 import { OWNER, expect, fillLogin, login, pageHeading, test } from "./helpers";
 
 /**
- * Stage 6: GRN (goods receiving). Runs last (file order). Uses its own
+ * Stage 6: GRN (goods receiving). Runs after the master-data and purchase
+ * specs (file order; stock.spec.ts follows). Uses its own
  * supplier, products and ordered purchases so earlier specs' figures stay
  * untouched:
  *   PUR-GRN-0001  Tea 24 pcs @ 208.3333 (= 5,000.00) + Dhal 10 kg @ 150 (= 1,500.00)
@@ -282,14 +283,28 @@ test.describe("GRN records", () => {
   });
 
   test("a GRN whose stock was already used can't be voided", async ({ page }) => {
-    // Simulate stock leaving the batch (deliveries arrive in Stage 8).
-    await withTestDb((client) => client.query("UPDATE stock_batches SET remaining_quantity = 2 WHERE batch_number = 'B-GRN-0003'"));
+    // Simulate 8 of the 10 leaving the batch, recorded the way every stock change must be:
+    // an adjustment, its ledger movement and the batch quantity, together.
+    await withTestDb((client) =>
+      client.query(`
+        WITH b AS (SELECT id, product_id FROM stock_batches WHERE batch_number = 'B-GRN-0003'),
+        a AS (
+          INSERT INTO stock_adjustments (id, adjustment_number, batch_id, adjustment_date, quantity_change, reason, reason_note, created_by_id)
+          SELECT gen_random_uuid(), 'ADJ-GRN-TEST', b.id, CURRENT_DATE, -8, 'LOST_OR_STOLEN', 'Simulated stock use', (SELECT id FROM users LIMIT 1) FROM b
+          RETURNING id, batch_id, created_by_id
+        ),
+        m AS (
+          INSERT INTO stock_movements (id, batch_id, product_id, movement_type, quantity_change, balance_after, movement_date, stock_adjustment_id, reason, created_by_id)
+          SELECT gen_random_uuid(), a.batch_id, b.product_id, 'ADJUSTMENT', -8, 2, CURRENT_DATE, a.id, 'Simulated stock use', a.created_by_id FROM a JOIN b ON b.id = a.batch_id
+        )
+        UPDATE stock_batches SET remaining_quantity = remaining_quantity - 8 WHERE batch_number = 'B-GRN-0003'`),
+    );
     await login(page);
     await page.goto("/grn?q=PUR-GRN-0002");
     await expect(v(page.getByTestId("grn-row"))).toHaveCount(2);
     await v(page.getByTestId("grn-row")).first().getByRole("link").first().click();
     await expect(v(page.getByRole("button", { name: "Void GRN" }))).toHaveCount(0);
-    await expect(v(page.getByText(/B-GRN-0003 has already been used/))).toBeVisible();
+    await expect(v(page.getByText(/B-GRN-0003 has been delivered or adjusted since this GRN/))).toBeVisible();
   });
 
   test("search, supplier, status and date filters", async ({ page }) => {

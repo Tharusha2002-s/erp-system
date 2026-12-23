@@ -9,15 +9,45 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 3 | Dashboard from live data | 8.1 | Done |
 | 4 | Products (Cloudinary images), categories, suppliers, shops | 4.2–4.4 | Done |
 | 5 | Purchases | 4.5, 7.2 | Done |
-| 6 | **GRN: receive goods into batches, discrepancies, print/PDF** | 4.5 (GRN), 7.3, App. B | **Done** |
-| 7 | Inventory: batch list, stock movements, adjustments, valuation | 4.6 | Next |
-| 8 | Deliveries and shop invoices (manual batch selection, Sinhala PDF) | 4.7, 4.9, 7.4–7.5, App. D | Planned |
+| 6 | GRN: receive goods into batches, discrepancies, print/PDF | 4.5 (GRN), 7.3, App. B | Done |
+| 7 | **Inventory: batches, stock movements, adjustments, low stock, valuation and reports** | 4.6, 8.1–8.2 (stock) | **Done** |
+| 8 | Deliveries and shop invoices (manual batch selection, Sinhala PDF) | 4.7, 4.9, 7.4–7.5, App. D | Next |
 | 9 | Payments: shop collections, supplier settlements, allocations, adjustments | 4.8, 4.10, 7.6–7.7 | Planned |
 | 10 | Expenses and cashbook | 4.11, 7.8 | Planned |
 | 11 | Reports (PDF/Excel) and audit views | 4.12, 8.2 | Planned |
 | 12 | Settings (business profile, numbering, units), Android APK (Capacitor) | 4.1, 2.3 | Planned |
 
 ---
+
+## Stage 7: Inventory and batches (implemented)
+
+```
+  GRN (Stage 6) ──GRN_RECEIPT──►  stock_batches.remaining_quantity  ◄── single source of truth
+                                       ▲        │
+  Adjustment (one chosen batch) ───────┤        ├─► product stock = Σ remaining (ACTIVE batches)
+    + reason, date, explanation        │        ├─► stock value   = Σ round(remaining × batch cost, 2)
+    + ADJ number, request id, audit    │        └─► status: out (0) / low (≤ reorder level) / in
+  Reversal = new linked adjustment ────┘
+                every change ──► stock_movements (append-only, before → change → after)
+```
+
+| Page | Purpose |
+|---|---|
+| `/inventory` | Overview: KPI tiles, ledger check, stock alerts, recent movements, product stock list (search, category, stock status, product status, sort, pages) |
+| `/inventory/products/[id]` | One product: available, value, reorder level (editable), every batch, recent movements |
+| `/inventory/batches`, `/inventory/batches/[id]` | Batch list (search, supplier, status, received date, sort) and batch detail (receipts, quantities, prices, ledger) |
+| `/inventory/movements` | Stock ledger with type, product, batch and date filters |
+| `/inventory/adjustments`, `/new`, `/[id]` | Adjustment list, form (manual batch selection, review dialog), detail with reversal |
+| `/inventory/low-stock` | Low and out-of-stock active products, with inline reorder levels |
+| `/inventory/reports` | Current stock, batch-wise, movements, low, out of stock, valuation (printable) |
+
+### Hand-off to Stage 8 (Deliveries)
+
+- **Choosing a batch:** call `listSelectableBatches(productId, "available")` (server) or the `fetchSelectableBatches` Server Action (client). Render with `<BatchSelector>`; it never pre-selects (FR-STK-03).
+- **Taking stock:** inside the delivery transaction, call `moveStock(tx, { batchId, change: −quantity, type: "DELIVERY_OUT", source: { deliveryLineId }, … })`. It refuses more than the batch holds (conditional UPDATE + row lock) by throwing `InsufficientStockError`; map that to a field error on the line.
+- **Voiding a delivery:** `moveStock(… DELIVERY_REVERSAL, +quantity)` back to the **same** batch (SRS 5.5).
+- **Snapshots:** copy `stock_batches.unit_cost` / `recommended_unit_price` into the delivery line (owner-only fields) at the moment of delivery.
+- **Movement references** already link `DELIVERY_*` movements to `/deliveries/[id]`.
 
 ## Stage 6: GRN (implemented)
 
