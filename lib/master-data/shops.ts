@@ -2,8 +2,8 @@ import "server-only";
 
 import { verifySession } from "@/lib/auth/dal";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 import { PAGE_SIZE, type ListParams, type RawSearchParams, first, parseListParams, statusWhere } from "@/lib/list-params";
+import { shopBalances } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
 
 export const SHOP_SORTS = ["name", "city", "updated"] as const;
@@ -14,28 +14,10 @@ export function parseShopListParams(raw: RawSearchParams): ShopListParams {
   return { ...parseListParams(raw, SHOP_SORTS, { sort: "name", dir: "asc" }), city: first(raw, "city").normalize("NFC").trim().slice(0, 100) };
 }
 
-const ZERO = new Prisma.Decimal(0);
-
-/** Shop outstanding (SRS 5.2): invoice total - payments - approved adjustments, posted only. */
+/** Shop outstanding from records (SRS 5.2 + Stage 9): invoices - payments + increases - reductions. */
 async function receivables(shopIds: string[]) {
-  if (shopIds.length === 0) return new Map<string, { outstanding: string; invoices: number }>();
-  const [open, all] = await Promise.all([
-    prisma.delivery.groupBy({
-      by: ["shopId"],
-      where: { shopId: { in: shopIds }, status: RecordStatus.POSTED, paymentStatus: { not: PaymentStatus.PAID } },
-      _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
-    }),
-    prisma.delivery.groupBy({ by: ["shopId"], where: { shopId: { in: shopIds }, status: RecordStatus.POSTED }, _count: true }),
-  ]);
-  const counts = new Map(all.map((row) => [row.shopId, row._count]));
-  const map = new Map<string, { outstanding: string; invoices: number }>();
-  for (const id of shopIds) map.set(id, { outstanding: "0.00", invoices: counts.get(id) ?? 0 });
-  for (const row of open) {
-    const s = row._sum;
-    const outstanding = (s.totalAmount ?? ZERO).minus(s.paidAmount ?? ZERO).minus(s.adjustedAmount ?? ZERO);
-    map.set(row.shopId, { outstanding: outstanding.toFixed(2), invoices: counts.get(row.shopId) ?? 0 });
-  }
-  return map;
+  const balances = await shopBalances(shopIds);
+  return new Map(shopIds.map((id) => [id, { outstanding: balances.get(id)?.outstanding ?? "0.00", invoices: balances.get(id)?.invoices ?? 0 }]));
 }
 
 export type ShopRow = {

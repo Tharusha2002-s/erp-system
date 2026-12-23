@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText, Truck } from "lucide-react";
+import { FileText, Scale, Truck, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { ShopRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
@@ -50,6 +50,20 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
                 </Link>
               </Button>
             )}
+            {Number(shop.outstanding) > 0 && (
+              <Button asChild variant="outline" className="h-9 px-3">
+                <Link href={`/payments/collect?shop=${shop.id}`}>
+                  <Wallet aria-hidden />
+                  Record payment
+                </Link>
+              </Button>
+            )}
+            <Button asChild variant="outline" className="h-9 px-3">
+              <Link href={`/payments/adjustments/new?shop=${shop.id}`}>
+                <Scale aria-hidden />
+                Adjust outstanding balance
+              </Link>
+            </Button>
             <ShopRecordActions id={shop.id} name={shop.name} isActive={shop.isActive} inUse={shop.inUse} />
           </div>
         }
@@ -98,6 +112,9 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
                 { label: "Payments", value: String(shop.counts.payments) },
               ]}
             />
+            <Link href={`/payments/shops/${shop.id}`} className="text-sm font-medium hover:underline">
+              Account, payments and statement →
+            </Link>
           </CardContent>
         </Card>
       </div>

@@ -4,6 +4,7 @@ import { verifySession } from "@/lib/auth/dal";
 import { getBusinessContext } from "@/lib/business-context";
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
+import { shopBalances } from "@/lib/finance/queries";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
@@ -209,24 +210,10 @@ export type DeliveryShopOption = {
   openInvoices: number;
 };
 
-/** Outstanding per shop from real posted invoices (SRS 5.2). */
+/** Outstanding per shop from records (invoices, payments and balance adjustments). */
 async function outstandingByShop(shopIds: string[]) {
-  if (shopIds.length === 0) return new Map<string, { outstanding: string; openInvoices: number }>();
-  const rows = await prisma.delivery.groupBy({
-    by: ["shopId"],
-    where: { shopId: { in: shopIds }, status: "POSTED", paymentStatus: { not: "PAID" } },
-    _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
-    _count: true,
-  });
-  return new Map(
-    rows.map((r) => [
-      r.shopId,
-      {
-        outstanding: (r._sum.totalAmount ?? ZERO).minus(r._sum.paidAmount ?? ZERO).minus(r._sum.adjustedAmount ?? ZERO).toFixed(2),
-        openInvoices: r._count,
-      },
-    ]),
-  );
+  const balances = await shopBalances(shopIds);
+  return new Map([...balances.values()].filter((b) => Number(b.outstanding) > 0 || b.openItems > 0).map((b) => [b.id, { outstanding: b.outstanding, openInvoices: b.openItems }]));
 }
 
 const SHOP_SELECT = { id: true, name: true, ownerName: true, phone: true, address: true, city: true } as const;
@@ -445,14 +432,14 @@ export async function getDelivery(id: string) {
           },
         },
       },
-      _count: { select: { adjustments: { where: { status: "POSTED" } } } },
+      _count: { select: { adjustmentAllocations: { where: { adjustment: { reversedBy: { is: null } } } } } },
     },
   });
   if (!delivery) return null;
   const business = await getBusinessContext();
 
   const sharedPayments = delivery.allocations.filter((a) => a.payment.status === "POSTED" && a.payment._count.allocations > 1).map((a) => a.payment.receiptNumber);
-  const voidBlock = deliveryVoidBlock({ status: delivery.status, sharedPayments, adjustments: delivery._count.adjustments });
+  const voidBlock = deliveryVoidBlock({ status: delivery.status, sharedPayments, adjustments: delivery._count.adjustmentAllocations });
 
   const movements: { id: string; type: StockMovementType; change: string; after: string; day: string; at: string; batch: string; product: string }[] = [];
   for (const line of delivery.lines) {

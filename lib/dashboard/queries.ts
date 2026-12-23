@@ -6,6 +6,7 @@ import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import { shopBalances } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
 import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
 import { calendarDateIn, fromDbDate, monthStartOf, toDbDate, trailingMonthKeys } from "@/lib/time";
@@ -80,7 +81,6 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     purchasesMonth,
     purchasesToday,
     receivables,
-    receivableShops,
     payables,
     payableSuppliers,
     collections,
@@ -115,7 +115,6 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
       _count: true,
     }),
-    prisma.delivery.groupBy({ by: ["shopId"], where: unsettled }),
     prisma.purchase.aggregate({
       where: unsettledPurchase,
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
@@ -139,6 +138,12 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     ]),
   ]);
 
+  const balances = [...(await shopBalances()).values()];
+  const shopOwing = {
+    total: balances.reduce((sum, b) => sum.plus(b.outstanding), new Prisma.Decimal(0)),
+    shops: balances.filter((b) => new Prisma.Decimal(b.outstanding).greaterThan(0)).length,
+    openIncreases: balances.reduce((n, b) => n + b.openItems, 0) - receivables._count,
+  };
   const outstanding = (sum: { totalAmount: DecimalValue | null; paidAmount: DecimalValue | null; adjustedAmount: DecimalValue | null }) =>
     dec(sum.totalAmount).minus(dec(sum.paidAmount)).minus(dec(sum.adjustedAmount));
 
@@ -163,7 +168,8 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
       today: money(dec(purchasesToday._sum.totalAmount)),
       monthCount: purchasesMonth._count,
     },
-    receivables: { outstanding: money(outstanding(receivables._sum)), shops: receivableShops.length, invoices: receivables._count },
+    // Shop balances include manual balance increases (Stage 9); unpaid invoices are counted as before.
+    receivables: { outstanding: money(shopOwing.total), shops: shopOwing.shops, invoices: receivables._count + shopOwing.openIncreases },
     payables: { outstanding: money(outstanding(payables._sum)), suppliers: payableSuppliers.length, purchases: payables._count },
     cash: {
       collectionsMonth: money(dec(collections._sum.amount)),

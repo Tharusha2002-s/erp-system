@@ -2,11 +2,12 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ShoppingCart } from "lucide-react";
+import { ShoppingCart, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { SupplierRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { ActiveBadge, PaymentStatusBadge, PurchaseStatusBadge } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getBusinessContext } from "@/lib/business-context";
 import { formatCalendarDate, formatDateTime, formatMoney } from "@/lib/format";
@@ -37,7 +38,19 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
         back={{ href: "/suppliers", label: "All suppliers" }}
         title={supplier.name}
         badge={<ActiveBadge active={supplier.isActive} />}
-        actions={<SupplierRecordActions id={supplier.id} name={supplier.name} isActive={supplier.isActive} inUse={supplier.inUse} />}
+        actions={
+          <div className="flex flex-wrap gap-2 md:justify-end">
+            {Number(supplier.outstanding) > 0 && (
+              <Button asChild className="h-9 px-3">
+                <Link href={`/payments/pay-supplier?supplier=${supplier.id}`}>
+                  <Wallet aria-hidden />
+                  Pay supplier
+                </Link>
+              </Button>
+            )}
+            <SupplierRecordActions id={supplier.id} name={supplier.name} isActive={supplier.isActive} inUse={supplier.inUse} />
+          </div>
+        }
       />
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
@@ -85,6 +98,9 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
                 { label: "Stock batches", value: String(supplier.counts.batches) },
               ]}
             />
+            <Link href={`/payments/suppliers/${supplier.id}`} className="text-sm font-medium hover:underline">
+              Account and payment history →
+            </Link>
           </CardContent>
         </Card>
       </div>

@@ -10,6 +10,7 @@ import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
+import { lockShop } from "@/lib/finance/posting";
 import { InsufficientStockError, InventoryRuleError, moveStock } from "@/lib/inventory/posting";
 import type { SelectableBatch } from "@/lib/inventory/queries";
 import { listSelectableBatches } from "@/lib/inventory/queries";
@@ -95,6 +96,9 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
 
     const result = await prisma.$transaction(
       async (tx) => {
+        // Lock order everywhere: shop, then invoices, then batches (no deadlocks). The shop
+        // lock keeps balance snapshots taken by payments and adjustments exact.
+        if (isUuid(shopIdInput)) await lockShop(tx, shopIdInput);
         // Lock every chosen batch in a fixed order (no deadlocks between two deliveries).
         if (batchIds.length > 0) {
           await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
@@ -298,6 +302,10 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
     const meta = await getRequestMeta();
     const result = await prisma.$transaction(
       async (tx) => {
+        // Same lock order as payments and balance adjustments: shop, then the invoice.
+        const head = await tx.delivery.findUnique({ where: { id }, select: { shopId: true } });
+        if (!head) throw new DeliveryRuleError("This delivery no longer exists.");
+        await lockShop(tx, head.shopId);
         const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM ${sqlTable("deliveries")} WHERE id = ${id}::uuid FOR UPDATE`;
         if (locked.length === 0) throw new DeliveryRuleError("This delivery no longer exists.");
         const delivery = await tx.delivery.findUniqueOrThrow({
@@ -322,14 +330,14 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
                 },
               },
             },
-            _count: { select: { adjustments: { where: { status: "POSTED" } } } },
+            _count: { select: { adjustmentAllocations: { where: { adjustment: { reversedBy: { is: null } } } } } },
           },
         });
         const posted = delivery.allocations.map((a) => a.payment).filter((p) => p.status === "POSTED");
         const block = deliveryVoidBlock({
           status: delivery.status,
           sharedPayments: posted.filter((p) => p._count.allocations > 1).map((p) => p.receiptNumber),
-          adjustments: delivery._count.adjustments,
+          adjustments: delivery._count.adjustmentAllocations,
         });
         if (block) throw new DeliveryRuleError(block);
 

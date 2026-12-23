@@ -158,8 +158,8 @@ function plus(a: string, b: string, scale: number): string {
 export function deliveryVoidBlock(input: { status: RecordStatus; sharedPayments: string[]; adjustments: number }): string | null {
   if (input.status === "VOIDED") return "This delivery has already been voided.";
   if (input.sharedPayments.length > 0) {
-    return `Payment ${input.sharedPayments.join(", ")} also covers other invoices, so it can't be voided here. Reverse that payment in Payments first.`;
+    return `Payment ${input.sharedPayments.join(", ")} also covers other invoices, so it can't be voided here. Void that payment in Payments first.`;
   }
-  if (input.adjustments > 0) return "This invoice has adjustments recorded against it. Reverse them in Payments first.";
+  if (input.adjustments > 0) return "A balance reduction (discount, write-off or correction) is applied to this invoice. Reverse it in Payments first.";
   return null;
 }
