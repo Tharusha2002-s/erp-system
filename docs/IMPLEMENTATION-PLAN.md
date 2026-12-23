@@ -16,9 +16,27 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile settings, Excel export | 4.9, 4.12, 6, App. D | Done (requested after Stage 9) |
 | 10 | **Reports & analytics: dashboard (KPIs, 9 charts), 14 report categories / 43 reports, period presets, per-report filters, CSV / Excel / print-PDF** | 4.13, 8.1–8.2 | **Done** |
 | 11 | **Testing, security audit and performance: full audit, fixes, integrity checks, phone and Sinhala PDF sweeps ([report](STAGE-11-AUDIT-REPORT.md))** | 5, 6 | **Done** |
-| 12 | Android APK (Capacitor shell for the hosted site; native print, Bluetooth, share, downloads) | 2.3 | Next (not started) |
+| 12 | **Android app: Capacitor shell for the hosted site; native print, Bluetooth, share, downloads, camera, back button; signed release pipeline ([report](STAGE-12-ANDROID-REPORT.md))** | 2.3, App. C | **Done** |
+| 13 | Production deployment (HTTPS host, database pool for the host), production release APK | 2.3 | Next (not started) |
 | later | Audit log views, remaining settings (numbering, units) | 4.1, 4.12 | Planned |
 ---
+
+## Stage 12: Android app (implemented)
+
+Remote-hosted Capacitor wrapper: the APK loads the hosted HTTPS site; no database, server code or secrets in the APK. Details, commands and results: [STAGE-12-ANDROID-REPORT.md](STAGE-12-ANDROID-REPORT.md).
+
+| Added | Purpose |
+|---|---|
+| `capacitor.config.ts`, `android/`, `mobile/src`, `mobile/assets` | App configuration, Android project, local error page, icon sources |
+| `scripts/android.ts` (`npm run android:debug / android:release / android:keystore / android:open`) | Validated builds, release signing from a key outside the repo |
+| `lib/native/*`, `components/native/native-app.tsx`, `components/list/download-link.tsx` | Print, files / share, back button, splash; no-ops in a browser |
+| `NativePrintPlugin.java`, `MainActivity.java` | Android print framework; cookie flush on pause |
+| `tests/android`, `playwright.android.config.ts`, `tests/unit/android.test.ts` | Device test of the real APK; unit tests |
+
+### Hand-off to Stage 13 (deployment)
+
+- Deploy the site on HTTPS, then `CAP_SERVER_URL=https://<address> npm run android:release` for the production APK.
+- Set the database pool for the chosen host (see the report's remaining issues).
 
 ## Stage 11: Audit (implemented)
 

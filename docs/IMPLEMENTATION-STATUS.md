@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-24
-**Current stage:** Stage 11 (testing, security audit and performance): **complete** ([audit report](STAGE-11-AUDIT-REPORT.md)). No database changes. Stage 12 (Android) has not been started.
+**Current stage:** Stage 12 (Android app with Capacitor): **complete** ([Android report](STAGE-12-ANDROID-REPORT.md)). No database changes. Stage 13 (deployment) has not been started.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -17,9 +17,24 @@
 | 9+ | Shop receipt for 58/80 mm thermal printers (print, Bluetooth, image), business profile, Excel export of all reports | Done |
 | 10 | Reports & analytics: dashboard with KPIs and charts, 14 report categories (43 reports), period presets and filters, CSV / Excel / print-PDF | **Done** |
 | 11 | Complete testing, security audit and performance review; fixes; integrity checks | **Done** |
-| 12+ | Android APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 12 | Android app (Capacitor wrapper of the hosted site): debug APK tested on an emulator, signed release pipeline | **Done** |
+| 13+ | Production deployment and release APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
+
+---
+
+## Stage 12 summary: Android app
+
+Full details: [STAGE-12-ANDROID-REPORT.md](STAGE-12-ANDROID-REPORT.md).
+
+| | |
+|---|---|
+| Architecture | Capacitor 9.1.1 shell loading the hosted HTTPS site (`lk.retaildistribution.inventory`, v1.0.0, Android 8.0+, target API 37); no database, server code or secrets in the APK |
+| Native features | Android print screen (printers / Save as PDF), share sheet for CSV / Excel / receipt images, native Bluetooth LE receipt printing, camera for product photos (no permission), Android back button, splash, edge-to-edge safe areas, "can't connect" screen with retry |
+| Security | HTTPS only in release, cleartext only to localhost in debug builds, backups off, release not debuggable, minimal permissions, release key outside the repo |
+| Tests | Unit 128/128; web e2e 153/154 (1 transient database disconnect, passes on rerun); device test of the real APK on an Android 17 emulator: full workflow passed; debug and release builds succeed |
+| Remaining | Production address (deployment), physical phone and printer test, business logo, database pool for the chosen host |
 
 ---
 
