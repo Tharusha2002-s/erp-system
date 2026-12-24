@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { Boxes, Package, ShoppingCart, Store, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { Boxes, Package, PiggyBank, ShoppingCart, Store, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { cn } from "cn";
 import { Card } from "@/components/ui/card";
-import { getDashboardSummary } from "@/lib/dashboard/queries";
+import { getDashboardPeriod, getDashboardSummary } from "@/lib/dashboard/queries";
+import { getFinanceOverview } from "@/lib/finance/reports";
 import { formatCount, formatMoney, formatMonthKey } from "@/lib/format";
 
 type Kpi = {
@@ -11,6 +13,7 @@ type Kpi = {
   detail: string;
   icon: LucideIcon;
   href: string;
+  negative?: boolean;
 };
 
 function KpiCard({ kpi }: { kpi: Kpi }) {
@@ -29,7 +32,7 @@ function KpiCard({ kpi }: { kpi: Kpi }) {
           </span>
         </div>
         {/* Proportional figures on the headline number (no tabular-nums). */}
-        <p className="text-2xl font-semibold tracking-tight" data-testid={`kpi-${kpi.id}-value`}>
+        <p className={cn("text-2xl font-semibold tracking-tight", kpi.negative && "text-destructive")} data-testid={`kpi-${kpi.id}-value`}>
           {kpi.value}
         </p>
         <p className="text-xs text-muted-foreground">{kpi.detail}</p>
@@ -39,8 +42,14 @@ function KpiCard({ kpi }: { kpi: Kpi }) {
 }
 
 export async function KpiCards() {
-  const s = await getDashboardSummary();
+  const period = await getDashboardPeriod();
+  // Profit: the same calculation as the Profit and loss report for this month, so the two always agree.
+  const [s, overview] = await Promise.all([getDashboardSummary(), getFinanceOverview({ from: period.monthStart, to: period.today })]);
   const { currency } = s.period;
+  const profit = overview.summary;
+  const net = Number(profit.netProfit);
+  const sales = Number(profit.sales);
+  const grossMargin = sales > 0 ? ` (${((Number(profit.grossProfit) / sales) * 100).toFixed(1)}%)` : "";
   const month = formatMonthKey(s.period.today.slice(0, 7), "long");
   const plural = (n: number, word: string, many = `${word}s`) => `${formatCount(n)} ${n === 1 ? word : many}`;
 
@@ -70,6 +79,15 @@ export async function KpiCards() {
       href: "/invoices",
     },
     {
+      id: "profit",
+      label: net < 0 ? "Total Profit (loss)" : "Total Profit",
+      value: formatMoney(profit.netProfit, currency),
+      detail: `${month} · after costs and expenses · Gross ${formatMoney(profit.grossProfit, currency)}${grossMargin}`,
+      icon: PiggyBank,
+      href: "/reports/view?report=profit-loss",
+      negative: net < 0,
+    },
+    {
       id: "purchases",
       label: "Total Purchases",
       value: formatMoney(s.purchases.month, currency),
@@ -96,7 +114,7 @@ export async function KpiCards() {
   ];
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {kpis.map((kpi) => (
         <KpiCard key={kpi.id} kpi={kpi} />
       ))}

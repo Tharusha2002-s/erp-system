@@ -22,6 +22,7 @@ export const EXPECTED = {
   receivables: "Rs. 1,200.00", // D1: 2,200 - 1,000
   payables: "Rs. 4,500.00", // 3,000 + 1,500
   grossProfit: "Rs. 116.67", // 2,200 - 2,083.33
+  netProfit: "Rs. 116.67", // gross profit - discounts 0 - bad debts 0 - expenses 0 (this month)
   collectionsMonth: "Rs. 1,000.00",
   supplierPaymentsMonth: "Rs. 0.00", // the 2,000 was paid last month
   expensesMonth: "Rs. 0.00",
