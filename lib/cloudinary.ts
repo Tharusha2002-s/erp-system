@@ -18,6 +18,17 @@ function productFolder(): string {
   return process.env.CLOUDINARY_PRODUCTS_FOLDER || "retail-distribution/products";
 }
 
+/**
+ * Folder for the business logo: a sibling of the product folder
+ * (retail-distribution/branding; preview and test runs follow their own
+ * product folder, so they never touch the real logo).
+ */
+function brandingFolder(): string {
+  const products = productFolder().replace(/\/+$/, "");
+  const parent = products.includes("/") ? products.slice(0, products.lastIndexOf("/")) : products;
+  return `${parent}/branding`;
+}
+
 let configured = false;
 function client() {
   if (!configured) {
@@ -78,11 +89,20 @@ export type UploadedImage = {
   bytes: number;
 };
 
-export async function uploadProductImage(bytes: Buffer): Promise<UploadedImage> {
+export function uploadProductImage(bytes: Buffer): Promise<UploadedImage> {
+  return uploadImage(bytes, productFolder());
+}
+
+/** The business logo shown on printed reports, invoices and GRNs. */
+export function uploadBusinessLogo(bytes: Buffer): Promise<UploadedImage> {
+  return uploadImage(bytes, brandingFolder());
+}
+
+async function uploadImage(bytes: Buffer, folder: string): Promise<UploadedImage> {
   const result = await new Promise<UploadApiResponse>((resolve, reject) => {
     const stream = client().uploader.upload_stream(
       {
-        folder: productFolder(),
+        folder,
         resource_type: "image",
         allowed_formats: ["jpg", "png", "webp"],
         unique_filename: true,

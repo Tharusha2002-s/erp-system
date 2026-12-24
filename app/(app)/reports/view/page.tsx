@@ -2,16 +2,19 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cn } from "cn";
-import { ReportView } from "@/components/finance/parts";
+import { ReportView, cellText } from "@/components/finance/parts";
 import { PrintButton } from "@/components/inventory/print-button";
 import { ReportExportButtons } from "@/components/list/export-button";
 import { Pagination } from "@/components/list/list-parts";
 import { ListSkeleton, PageIntro } from "@/components/page-parts";
 import { PeriodPicker, ReportFilterBar, ReportSelect } from "@/components/reports/report-controls";
-import { getBusinessContext } from "@/lib/business-context";
+import { DocumentPageStyle, DocumentTitle, LetterheadBlock, MetaGrid, ScreenFooter, SectionHeading, SignatureBlock, SummaryCards } from "@/components/reports/report-document";
+import { verifySession } from "@/lib/auth/dal";
+import { getBusinessContext, getLetterhead } from "@/lib/business-context";
 import { formatCalendarDate, formatDateTime } from "@/lib/format";
 import { type RawSearchParams, listHref } from "@/lib/list-params";
 import { REPORT_CATEGORIES } from "@/lib/reports/catalog";
+import { documentCards, prefersLandscape } from "@/lib/reports/document";
 import { FILTER_FIELDS, describeFilters } from "@/lib/reports/filter-fields";
 import { parseReportFilters } from "@/lib/reports/filters";
 import { periodQuery } from "@/lib/reports/links";
@@ -26,7 +29,9 @@ const PAGE_SIZE = 50;
 export default function ReportViewerPage({ searchParams }: PageProps<"/reports/view">) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
-      <PageIntro back={{ href: "/reports", label: "Reports & analytics" }} />
+      <div className="print:hidden">
+        <PageIntro back={{ href: "/reports", label: "Reports & analytics" }} />
+      </div>
       <Suspense fallback={<ListSkeleton />}>
         <Viewer searchParams={searchParams} />
       </Suspense>
@@ -36,12 +41,13 @@ export default function ReportViewerPage({ searchParams }: PageProps<"/reports/v
 
 async function Viewer({ searchParams }: { searchParams: PageProps<"/reports/view">["searchParams"] }) {
   const raw: RawSearchParams = await searchParams;
-  const { currency, timezone, businessName } = await getBusinessContext();
+  const [{ user }, { currency, timezone }, letterhead] = await Promise.all([verifySession(), getBusinessContext(), getLetterhead()]);
   const today = calendarDateIn(timezone);
   const f = parseReportFilters(raw, today);
   const def = f.def;
   const [result, options] = await Promise.all([runReport(f), getEntityOptions(def.filters, def.category)]);
   const filterLines = describeFilters(f, options, formatCalendarDate);
+  const [periodLine, ...otherFilters] = filterLines;
   const fields = def.filters.filter((k) => k !== "period").map((k) => ({ param: FILTER_FIELDS[k].param, label: FILTER_FIELDS[k].label, options: FILTER_FIELDS[k].options(options, def.category) }));
   const keepPeriod = def.filters.includes("period") ? periodQuery(f.period) : "";
 
@@ -49,6 +55,7 @@ async function Viewer({ searchParams }: { searchParams: PageProps<"/reports/view
   const table = "table" in result ? result.table : null;
   const pageCount = table ? Math.max(1, Math.ceil(table.rows.length / PAGE_SIZE)) : 1;
   const page = Math.min(f.page, pageCount);
+  const cards = table ? documentCards(table, table.rows.length, (cell) => cellText(cell, currency)) : [];
   const shown = table && !showAll && pageCount > 1 ? { ...table, rows: table.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) } : table;
 
   return (
@@ -91,31 +98,52 @@ async function Viewer({ searchParams }: { searchParams: PageProps<"/reports/view
             {"needs" in result && result.needs === "shop" ? "Choose a shop to see its account statement." : "Choose a supplier to see its account statement."}
           </p>
         ) : (
-          <article className="rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:rounded-none print:border-0 print:p-0" data-testid="finance-report">
-            <style>{"@page { size: A4 landscape; margin: 10mm; }"}</style>
-            <header className="mb-4 flex flex-col gap-1 border-b border-neutral-300 pb-3">
-              <p className="text-xs tracking-wide text-neutral-500 uppercase">
-                {businessName ?? "Retail Distribution"} · {def.internal ? "internal report: shows costs" : "report"}
-              </p>
-              <h2 className="text-lg font-semibold" data-testid="report-title">
-                {def.label}
-              </h2>
-              <p className="text-neutral-600">{def.description}</p>
-              <ul className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-600" data-testid="report-filter-lines">
-                {filterLines.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-              <p className="text-xs text-neutral-500">
-                Generated {formatDateTime(new Date().toISOString(), timezone)} · amounts in {currency === "LKR" ? "Rs." : currency}
-              </p>
-            </header>
+          <article className="rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]" data-testid="finance-report">
+            <DocumentPageStyle landscape={prefersLandscape(table)} />
+            <LetterheadBlock letterhead={letterhead} />
+            <DocumentTitle title={def.label} subtitle={def.description} badge={def.internal ? "Internal report: shows costs and profit" : undefined} testId="report-title" />
+            <MetaGrid
+              items={[
+                { label: periodLine.startsWith("Period") ? "Report period" : "Position", value: periodLine.replace(/^(Period|Position): /, "") },
+                { label: "Generated", value: formatDateTime(new Date().toISOString(), timezone) },
+                { label: "Prepared by", value: user.name },
+                { label: "Amounts in", value: currency === "LKR" ? "Rs. (Sri Lankan rupees)" : currency },
+                {
+                  label: "Filters",
+                  wide: true,
+                  value: (
+                    <ul className="flex flex-wrap gap-x-4 gap-y-0.5" data-testid="report-filter-lines">
+                      {(otherFilters.length > 0 ? otherFilters : ["None (all records)"]).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  ),
+                },
+              ]}
+            />
             {table.truncated && (
-              <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="report-truncated">
+              <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="report-truncated">
                 Only the first {table.rows.length.toLocaleString("en-LK")} rows are included, so this report is incomplete. Narrow the period or filters to see every record.
               </p>
             )}
-            <ReportView report={shown!} currency={currency} />
+            {cards.length > 0 && (
+              <>
+                <SectionHeading>Report summary</SectionHeading>
+                <SummaryCards cards={cards} />
+              </>
+            )}
+            {table.columns.length > 0 && <SectionHeading>Detailed records</SectionHeading>}
+            <ReportView
+              report={shown!}
+              currency={currency}
+              variant="document"
+              notes={[
+                { label: "Records in this report", value: table.rows.length.toLocaleString("en-LK") },
+                ...(shown !== table ? [{ label: "Shown on this page", value: `Rows ${((page - 1) * PAGE_SIZE + 1).toLocaleString("en-LK")}–${Math.min(page * PAGE_SIZE, table.rows.length).toLocaleString("en-LK")} (totals cover all rows)` }] : []),
+              ]}
+            />
+            <SignatureBlock preparedBy={user.name} />
+            <ScreenFooter />
           </article>
         )}
 

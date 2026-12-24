@@ -29,7 +29,8 @@
     "android:release": "tsx scripts/android.ts build release",
     "android:sync": "tsx scripts/android.ts sync debug",
     "android:keystore": "tsx scripts/android.ts keystore",
-    "android:open": "tsx scripts/android.ts open"
+    "android:open": "tsx scripts/android.ts open",
+    "brand:icons": "tsx scripts/brand-assets.ts"
   },
   "dependencies": {
     "@capacitor-community/bluetooth-le": "8.4.0",

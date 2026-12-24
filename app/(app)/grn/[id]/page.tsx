@@ -6,6 +6,7 @@ import { GrnActions } from "@/components/grn/grn-actions";
 import { GrnDocument } from "@/components/grn/grn-document";
 import { DetailHeader, DetailSkeleton } from "@/components/page-parts";
 import { GrnStatusBadge } from "@/components/status-badge";
+import { getLetterhead } from "@/lib/business-context";
 import { formatDateTime } from "@/lib/format";
 import { getGrn } from "@/lib/grn/queries";
 import { isUuid } from "@/lib/master-data/validation";
@@ -25,7 +26,7 @@ export default function GrnDetailPage({ params }: PageProps<"/grn/[id]">) {
 async function GrnDetail({ params }: { params: PageProps<"/grn/[id]">["params"] }) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const grn = await getGrn(id);
+  const [grn, letterhead] = await Promise.all([getGrn(id), getLetterhead()]);
   if (!grn) notFound();
 
   const confirmed = grn.status === "CONFIRMED";
@@ -58,7 +59,7 @@ async function GrnDetail({ params }: { params: PageProps<"/grn/[id]">["params"] 
           }
         />
       </div>
-      <GrnDocument grn={grn} />
+      <GrnDocument grn={grn} letterhead={letterhead} />
     </>
   );
 }

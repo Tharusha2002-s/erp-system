@@ -20,6 +20,7 @@ npm run build               # production build
 npm run db:check            # read-only database health check
 npm run db:integrity        # read-only reconciliation of stock / money caches (19 rules)
 npm run android:debug       # debug APK (local test server via adb reverse)
+npm run brand:icons         # favicon + web + Android icons (-- --logo file.png for the business logo)
 ```
 
 ## Rules (business and safety)
@@ -36,4 +37,5 @@ npm run android:debug       # debug APK (local test server via adb reverse)
 
 - Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`, `STAGE-13A-E2E-TEST-ANALYSIS.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`.
 - Modules: `lib/<module>/{actions,queries,validation,rules,posting}.ts`, pages in `app/(app)/<module>`, components in `components/<module>`.
+- A4 document layout (letterhead, cards, signatures, page footer): `components/reports/report-document.tsx`.
 - Integrity rules: `lib/integrity/checks.ts`. Reports: `lib/reports/*`. Android helpers: `lib/native/*`.

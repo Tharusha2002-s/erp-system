@@ -150,8 +150,10 @@ $env:CAP_SERVER_URL="https://erp.example.lk"; npm run android:release   # PowerS
 # open in Android Studio (run, logcat, emulator)
 npm run android:open
 
-# new icon / splash: replace mobile/assets/*.png (or re-render: npx tsx scripts/android-assets.ts), then
-npx @capacitor/assets@4.0.0 generate --android --assetPath mobile/assets --iconBackgroundColor "#171717" --iconBackgroundColorDark "#171717" --splashBackgroundColor "#ffffff" --splashBackgroundColorDark "#ffffff"
+# new icon / splash (also the website favicon): the app mark, or the business logo
+npm run brand:icons
+npm run brand:icons -- --logo path/to/logo.png     # optional: --background "#ffffff"
+# then rebuild the APK
 ```
 
 **Installing on a phone:** copy `app-release.apk` to the phone (USB, Drive or WhatsApp to yourself), open it, allow "Install unknown apps" for the app you opened it from when Android asks, tap Install. Updates: build with a higher versionCode, install over the old app (same key), data and login stay. With USB debugging on: `adb install -r app-release.apk`.

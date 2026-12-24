@@ -13,7 +13,7 @@ export function Money({ value, currency, className, testId }: { value: string; c
   );
 }
 
-function cellText(cell: Cell, currency: string): string {
+export function cellText(cell: Cell, currency: string): string {
   switch (cell.kind) {
     case "money":
       return formatMoney(cell.text, currency);
@@ -32,9 +32,16 @@ function cellText(cell: Cell, currency: string): string {
   }
 }
 
-/** Renders a finance report: an optional table, totals row, summary lines and a note. */
-export function ReportView({ report, currency }: { report: ReportTable; currency: string }) {
+/**
+ * Renders a finance report: an optional table, totals row, summary lines and a
+ * note. The "document" variant is the A4 business-report look (navy header,
+ * zebra rows, a summary / notes table); the test ids are the same in both.
+ */
+export function ReportView({ report, currency, variant = "plain", notes = [] }: { report: ReportTable; currency: string; variant?: "plain" | "document"; notes?: { label: string; value: string }[] }) {
+  const doc = variant === "document";
   const tone = (cell?: Cell) => cn(cell?.tone === "muted" && "text-neutral-400 line-through", cell?.tone === "strong" && "font-semibold", cell?.tone === "negative" && "font-semibold text-red-700");
+  const pad = doc ? "px-2 py-1.5" : "py-1.5 pr-3";
+  const hasSummary = (report.summary?.length ?? 0) > 0;
   return (
     <div className="flex flex-col gap-4">
       {report.columns.length > 0 &&
@@ -42,11 +49,11 @@ export function ReportView({ report, currency }: { report: ReportTable; currency
           <p className="py-6 text-center text-neutral-500">{report.empty}</p>
         ) : (
           <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full min-w-[40rem] border-collapse text-[13px] print:min-w-0" data-testid="report-table">
-              <thead>
-                <tr className="border-b-2 border-neutral-900 text-left text-xs text-neutral-600">
+            <table className={cn("w-full min-w-[40rem] border-collapse print:min-w-0", doc ? "text-[12px]" : "text-[13px]")} data-testid="report-table">
+              <thead className={doc ? "print:table-header-group" : undefined}>
+                <tr className={doc ? "bg-[#1f3864] text-left text-[11px] text-white" : "border-b-2 border-neutral-900 text-left text-xs text-neutral-600"}>
                   {report.columns.map((col) => (
-                    <th key={col.key} className={cn("py-2 pr-3 font-medium whitespace-nowrap", col.align === "right" && "text-right")}>
+                    <th key={col.key} className={cn(doc ? "px-2 py-2 font-semibold" : "py-2 pr-3 font-medium", "whitespace-nowrap", col.align === "right" && "text-right")}>
                       {col.label}
                     </th>
                   ))}
@@ -54,12 +61,12 @@ export function ReportView({ report, currency }: { report: ReportTable; currency
               </thead>
               <tbody>
                 {report.rows.map((row, i) => (
-                  <tr key={i} className="border-b border-neutral-200 align-top" data-testid="report-row">
+                  <tr key={i} className={cn("border-b align-top break-inside-avoid", doc ? "border-[#d8dee9] even:bg-[#f3f6fb]" : "border-neutral-200")} data-testid="report-row">
                     {report.columns.map((col) => {
                       const cell = row[col.key];
                       const text = cell ? cellText(cell, currency) : "";
                       return (
-                        <td key={col.key} className={cn("py-1.5 pr-3", col.align === "right" && "text-right tabular-nums whitespace-nowrap", tone(cell))}>
+                        <td key={col.key} className={cn(pad, col.align === "right" && "text-right tabular-nums whitespace-nowrap", tone(cell))}>
                           {cell?.href ? (
                             <Link href={cell.href} className="hover:underline print:no-underline">
                               {text}
@@ -74,12 +81,12 @@ export function ReportView({ report, currency }: { report: ReportTable; currency
                 ))}
               </tbody>
               {report.totals && (
-                <tfoot>
-                  <tr className="border-t-2 border-neutral-900 bg-neutral-50 font-medium" data-testid="report-total">
+                <tfoot className={doc ? "print:table-row-group" : undefined}>
+                  <tr className={cn("border-t-2 font-medium", doc ? "border-[#1f3864] bg-[#dfe7f3] font-semibold" : "border-neutral-900 bg-neutral-50")} data-testid="report-total">
                     {report.columns.map((col) => {
                       const cell = report.totals![col.key];
                       return (
-                        <td key={col.key} className={cn("py-2 pr-3", col.align === "right" && "text-right tabular-nums whitespace-nowrap", tone(cell))} data-testid={cell ? `report-total-${col.key}` : undefined}>
+                        <td key={col.key} className={cn(doc ? "px-2 py-2" : "py-2 pr-3", col.align === "right" && "text-right tabular-nums whitespace-nowrap", tone(cell))} data-testid={cell ? `report-total-${col.key}` : undefined}>
                           {cell ? cellText(cell, currency) : ""}
                         </td>
                       );
@@ -90,19 +97,61 @@ export function ReportView({ report, currency }: { report: ReportTable; currency
             </table>
           </div>
         ))}
-      {report.summary && report.summary.length > 0 && (
-        <dl className="grid max-w-lg grid-cols-[1fr_auto] gap-x-8 gap-y-1.5 text-sm" data-testid="report-summary">
-          {report.summary.map((line) => (
-            <div key={line.label} className={cn("contents", line.strong && "font-semibold")} data-testid="report-summary-line">
-              <dt className={cn(line.indent ? "pl-4 text-neutral-600" : "", line.strong && "border-t border-neutral-300 pt-1.5")}>{line.label.trim()}</dt>
-              <dd className={cn("text-right tabular-nums", line.strong && "border-t border-neutral-300 pt-1.5", (line.negative || Number(line.value) < 0) && line.strong && "text-red-700")}>
-                {formatMoney(line.value, currency)}
-              </dd>
-            </div>
-          ))}
-        </dl>
+      {doc ? (
+        (hasSummary || notes.length > 0 || report.note) && (
+          <section className="break-inside-avoid">
+            <h3 className="mt-3 mb-2 border-b border-neutral-300 pb-1 text-[12px] font-bold tracking-wider text-[#1f3864] uppercase">Additional summary / notes</h3>
+            <table className="w-full max-w-2xl border-collapse text-[12px]">
+              <thead>
+                <tr className="bg-[#1f3864] text-left text-[11px] text-white">
+                  <th className="px-2 py-1.5 font-semibold">Summary / breakdown</th>
+                  <th className="px-2 py-1.5 text-right font-semibold">Amount / details</th>
+                </tr>
+              </thead>
+              {hasSummary && (
+                <tbody data-testid="report-summary">
+                  {report.summary!.map((line) => (
+                    <tr key={line.label} className={cn("border-b border-[#d8dee9] even:bg-[#f3f6fb]", line.strong && "font-semibold")} data-testid="report-summary-line">
+                      <td className={cn("px-2 py-1.5", line.indent && "pl-6 text-neutral-600")}>{line.label.trim()}</td>
+                      <td className={cn("px-2 py-1.5 text-right tabular-nums", (line.negative || Number(line.value) < 0) && line.strong && "text-red-700")}>{formatMoney(line.value, currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              )}
+              <tbody>
+                {notes.map((n) => (
+                  <tr key={n.label} className="border-b border-[#d8dee9]">
+                    <td className="px-2 py-1.5">{n.label}</td>
+                    <td className="px-2 py-1.5 text-right">{n.value}</td>
+                  </tr>
+                ))}
+                {report.note && (
+                  <tr className="border-b border-[#d8dee9]">
+                    <td className="px-2 py-1.5">Note</td>
+                    <td className="px-2 py-1.5 text-right text-neutral-600">{report.note}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+        )
+      ) : (
+        <>
+          {hasSummary && (
+            <dl className="grid max-w-lg grid-cols-[1fr_auto] gap-x-8 gap-y-1.5 text-sm" data-testid="report-summary">
+              {report.summary!.map((line) => (
+                <div key={line.label} className={cn("contents", line.strong && "font-semibold")} data-testid="report-summary-line">
+                  <dt className={cn(line.indent ? "pl-4 text-neutral-600" : "", line.strong && "border-t border-neutral-300 pt-1.5")}>{line.label.trim()}</dt>
+                  <dd className={cn("text-right tabular-nums", line.strong && "border-t border-neutral-300 pt-1.5", (line.negative || Number(line.value) < 0) && line.strong && "text-red-700")}>
+                    {formatMoney(line.value, currency)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {report.note && <p className="text-xs text-neutral-500">{report.note}</p>}
+        </>
       )}
-      {report.note && <p className="text-xs text-neutral-500">{report.note}</p>}
     </div>
   );
 }

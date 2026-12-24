@@ -4,6 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { formatMoney } from "../../lib/format";
 import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
+import { makePng } from "./fixtures/images";
 import { expect, login, test } from "./helpers";
 
 /**
@@ -82,6 +83,59 @@ test.describe("business profile and shop receipt", () => {
     await expect(toast(page, "Business profile saved.")).toBeVisible();
     const row = await queryOne<Record<string, unknown>>("SELECT business_name, signatory_name, signatory_title, receipt_paper_mm FROM business_settings WHERE id = 1");
     expect(row).toEqual({ business_name: "Abeysekara Distributors", signatory_name: "Tharidu abeysekara", signatory_title: "Warehouse Manager", receipt_paper_mm: 80 });
+  });
+
+  test("the logo is uploaded from Settings and printed on the A4 invoice and reports", async ({ page }) => {
+    await login(page);
+    await page.goto("/settings");
+    const chooser = page.waitForEvent("filechooser"); // the button works once the form is interactive
+    await v(page.getByRole("button", { name: "Choose image" })).click();
+    await (await chooser).setFiles({ name: "logo.png", mimeType: "image/png", buffer: makePng(64, 64, [31, 56, 100]) });
+    await expect(v(page.getByTestId("image-preview"))).toBeVisible();
+    await v(page.getByRole("button", { name: "Save business profile" })).click();
+    await expect(toast(page, "Business profile saved.")).toBeVisible();
+    const saved = await queryOne<{ logo_url: string; logo_public_id: string }>("SELECT logo_url, logo_public_id FROM business_settings WHERE id = 1");
+    expect(saved?.logo_public_id).toMatch(/^retail-distribution\/e2e-tests\/branding\//); // test runs never touch the real logo folder
+    expect(saved?.logo_url).toMatch(/^https:\/\/res\.cloudinary\.com\//);
+
+    // A4 invoice: letterhead with the logo, navy title, no internal figures.
+    await page.goto(`/deliveries/${ids.delivery}/invoice`);
+    const invoice = v(page.getByTestId("invoice-document"));
+    await expect(invoice.getByTestId("invoice-business")).toHaveText("Abeysekara Distributors");
+    await expect(invoice.getByTestId("doc-logo").locator("img")).toHaveAttribute("src", /res\.cloudinary\.com/);
+    await expect(invoice).toContainText("Sales invoice");
+    await expect(invoice.getByTestId("invoice-number")).toHaveText("INV-RCP-0001");
+    await expect(invoice.getByTestId("invoice-signatory")).toHaveText("Tharidu abeysekara, Warehouse Manager");
+    const html = await (await page.request.get(`/deliveries/${ids.delivery}/invoice`)).text();
+    for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
+    if (process.env.E2E_SCREENSHOTS) {
+      await page.emulateMedia({ media: "print" });
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(`${process.env.E2E_SCREENSHOTS}/invoice-a4.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+      await page.emulateMedia({ media: "screen" });
+    }
+
+    // A4 report: the same letterhead, meta box, cards, signatures.
+    await page.goto("/reports/view?report=sales-by-shop");
+    const report = v(page.getByTestId("finance-report"));
+    await expect(report.getByTestId("doc-business-name")).toHaveText("Abeysekara Distributors");
+    await expect(report.getByTestId("doc-logo").locator("img")).toBeVisible();
+    await expect(report.getByTestId("doc-meta")).toContainText("Prepared by");
+    await expect(report.getByTestId("doc-signatures")).toContainText("Authorized by");
+    if (process.env.E2E_SCREENSHOTS) {
+      await report.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/report-a4.png` });
+      await page.emulateMedia({ media: "print" });
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(`${process.env.E2E_SCREENSHOTS}/report-a4.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+      await page.emulateMedia({ media: "screen" });
+    }
+
+    // Removing the logo clears it (and deletes the Cloudinary image after saving).
+    await page.goto("/settings");
+    await v(page.getByRole("button", { name: "Remove image" })).click();
+    await v(page.getByRole("button", { name: "Save business profile" })).click();
+    await expect(toast(page, "Business profile saved.")).toBeVisible();
+    expect(await queryOne("SELECT logo_url, logo_public_id FROM business_settings WHERE id = 1")).toEqual({ logo_url: null, logo_public_id: null });
   });
 
   test("the 80 mm receipt follows the design and carries no internal figures", async ({ page }) => {

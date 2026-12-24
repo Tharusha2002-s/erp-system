@@ -1,5 +1,6 @@
 import { customerInvoiceRows } from "@/lib/deliveries/rules";
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
+import { DocumentPageStyle, DocumentTitle, LetterheadBlock, MetaGrid } from "@/components/reports/report-document";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
 
 const PAYMENT_LABEL = { UNPAID: "Unpaid", PARTIALLY_PAID: "Partially paid", PAID: "Paid" } as const;
@@ -19,34 +20,30 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
 
   return (
     <article
-      className="invoice-document mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0"
+      className="invoice-document mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
       data-testid="invoice-document"
     >
-      <style>{"@page { size: A4; margin: 12mm; }"}</style>
-      <header className="flex flex-col gap-4 border-b border-neutral-300 pb-4 sm:flex-row sm:items-start sm:justify-between print:flex-row">
-        <div className="flex flex-col gap-0.5">
-          <p className="text-lg font-semibold" data-testid="invoice-business">
-            {invoice.business.name}
-          </p>
-          {invoice.business.address && <p className="whitespace-pre-line text-neutral-600">{invoice.business.address}</p>}
-          <p className="text-neutral-600">{[invoice.business.phone, invoice.business.email].filter(Boolean).join(" · ")}</p>
-          {invoice.business.registrationNo && <p className="text-neutral-600">Reg. no. {invoice.business.registrationNo}</p>}
-        </div>
-        <div className="flex flex-col gap-0.5 text-left sm:text-right print:text-right">
-          <p className="text-xs font-semibold tracking-[0.2em] text-neutral-500 uppercase">Invoice</p>
-          <p className="text-xl font-semibold tracking-tight" data-testid="invoice-number">
-            {invoice.number}
-          </p>
-          <p className="text-neutral-600">Date: {formatCalendarDate(invoice.date)}</p>
-          {invoice.status === "VOIDED" && (
-            <p className="mt-1 inline-block self-start rounded border-2 border-neutral-900 px-2 py-0.5 text-sm font-bold tracking-widest sm:self-end print:self-end" data-testid="invoice-void">
-              VOID
-            </p>
-          )}
-        </div>
-      </header>
+      <DocumentPageStyle footer={`Sales invoice ${invoice.number} | ${invoice.business.name}`} />
+      <LetterheadBlock
+        letterhead={{ name: invoice.business.name, addressLine: invoice.business.address, phone: invoice.business.phone, email: invoice.business.email, registrationNo: invoice.business.registrationNo, logoUrl: invoice.business.logoUrl }}
+        nameTestId="invoice-business"
+      />
+      <DocumentTitle title="Sales invoice" />
+      {invoice.status === "VOIDED" && (
+        <p className="mx-auto -mt-2 mb-3 w-fit rounded border-2 border-red-700 px-2 py-0.5 text-sm font-bold tracking-widest text-red-700" data-testid="invoice-void">
+          VOID
+        </p>
+      )}
+      <MetaGrid
+        items={[
+          { label: "Invoice no.", value: invoice.number, testId: "invoice-number" },
+          { label: "Invoice date", value: formatCalendarDate(invoice.date) },
+          { label: "Payment", value: invoice.status === "VOIDED" ? "Void" : PAYMENT_LABEL[invoice.paymentStatus], testId: "invoice-payment-status" },
+          { label: "Invoice total", value: money(invoice.total) },
+        ]}
+      />
 
-      <section className="grid gap-4 border-b border-neutral-300 py-4 sm:grid-cols-2 print:grid-cols-2">
+      <section className="grid gap-4 border-b border-neutral-300 py-4">
         <div>
           <p className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">Bill to</p>
           <p className="text-base font-semibold" data-testid="invoice-shop">
@@ -56,33 +53,25 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
           {invoice.shop.address && <p className="whitespace-pre-line text-neutral-600">{invoice.shop.address}</p>}
           {invoice.shop.phone && <p className="text-neutral-600">{invoice.shop.phone}</p>}
         </div>
-        <dl className="grid grid-cols-[auto_1fr] content-start gap-x-4 gap-y-1 sm:justify-self-end print:justify-self-end">
-          <dt className="text-neutral-600">Invoice total</dt>
-          <dd className="text-right font-semibold tabular-nums">{money(invoice.total)}</dd>
-          <dt className="text-neutral-600">Payment</dt>
-          <dd className="text-right" data-testid="invoice-payment-status">
-            {invoice.status === "VOIDED" ? "Void" : PAYMENT_LABEL[invoice.paymentStatus]}
-          </dd>
-        </dl>
       </section>
 
       <div className="overflow-x-auto py-4 print:overflow-visible">
         <table className="w-full min-w-[34rem] border-collapse text-[13px] print:min-w-0" data-testid="invoice-lines">
           <thead>
-            <tr className="border-b-2 border-neutral-900 text-left text-xs text-neutral-600">
-              <th className="py-2 pr-2 font-medium">#</th>
-              <th className="py-2 pr-2 font-medium">Product</th>
-              <th className="py-2 pr-2 text-right font-medium">Qty</th>
-              <th className="py-2 pr-2 text-right font-medium">Unit price</th>
-              <th className="py-2 pr-2 text-right font-medium">Retail price</th>
-              {showMargin && <th className="py-2 pr-2 text-right font-medium">Est. margin / unit</th>}
-              <th className="py-2 text-right font-medium">Amount</th>
+            <tr className="bg-[#1f3864] text-left text-xs text-white">
+              <th className="py-2 pr-2 pl-2 font-semibold">#</th>
+              <th className="py-2 pr-2 font-semibold">Product</th>
+              <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+              <th className="py-2 pr-2 text-right font-semibold">Unit price</th>
+              <th className="py-2 pr-2 text-right font-semibold">Retail price</th>
+              {showMargin && <th className="py-2 pr-2 text-right font-semibold">Est. margin / unit</th>}
+              <th className="py-2 pr-2 text-right font-semibold">Amount</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, i) => (
-              <tr key={`${row.productId}-${row.distributorPrice}-${row.retailPrice}`} className="border-b border-neutral-200 align-top" data-testid="invoice-line">
-                <td className="py-2 pr-2 text-neutral-500 tabular-nums">{i + 1}</td>
+              <tr key={`${row.productId}-${row.distributorPrice}-${row.retailPrice}`} className="border-b border-[#d8dee9] align-top break-inside-avoid even:bg-[#f3f6fb]" data-testid="invoice-line">
+                <td className="py-2 pr-2 pl-2 text-neutral-500 tabular-nums">{i + 1}</td>
                 <td className="py-2 pr-2">
                   <span className="font-medium break-words" lang={row.displayName === row.nameEn ? "en" : "si"} data-testid="invoice-line-name">
                     {row.displayName}
@@ -97,7 +86,7 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
                 </td>
                 <td className="py-2 pr-2 text-right tabular-nums">{money(row.retailPrice)}</td>
                 {showMargin && <td className="py-2 pr-2 text-right tabular-nums">{money(row.shopProfitPerUnit)}</td>}
-                <td className="py-2 text-right font-medium tabular-nums" data-testid="invoice-line-total">
+                <td className="py-2 pr-2 text-right font-medium tabular-nums" data-testid="invoice-line-total">
                   {money(row.lineTotal)}
                 </td>
               </tr>
@@ -148,7 +137,15 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
 
       <footer className="mt-10 flex flex-col gap-8 break-inside-avoid">
         <div className="grid grid-cols-2 gap-10">
-          <div className="border-t border-neutral-400 pt-1.5 text-xs text-neutral-600">Authorized signature ({invoice.business.name})</div>
+          <div className="border-t border-neutral-400 pt-1.5 text-xs text-neutral-600">
+            Authorized signature ({invoice.business.name})
+            {invoice.business.signatoryName && (
+              <span className="block font-medium text-neutral-800" data-testid="invoice-signatory">
+                {invoice.business.signatoryName}
+                {invoice.business.signatoryTitle && `, ${invoice.business.signatoryTitle}`}
+              </span>
+            )}
+          </div>
           <div className="border-t border-neutral-400 pt-1.5 text-xs text-neutral-600">Received by (shop)</div>
         </div>
         {invoice.business.footerNote && <p className="text-center text-xs text-neutral-500">{invoice.business.footerNote}</p>}
