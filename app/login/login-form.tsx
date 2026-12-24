@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, LockKeyhole, Mail } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,22 +29,25 @@ export function LoginForm() {
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="email">Email</Label>
-        <Input
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="username"
-          inputMode="email"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          maxLength={254}
-          defaultValue={state.email}
-          key={state.email}
-          aria-invalid={emailError ? true : undefined}
-          aria-describedby={emailError ? "email-error" : undefined}
-          className="h-10"
-        />
+        <div className="relative">
+          <Mail className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            maxLength={254}
+            defaultValue={state.email}
+            key={state.email}
+            aria-invalid={emailError ? true : undefined}
+            aria-describedby={emailError ? "email-error" : undefined}
+            className="h-11 pl-9"
+          />
+        </div>
         {emailError && (
           <p id="email-error" className="text-sm text-destructive">
             {emailError}
@@ -55,6 +58,7 @@ export function LoginForm() {
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Password</Label>
         <div className="relative">
+          <LockKeyhole className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             id="password"
             name="password"
@@ -64,7 +68,7 @@ export function LoginForm() {
             maxLength={128}
             aria-invalid={passwordError ? true : undefined}
             aria-describedby={passwordError ? "password-error" : undefined}
-            className="h-10 pr-10"
+            className="h-11 pr-10 pl-9"
           />
           <Button
             type="button"
@@ -85,9 +89,10 @@ export function LoginForm() {
         )}
       </div>
 
-      <Button type="submit" size="lg" className="mt-2 h-10" disabled={pending}>
+      <Button type="submit" size="lg" className="group mt-2 h-11 bg-[#1f3864] text-white hover:bg-[#1f3864]/90" disabled={pending}>
         {pending && <Loader2 className="animate-spin" aria-hidden />}
         {pending ? "Signing in…" : "Sign in"}
+        {!pending && <ArrowRight className="transition-transform group-hover:translate-x-0.5" aria-hidden />}
       </Button>
     </form>
   );

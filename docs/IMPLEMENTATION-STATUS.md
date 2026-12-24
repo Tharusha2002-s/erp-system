@@ -20,6 +20,7 @@
 | 12 | Android app (Capacitor wrapper of the hosted site): debug APK tested on an emulator, signed release pipeline | **Done** |
 | 13A | Deployment readiness (Vercel / Neon / Cloudinary audit and fixes, CI, environment docs) | **Done** |
 | 13A+ | Branding: business logo upload, A4 report / invoice / GRN layout from the owner's template, favicon and app icons | **Done** |
+| 13A+ | Login page redesign: split screen with an interactive, code-generated distribution-network artwork (`components/auth/network-canvas.tsx`: pointer reacts, tap sends deliveries, "Generate" draws a new network, still frame with reduced motion); banner layout on phones and in the Android app | **Done** |
 | 13B+ | Deployment and production release APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
