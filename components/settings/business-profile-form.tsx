@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Field, FormSection, controlProps } from "@/components/forms/field";
 import { FormAlert } from "@/components/forms/form-alert";
 import { FreshOnNavigate, useFieldIds } from "@/components/forms/fresh-on-navigate";
+import { ImageField } from "@/components/products/image-field";
 import { useFormAction } from "@/components/forms/use-form-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +49,9 @@ function Inner({ profile, action }: { profile: Profile; action: (state: ProfileF
         {text("phone", "Phone", { max: 50 })}
         {text("email", "Email")}
         {text("registrationNo", "Business registration no.", { max: 60 })}
+      </FormSection>
+      <FormSection title="Logo" description="Printed at the top of A4 reports, invoices and GRNs. Without a logo, the app's own mark is used.">
+        <ImageField id={fid("image")} currentUrl={profile.logoUrl} error={err("image")} label="Business logo" logo />
       </FormSection>
       <FormSection title="Receipts" description="The shop receipt (thermal printer) and invoice footer.">
         {text("signatoryName", "Signed by (name)", { max: 100, hint: "Printed under the signature line, e.g. the warehouse manager." })}

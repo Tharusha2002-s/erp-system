@@ -13,6 +13,7 @@ export async function getBusinessProfile() {
     phone: s?.phone ?? "",
     email: s?.email ?? "",
     registrationNo: s?.registrationNo ?? "",
+    logoUrl: s?.logoUrl ?? null,
     invoiceFooterNote: s?.invoiceFooterNote ?? "",
     signatoryName: s?.signatoryName ?? "",
     signatoryTitle: s?.signatoryTitle ?? "",

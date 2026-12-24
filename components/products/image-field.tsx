@@ -51,7 +51,20 @@ async function prepareForUpload(file: File): Promise<File> {
  * Image picker with preview. The chosen (possibly resized) file is uploaded
  * to Cloudinary by the Server Action when the form is saved.
  */
-export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: string | null; error?: string }) {
+export function ImageField({
+  id,
+  currentUrl,
+  error,
+  label = "Product image",
+  logo = false,
+}: {
+  id: string;
+  currentUrl: string | null;
+  error?: string;
+  label?: string;
+  /** A logo: shown whole (not cropped) and no camera button. */
+  logo?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [removed, setRemoved] = useState(false);
@@ -102,7 +115,7 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
     resetInput();
   };
 
-  const shown = preview ?? (!removed && currentUrl ? cloudinaryVariant(currentUrl, { width: 160, height: 160 }) : null);
+  const shown = preview ?? (!removed && currentUrl ? cloudinaryVariant(currentUrl, { width: 160, height: 160, crop: logo ? "fit" : "fill" }) : null);
   const message = clientError ?? error;
   const errorId = `${id}-error`;
 
@@ -129,7 +142,7 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
             <Loader2 className="size-6 animate-spin" aria-label="Preparing image" />
           ) : shown ? (
             // eslint-disable-next-line @next/next/no-img-element -- local blob preview / Cloudinary-sized URL
-            <img src={shown} alt="Product image preview" className="size-full object-cover" data-testid="image-preview" />
+            <img src={shown} alt={`${label} preview`} className={logo ? "size-full bg-white object-contain p-2" : "size-full object-cover"} data-testid="image-preview" />
           ) : (
             <ImagePlus className="size-8" aria-hidden />
           )}
@@ -142,10 +155,12 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
             </Button>
             {/* Phones and tablets (and the Android app): the camera opens directly. Needs no
                 app permission: the system camera app takes the photo. */}
-            <Button type="button" variant="outline" size="sm" className="hidden pointer-coarse:inline-flex" onClick={() => openPicker("camera")} disabled={processing}>
-              <Camera aria-hidden />
-              Take photo
-            </Button>
+            {!logo && (
+              <Button type="button" variant="outline" size="sm" className="hidden pointer-coarse:inline-flex" onClick={() => openPicker("camera")} disabled={processing}>
+                <Camera aria-hidden />
+                Take photo
+              </Button>
+            )}
             {preview && (
               <Button type="button" variant="ghost" size="sm" onClick={clearSelection}>
                 <RotateCcw aria-hidden />
@@ -166,7 +181,7 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            JPEG, PNG or WebP. Large photos are resized automatically.{" "}
+            {logo ? "JPEG, PNG or WebP; a square or wide logo on a white or transparent background prints best." : "JPEG, PNG or WebP. Large photos are resized automatically."}{" "}
             {removed && !preview ? "The current image will be removed when you save." : "Uploaded when you save."}
           </p>
           {note && (
@@ -188,7 +203,7 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
         type="file"
         accept={TYPES.join(",")}
         className="sr-only"
-        aria-label="Product image"
+        aria-label={label}
         aria-invalid={message ? true : undefined}
         aria-describedby={message ? errorId : undefined}
         onChange={(event) => void choose(event.target.files?.[0])}

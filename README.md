@@ -23,6 +23,7 @@ Every variable is explained in [`docs/DEPLOYMENT-ENVIRONMENT-VARIABLES.md`](docs
 | `npm run build` | Production build |
 | `npm run db:check` · `npm run db:integrity` | Read-only database health and reconciliation checks |
 | `npm run android:debug` · `npm run android:release` | Android APK builds |
+| `npm run brand:icons [-- --logo logo.png]` | Favicon, web icons and Android icons from the app mark or the business logo |
 
 ## Documentation
 

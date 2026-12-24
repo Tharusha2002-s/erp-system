@@ -33,7 +33,7 @@ export default function LoginPage() {
       </Suspense>
       <div className="flex w-full max-w-sm flex-col gap-6">
         <div className="flex items-center justify-center gap-2.5">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-[#1f3864] text-white">
             <Boxes className="size-5" aria-hidden />
           </span>
           <span className="flex flex-col leading-tight">
