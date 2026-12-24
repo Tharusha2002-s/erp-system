@@ -42,6 +42,8 @@ test.describe("dashboard with an empty database", () => {
 });
 
 test.describe("dashboard with recorded transactions", () => {
+  // Serial: the fixture is inserted once; a failure must not re-run it in a fresh worker.
+  test.describe.configure({ mode: "serial" });
   test.beforeAll(async () => {
     await insertDashboardFixture();
   });

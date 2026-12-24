@@ -34,6 +34,6 @@ npm run android:debug       # debug APK (local test server via adb reverse)
 
 ## Where things are
 
-- Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`.
+- Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`, `STAGE-13A-E2E-TEST-ANALYSIS.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`.
 - Modules: `lib/<module>/{actions,queries,validation,rules,posting}.ts`, pages in `app/(app)/<module>`, components in `components/<module>`.
 - Integrity rules: `lib/integrity/checks.ts`. Reports: `lib/reports/*`. Android helpers: `lib/native/*`.

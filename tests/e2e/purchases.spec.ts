@@ -44,7 +44,10 @@ async function openPurchase(page: Page, id: string) {
   await expect(v(page.getByRole("heading", { level: 2 })).first()).toBeVisible();
 }
 
-test.describe.configure({ timeout: 90_000 });
+// Serial: tests build on each other's records and on one beforeAll fixture; after a
+// failure the rest are reported as "did not run" instead of failing in confusing
+// ways (and re-running the fixture inserts in a fresh worker).
+test.describe.configure({ mode: "serial", timeout: 90_000 });
 
 test.beforeAll(async () => {
   await withTestDb(async (client) => {

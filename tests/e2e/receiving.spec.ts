@@ -42,7 +42,10 @@ async function row<T extends Record<string, unknown>>(sql: string, params: unkno
   return (await queryOne<T>(sql, params))!;
 }
 
-test.describe.configure({ timeout: 90_000 });
+// Serial: tests build on each other's records and on one beforeAll fixture; after a
+// failure the rest are reported as "did not run" instead of failing in confusing
+// ways (and re-running the fixture inserts in a fresh worker).
+test.describe.configure({ mode: "serial", timeout: 90_000 });
 
 test.beforeAll(async () => {
   await withTestDb(async (client) => {

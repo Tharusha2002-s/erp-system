@@ -1,4 +1,4 @@
-import { Client } from "pg";
+import { newTestClient } from "./db";
 import { calendarDateIn } from "../../../lib/time";
 
 /**
@@ -42,9 +42,7 @@ export const FIXTURE_DATES = (() => {
 })();
 
 export async function insertDashboardFixture(): Promise<void> {
-  const schema = process.env.DATABASE_SCHEMA ?? "";
-  if (!/^e2e_[a-z0-9_]+$/.test(schema)) throw new Error("Refusing to write fixtures outside an e2e_ schema.");
-  const client = new Client({ connectionString: process.env.DIRECT_URL });
+  const client = newTestClient(); // e2e schema only, with a connect timeout
   await client.connect();
 
   const insert = async (table: string, row: Record<string, unknown>): Promise<string> => {
@@ -63,7 +61,6 @@ export async function insertDashboardFixture(): Promise<void> {
   const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
 
   try {
-    await client.query(`SET search_path TO "${schema}"`);
     await client.query("BEGIN");
 
     const owner = (await client.query<{ id: string }>("SELECT id FROM users LIMIT 1")).rows[0].id;

@@ -7,7 +7,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1, // tests share one owner account and login rate-limit state
   retries: 0,
-  reporter: [["list"]],
+  // list: live progress; html: browsable report with failure screenshots and
+  // traces (npx playwright show-report); json: read by scripts/e2e.ts for its
+  // end-of-run summary, so results survive even if console output is cut off.
+  reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }], ["json", { outputFile: "test-results/e2e-results.json" }]],
   timeout: 60_000,
   // Real database over the network: opening a new connection to Neon can take
   // several seconds on some networks (observed through a VPN), so allow more
@@ -19,6 +22,7 @@ export default defineConfig({
     channel: process.env.E2E_BROWSER_CHANNEL ?? "msedge",
     headless: true,
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Edge"], channel: process.env.E2E_BROWSER_CHANNEL ?? "msedge" } },

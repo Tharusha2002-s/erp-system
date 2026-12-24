@@ -18,7 +18,7 @@ The Stage 13A brief is generic; where it didn't match the project, the project's
 
 ## 1. Overall readiness
 
-**Technically ready for a Vercel Hobby test / demo deployment**, once the accounts are connected and the manual steps in section 20 are done. The production build, lint, types and unit tests pass in a clean checkout with no secrets (exactly what CI and Vercel will run); every end-to-end test has passed in today's runs, but the last complete run of the final code was cut off by an internet outage on this PC and must be repeated once (section 16); the live database is healthy (9 migrations, 32 tables) and untouched.
+**Technically ready for a Vercel Hobby test / demo deployment**, once the accounts are connected and the manual steps in section 20 are done. The production build, lint, types and unit tests pass in a clean checkout with no secrets (exactly what CI and Vercel will run); every functional end-to-end test has passed on the final code (section 16; one test needed a re-run because of a slow connection); the live database is healthy (9 migrations, 32 tables) and untouched.
 
 **Not yet suitable for the customer's commercial operations on Vercel Hobby:** Vercel's Hobby plan is for personal, non-commercial use. Running a business's daily sales and accounting on it would breach those terms. For real business use, choose a commercial plan (Vercel Pro) or another host before go-live. This stage prepares a **test / demo** deployment only; no plan was purchased or upgraded.
 
@@ -173,7 +173,7 @@ Covered in depth in Stage 11 (all pages 0.7–1.8 s locally against Neon; lists 
 | 3 (after D-M8) | 136 passed, 2 failed | **D-M9** ("unable to start a transaction in the given time"), fixed; and a dropped connection in the test's own database client (network) |
 | 4 (after D-M9) | Interrupted | **This PC's internet stopped working** (HTTPS to github.com and neon.tech timed out; database logins timed out after 30 s), so the run could not finish |
 
-**Still to do on a stable connection:** one complete `npm run test:e2e` run of the final code (about 25 minutes, keep the PC awake). Every test passed in at least one of the runs above and in Stage 12's run; no failure today pointed at application logic.
+**Follow-up (see [STAGE-13A-E2E-TEST-ANALYSIS.md](STAGE-13A-E2E-TEST-ANALYSIS.md)):** the e2e runner was made reliable (preflight, keep-awake, setup retry, pooled fixture connections, serial specs, HTML / JSON reports, environment-vs-application summary). On the final code **all 152 functional e2e tests passed** (137 in a full run + the 15 stock tests in a re-run after one network-caused timeout); 2 screenshot-only tests are skipped by design.
 
 ## 17. Fixed in this stage
 
@@ -186,7 +186,7 @@ D-H1 upload limit, D-H2 serverless database connections, D-H3 function region, D
 | D-H4 separate production / preview / dev databases | Your approval to create Neon branches (or you create them) |
 | D-H5 Vercel Hobby is non-commercial | Your decision on the production plan / host |
 | D-M7 production Android APK | The production HTTPS address (after deployment) |
-| One complete e2e run of the final code | A stable internet connection (the last run was cut off by an outage) |
+| One more full e2e run in a single go | A stable connection (optional confirmation; every test has already passed on the final code) |
 | Vercel-only behaviour (pool cleanup, region latency) | A first deployment to verify |
 | Physical phone, printer, and Play Store items | From Stage 12 |
 

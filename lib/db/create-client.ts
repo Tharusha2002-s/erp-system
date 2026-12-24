@@ -29,6 +29,10 @@ export function createPrismaClient(
     // between requests and Neon closes connections that sit idle too long.
     idleTimeoutMillis: onVercel ? 10 * 1000 : 5 * 60 * 1000,
     keepAlive: true,
+    // Start TCP keep-alive probes after 10 s of silence (the OS default can be
+    // 2 hours), so a connection whose network path died is noticed quickly
+    // instead of leaving a request hanging.
+    keepAliveInitialDelayMillis: 10_000,
     // Fail with a clear error instead of hanging forever on a dead network.
     connectionTimeoutMillis: 30 * 1000,
   });
