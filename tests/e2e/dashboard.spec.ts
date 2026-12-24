@@ -26,7 +26,7 @@ test.describe("dashboard with an empty database", () => {
     await expect(page.getByTestId("no-transactions-notice")).toBeVisible();
 
     await expect(kpi(page, "products")).toHaveText("0");
-    for (const id of ["stock-value", "sales", "purchases", "receivables", "payables"]) {
+    for (const id of ["stock-value", "sales", "profit", "purchases", "receivables", "payables"]) {
       await expect(kpi(page, id)).toHaveText("Rs. 0.00");
     }
 
@@ -58,11 +58,14 @@ test.describe("dashboard with recorded transactions", () => {
     await expect(kpi(page, "purchases")).toHaveText(EXPECTED.purchasesMonth);
     await expect(kpi(page, "receivables")).toHaveText(EXPECTED.receivables);
     await expect(kpi(page, "payables")).toHaveText(EXPECTED.payables);
+    await expect(kpi(page, "profit")).toHaveText(EXPECTED.netProfit);
 
     await expect(page.getByTestId("kpi-stock-value")).toContainText("2 batches in stock");
     await expect(page.getByTestId("kpi-sales")).toContainText("1 invoice · Today Rs. 2,200.00");
     await expect(page.getByTestId("kpi-receivables")).toContainText("1 shop · 1 unpaid invoice");
     await expect(page.getByTestId("kpi-payables")).toContainText("1 supplier · 2 unpaid purchases");
+    await expect(page.getByTestId("kpi-profit")).toContainText(`after costs and expenses · Gross ${EXPECTED.grossProfit} (5.3%)`);
+    await expect(page.getByTestId("kpi-profit")).toHaveAttribute("href", "/reports/view?report=profit-loss");
   });
 
   test("business overview matches hand-calculated totals", async ({ page }) => {

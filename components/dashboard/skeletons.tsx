@@ -6,8 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export function KpiCardsSkeleton() {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true" aria-label="Loading summary">
-      {Array.from({ length: 6 }, (_, index) => (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Loading summary">
+      {Array.from({ length: 7 }, (_, index) => (
         <Card key={index} className="gap-3 px-5 py-4">
           <div className="flex items-start justify-between">
             <Skeleton className="h-4 w-28" />
