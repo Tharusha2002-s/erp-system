@@ -43,6 +43,16 @@ export function createPrismaClient(
   // a connection Neon has already dropped ("Connection terminated unexpectedly").
   if (onVercel) attachDatabasePool(pool);
 
-  const adapter = new PrismaPg(pool, schema ? { schema } : undefined);
-  return new PrismaClient({ adapter });
+  // disposeExternalPool: prisma.$disconnect() closes this pool too (as when the
+  // adapter owns its pool); otherwise CLI scripts would stay alive afterwards.
+  const adapter = new PrismaPg(pool, { ...(schema ? { schema } : {}), disposeExternalPool: true });
+  return new PrismaClient({
+    adapter,
+    // Prisma waits only 2 s by default for a connection to start a transaction.
+    // Neon's free compute sleeps after a few idle minutes; waking it and opening
+    // a TLS connection can take longer, so the first save after a quiet period
+    // would fail ("Unable to start a transaction in the given time"). Calls that
+    // set their own timeout keep it; maxWait comes from here.
+    transactionOptions: { maxWait: 15_000, timeout: 30_000 },
+  });
 }

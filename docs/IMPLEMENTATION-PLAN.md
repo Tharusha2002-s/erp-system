@@ -17,9 +17,23 @@ Stage-by-stage plan for the Retail Distribution & Inventory Management System (S
 | 10 | **Reports & analytics: dashboard (KPIs, 9 charts), 14 report categories / 43 reports, period presets, per-report filters, CSV / Excel / print-PDF** | 4.13, 8.1–8.2 | **Done** |
 | 11 | **Testing, security audit and performance: full audit, fixes, integrity checks, phone and Sinhala PDF sweeps ([report](STAGE-11-AUDIT-REPORT.md))** | 5, 6 | **Done** |
 | 12 | **Android app: Capacitor shell for the hosted site; native print, Bluetooth, share, downloads, camera, back button; signed release pipeline ([report](STAGE-12-ANDROID-REPORT.md))** | 2.3, App. C | **Done** |
-| 13 | Production deployment (HTTPS host, database pool for the host), production release APK | 2.3 | Next (not started) |
+| 13A | **Deployment readiness: Vercel / Neon / Cloudinary audit, serverless database pool, upload limit, region, CI, environment docs ([report](STAGE-13A-DEPLOYMENT-READINESS-REPORT.md))** | 2.3 | **Done** |
+| 13B | Deployment (Neon branches, Vercel project, first deploy, production release APK) | 2.3 | Next (needs the owner's approval and account connections) |
 | later | Audit log views, remaining settings (numbering, units) | 4.1, 4.12 | Planned |
 ---
+
+## Stage 13A: Deployment readiness (implemented)
+
+No deployment. Findings, fixes and the manual steps: [STAGE-13A-DEPLOYMENT-READINESS-REPORT.md](STAGE-13A-DEPLOYMENT-READINESS-REPORT.md); variables: [DEPLOYMENT-ENVIRONMENT-VARIABLES.md](DEPLOYMENT-ENVIRONMENT-VARIABLES.md).
+
+| Added / changed | Purpose |
+|---|---|
+| `.github/workflows/ci.yml` | Lint, types, unit tests, build on PRs and pushes to `master` |
+| `vercel.json` | Function region `sin1` (next to Neon) |
+| `lib/db/create-client.ts` | Serverless-safe pool (Vercel idle-connection cleanup) |
+| `lib/cloudinary.ts`, `components/products/image-field.tsx`, `next.config.ts` | 4 MB upload / 4.5 MB body (Vercel limit) |
+| `package.json` | `engines` 24.x, `typecheck` runs `next typegen` first |
+| `.env.example`, `CLAUDE.md` | All variables (placeholders); project rules and commands |
 
 ## Stage 12: Android app (implemented)
 

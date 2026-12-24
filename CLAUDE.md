@@ -1,0 +1,39 @@
+@AGENTS.md
+
+# Retail Distribution & Inventory Management System
+
+One owner runs a distribution business: buys from suppliers, receives goods into **batches** (GRN), delivers to shops with **manual batch selection**, invoices (Sinhala product names), collects payments, adjusts shop balances, pays suppliers, records expenses, and reads reports. Requirements: `docs/Retail_Distribution_Inventory_Management_SRS_v5.2_Cloudinary.pdf`.
+
+## Stack
+
+Next.js 16 App Router (Cache Components, `proxy.ts`), React 19, TypeScript, Prisma 7 (pg driver adapter, client in `lib/generated/prisma`), Neon PostgreSQL, Tailwind 4 + shadcn/ui, Cloudinary (product images, server-side only), Capacitor 9 Android shell (`android/`) loading the hosted site. Hosting target: Vercel (region `sin1`, next to Neon `ap-southeast-1`).
+
+## Commands
+
+```bash
+npm run dev                 # local dev server
+npm run lint                # ESLint
+npm run typecheck           # next typegen + tsc
+npm run test:unit           # node:test unit tests
+npm run test:e2e            # production build + Playwright on a DISPOSABLE e2e_ schema (needs .env.local)
+npm run build               # production build
+npm run db:check            # read-only database health check
+npm run db:integrity        # read-only reconciliation of stock / money caches (19 rules)
+npm run android:debug       # debug APK (local test server via adb reverse)
+```
+
+## Rules (business and safety)
+
+- Ask the owner before: database migrations, starting a new stage/module, pushing or merging (the GitHub repo is PUBLIC), deploying, creating/deleting Neon branches or databases.
+- Never reset the database, delete business records, edit applied migrations, or print/commit secrets (`.env*` except `.env.example`, keystores).
+- Money is `NUMERIC(14,2)`, unit cost `(14,4)`, quantity `(14,3)`; never floats. Totals, costs, profit and balances are always computed on the server.
+- Stock only comes from ACCEPTED GRN quantities; batches are never merged or averaged; deliveries take from the batch the owner chose; voids and reversals are new records, never edits.
+- Customer-facing documents never show buying prices, batch costs, COGS or profit.
+- Every server action / route checks the session (`verifySession` in `lib/auth/dal.ts`).
+- Tests never touch real data: e2e uses a disposable `e2e_*` schema.
+
+## Where things are
+
+- Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`.
+- Modules: `lib/<module>/{actions,queries,validation,rules,posting}.ts`, pages in `app/(app)/<module>`, components in `components/<module>`.
+- Integrity rules: `lib/integrity/checks.ts`. Reports: `lib/reports/*`. Android helpers: `lib/native/*`.

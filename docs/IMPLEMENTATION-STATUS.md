@@ -1,7 +1,7 @@
 # Implementation Status
 
 **Last updated:** 2026-12-24
-**Current stage:** Stage 12 (Android app with Capacitor): **complete** ([Android report](STAGE-12-ANDROID-REPORT.md)). No database changes. Stage 13 (deployment) has not been started.
+**Current stage:** Stage 13A (deployment readiness): **complete** ([readiness report](STAGE-13A-DEPLOYMENT-READINESS-REPORT.md)). Nothing deployed; no database changes. The deployment itself (13B) waits for the owner's approval.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -18,7 +18,8 @@
 | 10 | Reports & analytics: dashboard with KPIs and charts, 14 report categories (43 reports), period presets and filters, CSV / Excel / print-PDF | **Done** |
 | 11 | Complete testing, security audit and performance review; fixes; integrity checks | **Done** |
 | 12 | Android app (Capacitor wrapper of the hosted site): debug APK tested on an emulator, signed release pipeline | **Done** |
-| 13+ | Production deployment and release APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
+| 13A | Deployment readiness (Vercel / Neon / Cloudinary audit and fixes, CI, environment docs) | **Done** |
+| 13B+ | Deployment and production release APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
 

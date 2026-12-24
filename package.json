@@ -17,7 +17,7 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "db:check": "tsx scripts/db-check.ts",
     "db:integrity": "tsx scripts/integrity.ts",
     "db:seed": "prisma db seed",
