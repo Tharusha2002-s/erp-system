@@ -2,6 +2,9 @@
   "name": "erp-system",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -39,6 +42,7 @@
     "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@vercel/functions": "3.12.3",
     "class-variance-authority": "0.7.1",
     "cloudinary": "2.11.0",
     "cn": "0.5.2",
@@ -60,7 +64,7 @@
     "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
-    "@types/pg": "8.15.6",
+    "@types/pg": "8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "dotenv": "17.2.3",

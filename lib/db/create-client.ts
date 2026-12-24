@@ -1,4 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+import { attachDatabasePool } from "@vercel/functions";
+import { Pool } from "pg";
 import { PrismaClient } from "@/lib/generated/prisma/client";
 
 /**
@@ -17,20 +19,30 @@ export function createPrismaClient(
     throw new Error("DATABASE_URL is not set.");
   }
   const schema = process.env.DATABASE_SCHEMA || undefined;
-  const adapter = new PrismaPg(
-    {
-      connectionString,
-      max: 10,
-      // Opening a TLS connection to Neon costs ~0.5-1 s (and occasionally far
-      // more on slow networks/VPNs), while a query on an open connection costs
-      // ~80 ms. pg's default closes idle connections after 10 s, so keep them
-      // for 5 minutes instead; Neon's pooler handles idle clients cheaply.
-      idleTimeoutMillis: 5 * 60 * 1000,
-      keepAlive: true,
-      // Fail with a clear error instead of hanging forever on a dead network.
-      connectionTimeoutMillis: 30 * 1000,
-    },
-    schema ? { schema } : undefined,
-  );
+  const onVercel = Boolean(process.env.VERCEL);
+  const pool = new Pool({
+    connectionString,
+    max: 10,
+    // Opening a TLS connection to Neon costs ~0.5-1 s, a query on an open one
+    // ~80 ms, so idle connections are kept for reuse: 5 minutes on a long-running
+    // server; on Vercel only briefly, because a function instance is frozen
+    // between requests and Neon closes connections that sit idle too long.
+    idleTimeoutMillis: onVercel ? 10 * 1000 : 5 * 60 * 1000,
+    keepAlive: true,
+    // Fail with a clear error instead of hanging forever on a dead network.
+    connectionTimeoutMillis: 30 * 1000,
+  });
+  // Neon can close an IDLE pooled connection (compute suspend, restarts). pg
+  // removes that client and emits 'error' on the pool; without a listener
+  // Node would treat it as an unhandled error. Log it; the pool reconnects.
+  pool.on("error", (error) => {
+    console.error("[db] an idle database connection was closed:", error.message);
+  });
+  // On Vercel: keep the function instance alive just long enough to close
+  // idle connections before it is frozen, so a resumed instance never reuses
+  // a connection Neon has already dropped ("Connection terminated unexpectedly").
+  if (onVercel) attachDatabasePool(pool);
+
+  const adapter = new PrismaPg(pool, schema ? { schema } : undefined);
   return new PrismaClient({ adapter });
 }

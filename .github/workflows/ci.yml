@@ -1,0 +1,62 @@
+# Quality checks for every pull request into master and every push to master.
+# Vercel's own GitHub integration builds Preview / Production deployments;
+# this workflow only checks the code and never deploys.
+#
+# No real credentials are used: the database URLs and Cloudinary values below
+# are placeholders. Nothing here connects to Neon or Cloudinary (the end-to-end
+# tests need a real test database and run locally: npm run test:e2e).
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, types, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci_placeholder
+      DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci_placeholder
+      CLOUDINARY_CLOUD_NAME: ci-placeholder
+      CLOUDINARY_API_KEY: ci-placeholder
+      CLOUDINARY_API_SECRET: ci-placeholder
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js (version from package.json engines)
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Install dependencies from the lockfile (also generates Prisma Client)
+        run: npm ci
+
+      - name: Validate the Prisma schema
+        run: npx prisma validate
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Production build
+        run: npm run build

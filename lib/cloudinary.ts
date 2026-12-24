@@ -8,7 +8,9 @@ import { v2 as cloudinary, type UploadApiResponse } from "cloudinary";
  * PostgreSQL stores only the secure URL, public ID and metadata.
  */
 
-export const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+// 4 MB: the whole upload request must stay under Vercel's 4.5 MB body limit.
+// Phone photos are resized in the browser first (components/products/image-field.tsx).
+export const PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024; // 4 MB
 export const PRODUCT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 /** Folder for product images. Overridable so tests can use a separate folder. */
@@ -61,7 +63,7 @@ export type ImageValidation = { ok: true; bytes: Buffer } | { ok: false; error: 
 /** Server-side file checks (FR-PROD-12): size and actual format. */
 export async function validateProductImage(file: File): Promise<ImageValidation> {
   if (file.size === 0) return { ok: false, error: "The selected image is empty." };
-  if (file.size > PRODUCT_IMAGE_MAX_BYTES) return { ok: false, error: "Image must be 5 MB or smaller." };
+  if (file.size > PRODUCT_IMAGE_MAX_BYTES) return { ok: false, error: "Image must be 4 MB or smaller." };
   const bytes = Buffer.from(await file.arrayBuffer());
   if (!sniffImageType(bytes)) return { ok: false, error: "Use a JPEG, PNG or WebP image." };
   return { ok: true, bytes };

@@ -6,14 +6,15 @@ import { Button } from "@/components/ui/button";
 import { cloudinaryVariant } from "@/lib/cloudinary-url";
 import { formatBytes } from "@/lib/format";
 
-const MAX_BYTES = 5 * 1024 * 1024;
+// 4 MB: Vercel refuses request bodies over 4.5 MB (form + photo). Must match lib/cloudinary.ts.
+const MAX_BYTES = 4 * 1024 * 1024;
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_DIMENSION = 1600; // same limit Cloudinary applies on upload
 const RECOMPRESS_ABOVE = 1.5 * 1024 * 1024;
 
 /**
  * Phone camera photos are often 3-8 MB: slow on mobile data and over the
- * 5 MB limit. Before upload, scale large photos down to 1600 px and re-encode
+ * 4 MB limit. Before upload, scale large photos down to 1600 px and re-encode
  * big files as JPEG in the browser. Small images are sent unchanged. The
  * server still validates whatever arrives.
  */
@@ -79,7 +80,7 @@ export function ImageField({ id, currentUrl, error }: { id: string; currentUrl: 
     const prepared = await prepareForUpload(file);
     setProcessing(false);
     if (prepared.size > MAX_BYTES) {
-      setClientError("Image must be 5 MB or smaller.");
+      setClientError("Image must be 4 MB or smaller.");
       resetInput();
       return;
     }

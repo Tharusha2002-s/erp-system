@@ -5,8 +5,9 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
     serverActions: {
-      // Product photos up to 5 MB (validated server-side) + multipart overhead.
-      bodySizeLimit: "6mb",
+      // Product photos up to 4 MB (validated server-side) + the rest of the form.
+      // 4.5 MB is also the most Vercel accepts for any request body.
+      bodySizeLimit: "4.5mb",
     },
   },
   cacheComponents: true,

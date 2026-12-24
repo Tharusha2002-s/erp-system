@@ -111,8 +111,8 @@ test.describe("products", () => {
     await page.getByRole("button", { name: "Create product" }).click();
     await expect(page.getByText("Use a JPEG, PNG or WebP image.").filter({ visible: true })).toBeVisible();
 
-    await imageInput(page).setInputFiles({ name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
-    await expect(page.getByText("Image must be 5 MB or smaller.").filter({ visible: true })).toBeVisible();
+    await imageInput(page).setInputFiles({ name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(4 * 1024 * 1024 + 1) });
+    await expect(page.getByText("Image must be 4 MB or smaller.").filter({ visible: true })).toBeVisible();
     expect(await queryOne("SELECT 1 FROM products WHERE product_name_en = 'Image Check'")).toBeUndefined();
   });
 
@@ -126,8 +126,8 @@ test.describe("products", () => {
       return file ? { type: file.type, bytes: file.size } : null;
     });
     expect(size?.type).toBe("image/jpeg");
-    expect(size!.bytes).toBeLessThan(5 * 1024 * 1024);
-    await expect(page.getByText("Image must be 5 MB or smaller.").filter({ visible: true })).toHaveCount(0);
+    expect(size!.bytes).toBeLessThan(4 * 1024 * 1024);
+    await expect(page.getByText("Image must be 4 MB or smaller.").filter({ visible: true })).toHaveCount(0);
   });
 
   test("create with Sinhala name, category and a large image", async ({ page }) => {
