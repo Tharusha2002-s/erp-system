@@ -40,6 +40,37 @@ test.describe("protected routes (signed out)", () => {
   });
 });
 
+test.describe("login page design", () => {
+  test("the generated network is drawn, reacts and regenerates; the page fits a phone", async ({ page }) => {
+    await page.goto("/login");
+    const canvas = page.getByTestId("login-network");
+    await expect(canvas).toBeVisible();
+    const painted = () =>
+      canvas.evaluate((c: HTMLCanvasElement) => {
+        const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+        let lit = 0;
+        for (let i = 3; i < data.length; i += 16) if (data[i] > 0) lit++;
+        return lit;
+      });
+    await expect.poll(painted).toBeGreaterThan(500);
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.5); // wave of deliveries
+    await page.getByRole("button", { name: "Generate a new network picture" }).click();
+    await expect.poll(painted).toBeGreaterThan(500);
+    await expect(page.getByText("Stock, deliveries and payments in one place.")).toBeVisible();
+    if (process.env.E2E_SCREENSHOTS) await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/login-desktop.png` });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByLabel("Email")).toBeInViewport();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await expect.poll(painted).toBeGreaterThan(200);
+    if (process.env.E2E_SCREENSHOTS) await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/login-phone.png` });
+  });
+});
+
 test.describe("login form", () => {
   test("validates required fields", async ({ page }) => {
     await page.goto("/login");
