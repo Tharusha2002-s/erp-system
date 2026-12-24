@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   checks:
-    name: Lint, types, unit tests, build
+    # Check name "CI": the master ruleset requires a status check with this exact name.
+    name: CI
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
