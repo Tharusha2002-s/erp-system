@@ -263,6 +263,8 @@ export async function getPurchaseForReceiving(id: string) {
           receivedQuantity: true,
           closedQuantity: true,
           unitCost: true,
+          recommendedUnitPrice: true,
+          recommendedRetailPrice: true,
           productNameEnSnapshot: true,
           productNameSiSnapshot: true,
           skuSnapshot: true,
@@ -296,6 +298,8 @@ export async function getPurchaseForReceiving(id: string) {
       closed: l.closedQuantity.toString(),
       remaining: l.quantity.minus(l.receivedQuantity).minus(l.closedQuantity).toString(),
       unitCost: l.unitCost.toString(),
+      sellingPrice: l.recommendedUnitPrice.toFixed(2),
+      retailPrice: l.recommendedRetailPrice ? l.recommendedRetailPrice.toFixed(2) : null,
     })),
   };
 }

@@ -179,7 +179,14 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatUnitPrice(line.unitCost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUnitPrice(line.recommendedUnitPrice)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatUnitPrice(line.recommendedUnitPrice)}
+                      {line.recommendedRetailPrice && (
+                        <span className="block text-xs text-muted-foreground" data-testid="purchase-line-retail">
+                          shop retail {formatUnitPrice(line.recommendedRetailPrice)}
+                        </span>
+                      )}
+                    </TableCell>
                     <TableCell className="pr-4 text-right font-medium tabular-nums">{money(line.lineTotal)}</TableCell>
                   </TableRow>
                 ))}

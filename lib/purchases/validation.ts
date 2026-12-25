@@ -14,13 +14,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const PAYMENT_METHODS = ["CASH", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];
 
-export type LineInput = { productId: string; quantity: string; unitCost: string; recommendedUnitPrice: string };
+export type LineInput = { productId: string; quantity: string; unitCost: string; recommendedUnitPrice: string; recommendedRetailPrice: string };
 
 export type ValidLine = {
   productId: string;
   quantity: string; // 3 dp
   unitCost: string; // 4 dp
   recommendedUnitPrice: string; // 2 dp
+  recommendedRetailPrice: string | null; // 2 dp; null = not entered
   lineTotal: string; // 2 dp
 };
 
@@ -46,7 +47,13 @@ function parseLines(raw: string): LineInput[] | null {
     return parsed.map((item) => {
       const line = (item ?? {}) as Record<string, unknown>;
       const str = (key: string) => (typeof line[key] === "string" ? (line[key] as string).trim() : "");
-      return { productId: str("productId"), quantity: str("quantity"), unitCost: str("unitCost"), recommendedUnitPrice: str("recommendedUnitPrice") };
+      return {
+        productId: str("productId"),
+        quantity: str("quantity"),
+        unitCost: str("unitCost"),
+        recommendedUnitPrice: str("recommendedUnitPrice"),
+        recommendedRetailPrice: str("recommendedRetailPrice"),
+      };
     });
   } catch {
     return null;
@@ -118,7 +125,10 @@ export function validatePurchase(
       const recommended = parseFixed(line.recommendedUnitPrice, 2, 12);
       if (!recommended) fail(key("recommendedUnitPrice"), "Enter a selling price of 0 or more (up to 2 decimals).");
 
-      if (quantity && quantity.units > 0n && unitCost && recommended) {
+      const retail = retailPriceOf(line.recommendedRetailPrice, recommended ? fmt(recommended) : null);
+      if (!retail.ok) fail(key("recommendedRetailPrice"), retail.error);
+
+      if (quantity && quantity.units > 0n && unitCost && recommended && retail.ok) {
         const amount = lineTotal(quantity, unitCost);
         if (compare(amount, MAX_MONEY) > 0) {
           fail(key("quantity"), "This line total is too large.");
@@ -130,6 +140,7 @@ export function validatePurchase(
           quantity: fmt(quantity),
           unitCost: fmt(unitCost),
           recommendedUnitPrice: fmt(recommended),
+          recommendedRetailPrice: retail.value,
           lineTotal: fmt(amount),
         });
       }
@@ -149,6 +160,24 @@ export function validatePurchase(
       total: fmt(total),
     },
   };
+}
+
+/**
+ * The shop retail price suggested for a batch (purchase line or batch price
+ * edit). Optional: empty means "not set" (null). When set: 0 or more, up to 2
+ * decimals, and not below our selling price when one is set (the shop would
+ * sell at a loss). Deliveries may still go below it, with a warning.
+ */
+export function retailPriceOf(raw: string, sellingPrice: string | null): { ok: true; value: string | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  const retail = parseFixed(trimmed, 2, 12);
+  if (!retail) return { ok: false, error: "Enter a shop retail price of 0 or more (up to 2 decimals), or leave it empty." };
+  const selling = sellingPrice ? parseFixed(sellingPrice, 2, 12) : null;
+  if (selling && selling.units > 0n && compare(retail, selling) < 0) {
+    return { ok: false, error: `The shop retail price can't be below your selling price (${fmt(selling)}).` };
+  }
+  return { ok: true, value: fmt(retail) };
 }
 
 /** "Amount paid now" when placing the order (SRS 7.2 step 7). */

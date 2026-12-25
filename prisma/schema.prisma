@@ -471,20 +471,22 @@ model Purchase {
 
 /// One purchase line = exactly one stock batch (FR-PUR-05).
 model PurchaseLine {
-  id                    String  @id @default(uuid(7)) @db.Uuid
-  purchaseId            String  @map("purchase_id") @db.Uuid
-  lineNo                Int     @map("line_no")
-  productId             String  @map("product_id") @db.Uuid
-  quantity              Decimal @db.Decimal(14, 3) /// ordered quantity
-  receivedQuantity      Decimal @default(0) @map("received_quantity") @db.Decimal(14, 3) /// physically received via confirmed GRNs
-  closedQuantity        Decimal @default(0) @map("closed_quantity") @db.Decimal(14, 3) /// shortfall closed as "will not be delivered" (CHECK received + closed <= quantity)
-  unitCost              Decimal @map("unit_cost") @db.Decimal(14, 4) /// batch buying price
-  recommendedUnitPrice  Decimal @map("recommended_unit_price") @db.Decimal(14, 2)
-  lineTotal             Decimal @map("line_total") @db.Decimal(14, 2) /// round(quantity x unit_cost, 2)
-  productNameEnSnapshot String  @map("product_name_en_snapshot")
-  productNameSiSnapshot String? @map("product_name_si_snapshot")
-  skuSnapshot           String? @map("sku_snapshot")
-  unitNameSnapshot      String  @map("unit_name_snapshot")
+  id                     String   @id @default(uuid(7)) @db.Uuid
+  purchaseId             String   @map("purchase_id") @db.Uuid
+  lineNo                 Int      @map("line_no")
+  productId              String   @map("product_id") @db.Uuid
+  quantity               Decimal  @db.Decimal(14, 3) /// ordered quantity
+  receivedQuantity       Decimal  @default(0) @map("received_quantity") @db.Decimal(14, 3) /// physically received via confirmed GRNs
+  closedQuantity         Decimal  @default(0) @map("closed_quantity") @db.Decimal(14, 3) /// shortfall closed as "will not be delivered" (CHECK received + closed <= quantity)
+  unitCost               Decimal  @map("unit_cost") @db.Decimal(14, 4) /// batch buying price
+  recommendedUnitPrice   Decimal  @map("recommended_unit_price") @db.Decimal(14, 2)
+  /// Shop retail price suggested for this batch (default on deliveries); null on lines saved before it existed
+  recommendedRetailPrice Decimal? @map("recommended_retail_price") @db.Decimal(14, 2)
+  lineTotal              Decimal  @map("line_total") @db.Decimal(14, 2) /// round(quantity x unit_cost, 2)
+  productNameEnSnapshot  String   @map("product_name_en_snapshot")
+  productNameSiSnapshot  String?  @map("product_name_si_snapshot")
+  skuSnapshot            String?  @map("sku_snapshot")
+  unitNameSnapshot       String   @map("unit_name_snapshot")
 
   purchase Purchase    @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
   product  Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -501,19 +503,21 @@ model PurchaseLine {
 /// remaining_quantity is decremented with an atomic conditional UPDATE
 /// (WHERE remaining_quantity >= :qty) and CHECKed >= 0.
 model StockBatch {
-  id                   String      @id @default(uuid(7)) @db.Uuid
-  batchNumber          String      @unique @map("batch_number")
-  purchaseLineId       String      @unique @map("purchase_line_id") @db.Uuid
-  productId            String      @map("product_id") @db.Uuid
-  supplierId           String      @map("supplier_id") @db.Uuid
-  unitCost             Decimal     @map("unit_cost") @db.Decimal(14, 4)
-  recommendedUnitPrice Decimal     @map("recommended_unit_price") @db.Decimal(14, 2)
-  initialQuantity      Decimal     @default(0) @map("initial_quantity") @db.Decimal(14, 3)
-  remainingQuantity    Decimal     @default(0) @map("remaining_quantity") @db.Decimal(14, 3)
-  status               BatchStatus @default(PENDING_RECEIPT)
-  firstReceivedAt      DateTime?   @map("first_received_at") @db.Timestamptz(6)
-  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                     String      @id @default(uuid(7)) @db.Uuid
+  batchNumber            String      @unique @map("batch_number")
+  purchaseLineId         String      @unique @map("purchase_line_id") @db.Uuid
+  productId              String      @map("product_id") @db.Uuid
+  supplierId             String      @map("supplier_id") @db.Uuid
+  unitCost               Decimal     @map("unit_cost") @db.Decimal(14, 4)
+  recommendedUnitPrice   Decimal     @map("recommended_unit_price") @db.Decimal(14, 2)
+  /// Shop retail price for deliveries from this batch (default, editable for future deliveries); null on older batches
+  recommendedRetailPrice Decimal?    @map("recommended_retail_price") @db.Decimal(14, 2)
+  initialQuantity        Decimal     @default(0) @map("initial_quantity") @db.Decimal(14, 3)
+  remainingQuantity      Decimal     @default(0) @map("remaining_quantity") @db.Decimal(14, 3)
+  status                 BatchStatus @default(PENDING_RECEIPT)
+  firstReceivedAt        DateTime?   @map("first_received_at") @db.Timestamptz(6)
+  createdAt              DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   purchaseLine     PurchaseLine      @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
   product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)

@@ -159,7 +159,15 @@ function GrnFormInner({
                       )}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {[line.sku, line.batchNumber ? `batch ${line.batchNumber}` : null, `buying price Rs. ${formatUnitPrice(line.unitCost)}`].filter(Boolean).join(" · ")}
+                      {[
+                        line.sku,
+                        line.batchNumber ? `batch ${line.batchNumber}` : null,
+                        `buying price Rs. ${formatUnitPrice(line.unitCost)}`,
+                        Number(line.sellingPrice) > 0 ? `selling Rs. ${formatUnitPrice(line.sellingPrice)}` : null,
+                        line.retailPrice ? `shop retail Rs. ${formatUnitPrice(line.retailPrice)}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </div>
                   <dl className="grid grid-cols-3 gap-x-4 text-right text-xs" data-testid="grn-line-quantities">

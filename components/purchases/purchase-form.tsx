@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { type Fixed, add, compare, lineTotal, parseFixed, sum, zero } from "@/lib/fixed-decimal";
+import { type Fixed, add, compare, lineTotal, parseFixed, subtract, sum, toPlainString as plainOf, zero } from "@/lib/fixed-decimal";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import type { ProductOption, PurchaseFormState } from "@/lib/purchases/actions";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
@@ -26,7 +26,7 @@ export type PurchaseFormInitial = {
   supplierInvoiceRef: string;
   notes: string;
   paid: string;
-  lines: { product: ProductOption; quantity: string; unitCost: string; recommendedUnitPrice: string }[];
+  lines: { product: ProductOption; quantity: string; unitCost: string; recommendedUnitPrice: string; recommendedRetailPrice: string }[];
 };
 
 type Line = PurchaseFormInitial["lines"][number] & { key: string };
@@ -84,6 +84,7 @@ function PurchaseFormInner({
         quantity: "",
         unitCost: product.lastUnitCost ?? "",
         recommendedUnitPrice: product.lastRecommendedPrice ?? "",
+        recommendedRetailPrice: product.lastRetailPrice ?? "",
       },
     ]);
 
@@ -92,10 +93,14 @@ function PurchaseFormInner({
     const quantity = parseFixed(line.quantity, 3, 11);
     const cost = parseFixed(line.unitCost, 4, 10);
     const recommended = parseFixed(line.recommendedUnitPrice, 2, 12);
+    const retail = parseFixed(line.recommendedRetailPrice, 2, 12);
     return {
       quantity,
       total: quantity && cost ? lineTotal(quantity, cost) : null,
       belowCost: Boolean(cost && recommended && compare(recommended, cost) < 0),
+      // The shop's estimated margin per unit at these prices (retail - our selling price).
+      shopMargin: recommended && retail && recommended.units > 0n && compare(retail, recommended) >= 0 ? subtract(retail, recommended) : null,
+      retailBelowSelling: Boolean(recommended && retail && recommended.units > 0n && compare(retail, recommended) < 0),
     };
   });
   const subtotal = sum(computed.map((c) => c.total ?? zero(2)), 2);
@@ -103,7 +108,13 @@ function PurchaseFormInner({
   const incomplete = computed.some((c) => !c.total);
   const paid = parseFixed(amountPaid || "0", 2, 12);
   const linesPayload = JSON.stringify(
-    lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, unitCost: l.unitCost, recommendedUnitPrice: l.recommendedUnitPrice })),
+    lines.map((l) => ({
+      productId: l.product.id,
+      quantity: l.quantity,
+      unitCost: l.unitCost,
+      recommendedUnitPrice: l.recommendedUnitPrice,
+      recommendedRetailPrice: l.recommendedRetailPrice,
+    })),
   );
   const showPayment = mode !== "edit-ordered";
 
@@ -146,7 +157,8 @@ function PurchaseFormInner({
           </h2>
           <p className="text-sm text-muted-foreground">
             Enter the <strong className="font-medium text-foreground">net</strong> buying price per unit (after any supplier discount): it becomes the batch cost used
-            for stock value and profit. Each line becomes its own stock batch when the order is placed.
+            for stock value and profit. Each line becomes its own stock batch when the order is placed. The selling price and the shop retail price are what
+            deliveries from that batch start with (you can still change them on a delivery).
           </p>
         </div>
 
@@ -191,7 +203,7 @@ function PurchaseFormInner({
                     </Button>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5">
                     <LineInput
                       id={id("quantity")}
                       label={`Quantity (${line.product.unit})`}
@@ -215,6 +227,16 @@ function PurchaseFormInner({
                       error={lineErr("recommendedUnitPrice")}
                       hint={calc.belowCost ? "Below the buying price" : undefined}
                       onChange={(value) => update(line.key, { recommendedUnitPrice: value })}
+                    />
+                    <LineInput
+                      id={id("retail")}
+                      label="Shop retail price"
+                      value={line.recommendedRetailPrice}
+                      error={lineErr("recommendedRetailPrice")}
+                      hint={
+                        calc.retailBelowSelling ? "Below your selling price" : calc.shopMargin ? `Shop margin Rs. ${formatUnitPrice(plainOf(calc.shopMargin))} / unit` : "Optional"
+                      }
+                      onChange={(value) => update(line.key, { recommendedRetailPrice: value })}
                     />
                     <div className="flex flex-col gap-2">
                       <span className="text-sm font-medium">Line total</span>

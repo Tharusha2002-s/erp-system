@@ -119,7 +119,7 @@ test.beforeAll(async () => {
       const total = Array.from({ length: n }, (_, i) => 100 + i).reduce((a, v) => a + v, 0); // line i costs the shop 100 + i
       ids[`long${n}`] = await one(
         "INSERT INTO deliveries (id, invoice_number, shop_id, delivery_date, shop_name_snapshot, shop_owner_name_snapshot, shop_phone_snapshot, shop_address_snapshot, total_amount, shop_potential_profit, cogs_amount, created_by_id, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, 'Dilani Stores', 'Dilani Perera', '076 555 1234', '45 Temple Road, Galle', $4, $5, $6, $7, now()) RETURNING id",
-        [`INV-RCP-L${String(n).padStart(2, "0")}`, ids.shop, TODAY, total, 20 * n, 80 * n, owner],
+        [`INV-RCPL-${String(n).padStart(2, "0")}`, ids.shop, TODAY, total, 20 * n, 80 * n, owner],
       );
       // One statement per invoice (fast on a slow link). One batch per line (an invoice takes each batch
       // once): bought 1, delivered 1, remaining 0. A different price per line -> one receipt row each;
@@ -131,7 +131,7 @@ test.beforeAll(async () => {
            RETURNING id, line_no
          ), b AS (
            INSERT INTO stock_batches (id, batch_number, purchase_line_id, product_id, supplier_id, unit_cost, recommended_unit_price, initial_quantity, remaining_quantity, status, first_received_at, updated_at)
-           SELECT gen_random_uuid(), 'B-RCP-L' || lpad(pl.line_no::text, 3, '0'), pl.id, $3, $5, 80, 0, 1, 0, 'ACTIVE', now(), now() FROM pl
+           SELECT gen_random_uuid(), 'B-RCPL-' || lpad(pl.line_no::text, 3, '0'), pl.id, $3, $5, 80, 0, 1, 0, 'ACTIVE', now(), now() FROM pl
            RETURNING id, purchase_line_id
          )
          INSERT INTO delivery_lines (id, delivery_id, line_no, product_id, batch_id, quantity, product_name_en_snapshot, product_name_si_snapshot, invoice_display_name_snapshot, unit_name_snapshot, unit_cost_snapshot, recommended_unit_price_snapshot, distributor_unit_price, shop_retail_unit_price, line_total, line_cost, shop_potential_profit)
@@ -450,7 +450,7 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
       await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you!");
       // No internal figures in the page.
       const html = await (await page.request.get(`/deliveries/${ids[`long${n}`]}/receipt`)).text();
-      for (const secret of ["B-RCP-L", "80.0000", "PUR-RCP", "cogs", "unitCost", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
+      for (const secret of ["B-RCPL-", "80.0000", "PUR-RCP", "cogs", "unitCost", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
 
       // The printer image (same drawing the RawBT job uses), from the downloaded receipt.
       const toolbar = page.getByTestId("receipt-toolbar");

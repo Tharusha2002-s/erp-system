@@ -9,7 +9,7 @@ import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/que
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
-import { type CustomerLine, deliveryVoidBlock } from "./rules";
+import { type CustomerLine, deliveryVoidBlock, priceDefaults } from "./rules";
 
 /**
  * Delivery / invoice queries. Every export verifies the session.
@@ -300,9 +300,33 @@ export async function searchProductsForDelivery(q: string): Promise<DeliveryProd
   }));
 }
 
+/** A batch on the delivery form, with the prices a line from it starts with (lib/deliveries/rules.ts priceDefaults). */
+export type DeliveryBatch = SelectableBatch & { defaults: ReturnType<typeof priceDefaults> };
+
+/**
+ * Batches with stock for one product, each with its default selling and
+ * retail price: the batch's own, else the product's last delivery (posted).
+ */
+export async function listDeliveryBatches(productId: string): Promise<DeliveryBatch[]> {
+  await verifySession();
+  const batches = await listSelectableBatches(productId, "available");
+  if (batches.length === 0) return [];
+  const last = await prisma.deliveryLine.findFirst({
+    where: { productId, delivery: { status: "POSTED" } },
+    orderBy: [{ delivery: { deliveryDate: "desc" } }, { delivery: { createdAt: "desc" } }, { lineNo: "desc" }],
+    select: { distributorUnitPrice: true, shopRetailUnitPrice: true },
+  });
+  const lastPrices = last ? { distributorPrice: last.distributorUnitPrice.toFixed(2), retailPrice: last.shopRetailUnitPrice.toFixed(2) } : null;
+  return batches.map((b) => ({ ...b, defaults: priceDefaults(b, lastPrices) }));
+}
+
 export type DeliveryFormPrefill = {
   shop: DeliveryShopOption | null;
-  products: { product: DeliveryProductOption; batches: SelectableBatch[]; allocations: { batchId: string; quantity: string; distributorPrice: string; retailPrice: string }[] }[];
+  products: {
+    product: DeliveryProductOption;
+    batches: DeliveryBatch[];
+    allocations: { batchId: string; quantity: string; distributorPrice: string; retailPrice: string; saveAsBatchPrices: boolean }[];
+  }[];
   invoiceNote: string;
   fromNumber: string | null;
 };
@@ -339,14 +363,23 @@ export async function getDeliveryFormContext(input: { shopId: string; fromId: st
       for (const productId of productIds) {
         const product = options.get(productId);
         if (!product) continue; // inactive or out of stock now
-        const batches = await listSelectableBatches(productId, "available");
+        const batches = await listDeliveryBatches(productId);
         const allocations = from.lines
           .filter((l) => l.productId === productId)
           .flatMap((l) => {
             const batch = batches.find((b) => b.id === l.batchId);
             if (!batch) return [];
             const quantity = Prisma.Decimal.min(l.quantity, new Prisma.Decimal(batch.available));
-            return [{ batchId: l.batchId, quantity: quantity.toString(), distributorPrice: l.distributorUnitPrice.toFixed(2), retailPrice: l.shopRetailUnitPrice.toFixed(2) }];
+            // A correction keeps the voided invoice's own prices.
+            return [
+              {
+                batchId: l.batchId,
+                quantity: quantity.toString(),
+                distributorPrice: l.distributorUnitPrice.toFixed(2),
+                retailPrice: l.shopRetailUnitPrice.toFixed(2),
+                saveAsBatchPrices: false,
+              },
+            ];
           });
         prefill.products.push({ product, batches, allocations });
       }

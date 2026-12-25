@@ -101,6 +101,38 @@ export function priceWarnings(input: { distributorPrice: string; retailPrice: st
   return warnings;
 }
 
+// ------------------------------------------------------- default prices ---
+
+export type PriceSource = "batch" | "last-delivery";
+export type PriceDefault = { price: string; from: PriceSource } | null;
+
+/**
+ * The prices a delivery line starts with when the owner ticks a batch (both
+ * stay editable):
+ *  - our selling price: the batch's selling price; if it has none (0), the
+ *    selling price on the product's last delivery;
+ *  - shop retail price: the batch's retail price (entered on the purchase or
+ *    saved later); for batches that predate it (null), the retail price on
+ *    the product's last delivery.
+ * Nothing found -> null (the owner types it). Never invented.
+ */
+export function priceDefaults(
+  batch: { recommendedPrice: string; retailPrice: string | null },
+  lastDelivery: { distributorPrice: string; retailPrice: string } | null,
+): { selling: PriceDefault; retail: PriceDefault } {
+  const positive = (value: string | null | undefined) => {
+    const fixed = value ? parseFixed(value, 2, 12) : null;
+    return fixed && fixed.units > 0n ? toPlainString(fixed) : null;
+  };
+  const pick = (own: string | null, fallback: string | null | undefined): PriceDefault => {
+    const mine = positive(own);
+    if (mine) return { price: mine, from: "batch" };
+    const last = positive(fallback);
+    return last ? { price: last, from: "last-delivery" } : null;
+  };
+  return { selling: pick(batch.recommendedPrice, lastDelivery?.distributorPrice), retail: pick(batch.retailPrice, lastDelivery?.retailPrice) };
+}
+
 // ------------------------------------------------- customer-facing invoice ---
 
 /** A delivery line as the SHOP may see it: no batch, no cost, no profit. */
