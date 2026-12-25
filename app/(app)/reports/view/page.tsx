@@ -98,7 +98,7 @@ async function Viewer({ searchParams }: { searchParams: PageProps<"/reports/view
             {"needs" in result && result.needs === "shop" ? "Choose a shop to see its account statement." : "Choose a supplier to see its account statement."}
           </p>
         ) : (
-          <article className="rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]" data-testid="finance-report">
+          <article className="paper rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]" data-testid="finance-report">
             <DocumentPageStyle landscape={prefersLandscape(table)} />
             <LetterheadBlock letterhead={letterhead} />
             <DocumentTitle title={def.label} subtitle={def.description} badge={def.internal ? "Internal report: shows costs and profit" : undefined} testId="report-title" />

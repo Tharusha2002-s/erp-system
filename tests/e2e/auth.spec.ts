@@ -244,6 +244,81 @@ test.describe("change password", () => {
   });
 });
 
+test.describe("appearance (dark mode)", () => {
+  const background = (page: import("@playwright/test").Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const isDarkColor = (color: string) => {
+    // lab / lch (L 0-100), oklab / oklch (L 0-1 or %), or rgb(r, g, b): dark when lightness is low.
+    const lightness = /^(ok)?(lab|lch)\(\s*([\d.]+)(%?)/.exec(color);
+    if (lightness) {
+      const value = Number(lightness[3]);
+      return (lightness[1] && !lightness[4] ? value * 100 : value) < 50;
+    }
+    const [r, g, b] = (color.match(/[\d.]+/g) ?? []).map(Number);
+    if ([r, g, b].some((n) => Number.isNaN(n))) throw new Error(`Unknown colour format: ${color}`);
+    return (r + g + b) / 3 < 128;
+  };
+
+  test("the owner switches to dark mode; it is remembered, applied before paint, and never printed", async ({ page }) => {
+    await login(page);
+    expect(isDarkColor(await background(page))).toBe(false); // light by default
+    const mutedVar = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--muted-foreground").trim());
+    const lightMuted = await mutedVar();
+
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitemradio", { name: "Dark" }).click();
+    await expect(page.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(isDarkColor(await background(page))).toBe(true);
+    expect(await mutedVar()).not.toBe(lightMuted);
+
+    // Remembered, and already dark when the page is first parsed (no white flash).
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => ((window as unknown as { darkAtLoad: boolean }).darkAtLoad = document.documentElement.classList.contains("dark"))));
+    await page.reload();
+    expect(await page.evaluate(() => (window as unknown as { darkAtLoad: boolean }).darkAtLoad)).toBe(true);
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    if (process.env.E2E_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dark-dashboard.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/deliveries");
+      await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dark-phone-deliveries.png` });
+      await page.getByRole("button", { name: "Account menu" }).click();
+      await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dark-phone-menu.png` });
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+
+    // Paper documents stay black on white, and printing always uses the light colours.
+    await page.goto("/reports/view?report=profit-loss");
+    const paper = page.getByTestId("finance-report");
+    await expect(paper).toBeVisible();
+    if (process.env.E2E_SCREENSHOTS) await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dark-report.png` });
+    expect(isDarkColor(await paper.evaluate((el) => getComputedStyle(el).backgroundColor))).toBe(false);
+    expect(await paper.evaluate((el) => getComputedStyle(el).getPropertyValue("--muted-foreground").trim())).toBe(lightMuted); // the light colours inside the paper
+    await page.emulateMedia({ media: "print" });
+    expect(isDarkColor(await background(page))).toBe(false);
+    expect(isDarkColor(await page.evaluate(() => getComputedStyle(document.body).color))).toBe(true); // dark text on paper
+    await page.emulateMedia({ media: "screen" });
+
+    // System follows the device, live.
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitemradio", { name: "System" }).click();
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+
+    // Back to light.
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitemradio", { name: "Light" }).click();
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    expect(await page.evaluate(() => localStorage.getItem("theme"))).toBe("light");
+  });
+});
+
 test.describe("rate limiting", () => {
   test("blocks an email after 5 failed attempts", async ({ page }) => {
     const target = "brute-force@e2e.test";

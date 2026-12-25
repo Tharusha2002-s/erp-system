@@ -20,7 +20,7 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
 
   return (
     <article
-      className="invoice-document mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
+      className="invoice-document paper mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
       data-testid="invoice-document"
     >
       <DocumentPageStyle footer={`Sales invoice ${invoice.number} | ${invoice.business.name}`} />

@@ -2,6 +2,8 @@ import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Noto_Sans_Sinhala } from "next/font/google";
 import { NativeApp } from "@/components/native/native-app";
+import { ThemeSync } from "@/components/theme/theme-sync";
+import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -37,12 +39,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${notoSinhala.variable} h-full antialiased`}
-    >
+    // The theme script sets class="dark" before hydration; that difference is expected.
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${notoSinhala.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        {/* Light / dark before the first paint, so a dark page never flashes white. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-full bg-background text-foreground">
         {children}
+        <ThemeSync />
         {/* Android app only: splash, back button, unsaved-form warning. It reads the
             path, so it streams in after the prerendered page (renders nothing). */}
         <Suspense fallback={null}>
