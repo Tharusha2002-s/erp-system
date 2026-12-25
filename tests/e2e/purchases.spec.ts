@@ -34,7 +34,7 @@ function line(page: Page, product: string) {
     item,
     quantity: item.getByLabel(/^Quantity/),
     cost: item.getByLabel("Buying price / unit"),
-    recommended: item.getByLabel("Recommended selling price"),
+    retail: item.getByLabel("Shop retail price"),
     total: item.getByTestId("line-total"),
   };
 }
@@ -72,7 +72,7 @@ test.describe("purchase lifecycle", () => {
     const soap = line(page, "Soap");
     await expect(soap.cost).toHaveValue("208.3333");
     await soap.quantity.fill("24");
-    await soap.recommended.fill("230");
+    await soap.retail.fill("230");
     await expect(soap.total).toHaveText("Rs. 5,000.00"); // 24 x 208.3333 = 4,999.9992
 
     // Sinhala search
@@ -80,7 +80,7 @@ test.describe("purchase lifecycle", () => {
     const rice = line(page, "Rice");
     await rice.quantity.fill("1.25");
     await rice.cost.fill("480");
-    await rice.recommended.fill("520.50");
+    await rice.retail.fill("520.50");
     await expect(rice.total).toHaveText("Rs. 600.00");
     await expect(v(page.getByTestId("grand-total"))).toHaveText("Rs. 5,600.00");
 
@@ -118,15 +118,15 @@ test.describe("purchase lifecycle", () => {
     const biscuit = line(page, "Biscuit");
     await biscuit.quantity.fill("0");
     await biscuit.cost.fill("-5");
-    await biscuit.recommended.fill("abc");
+    await biscuit.retail.fill("abc");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(v(page.getByText("Quantity must be more than 0."))).toBeVisible();
     await expect(v(page.getByText("Enter a buying price of 0 or more (up to 4 decimals)."))).toBeVisible();
-    await expect(v(page.getByText("Enter a selling price of 0 or more (up to 2 decimals)."))).toBeVisible();
+    await expect(v(page.getByText("Enter a shop retail price of 0 or more (up to 2 decimals), or leave it empty."))).toBeVisible();
 
     await biscuit.quantity.fill("1.5"); // Piece: whole numbers only
     await biscuit.cost.fill("40");
-    await biscuit.recommended.fill("55");
+    await biscuit.retail.fill("55");
     await v(page.getByLabel("Amount paid now")).fill("100");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(v(page.getByText("This unit only allows whole numbers."))).toBeVisible();
@@ -147,7 +147,7 @@ test.describe("purchase lifecycle", () => {
     const biscuit = line(page, "Biscuit");
     await biscuit.quantity.fill("10");
     await biscuit.cost.fill("45.5");
-    await biscuit.recommended.fill("60");
+    await biscuit.retail.fill("60");
     await expect(v(page.getByTestId("grand-total"))).toHaveText("Rs. 5,455.00");
     await page.getByRole("button", { name: "Save draft" }).click();
     await expect(toast(page, "Purchase saved.")).toBeVisible();
@@ -299,7 +299,7 @@ test.describe("free-issue goods", () => {
     const biscuit = line(page, "Biscuit");
     await biscuit.quantity.fill("6");
     await biscuit.cost.fill("0");
-    await biscuit.recommended.fill("60");
+    await biscuit.retail.fill("60");
     await expect(v(page.getByTestId("grand-total"))).toHaveText("Rs. 0.00");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();
@@ -385,7 +385,7 @@ test.describe("references and integration", () => {
       const biscuit = line(page, "Biscuit");
       await biscuit.quantity.fill("1");
       await biscuit.cost.fill("40");
-      await biscuit.recommended.fill("50");
+      await biscuit.retail.fill("50");
       return { page, context };
     };
     const [a, b] = await Promise.all([draft(browser), draft(browser)]);
@@ -460,7 +460,7 @@ test.describe("visual review", () => {
     await v(page.getByRole("combobox", { name: "Supplier", exact: true })).selectOption({ label: "Lanka Wholesale" });
     await addProduct(page, "Soap", /^Soap/);
     await line(page, "Soap").quantity.fill("24");
-    await line(page, "Soap").recommended.fill("200");
+    await line(page, "Soap").retail.fill("200");
     await addProduct(page, "Rice", /^Rice/);
     await line(page, "Rice").quantity.fill("12.5");
     await shot("purchase-new");

@@ -363,7 +363,7 @@ test("the Android app, end to end", async () => {
       .filter({ hasText: /\d+\. App Rice/ });
     await line.getByLabel(/^Quantity/).fill("50");
     await line.getByLabel("Buying price / unit").fill("200");
-    await line.getByLabel("Recommended selling price").fill("260");
+    await line.getByLabel("Shop retail price").fill("300");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(page).toHaveURL(/\/purchases\/[0-9a-f-]{36}/);
     ids.purchase = page.url().match(/purchases\/([0-9a-f-]{36})/)![1];

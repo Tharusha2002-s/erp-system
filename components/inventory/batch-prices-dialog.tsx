@@ -10,16 +10,15 @@ import { useFieldIds } from "@/components/forms/fresh-on-navigate";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { setBatchPrices } from "@/lib/inventory/actions";
+import { setBatchRetailPrice } from "@/lib/inventory/actions";
 
 /**
- * Changes the prices future deliveries from one batch start with (our selling
- * price, shop retail price). The buying price is never editable, and invoices
- * already issued keep their own prices. The server validates and audits it.
+ * Changes the shop retail price future deliveries from one batch start with.
+ * The buying price is never editable, and invoices already issued keep their
+ * own prices. The server validates and audits it.
  */
-export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit }: { batchId: string; batchNumber: string; selling: string; retail: string | null; unit: string }) {
+export function BatchPricesDialog({ batchId, batchNumber, retail, unit }: { batchId: string; batchNumber: string; retail: string | null; unit: string }) {
   const [open, setOpen] = useState(false);
-  const [sellingValue, setSelling] = useState(selling);
   const [retailValue, setRetail] = useState(retail ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -29,7 +28,7 @@ export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit 
   const save = () =>
     startTransition(async () => {
       setError(null);
-      const result = await setBatchPrices(batchId, sellingValue, retailValue);
+      const result = await setBatchRetailPrice(batchId, retailValue);
       if (result.ok) {
         toast.success(result.message);
         setOpen(false);
@@ -45,7 +44,6 @@ export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit 
       onOpenChange={(next) => {
         if (pending) return;
         if (next) {
-          setSelling(Number(selling) > 0 ? Number(selling).toFixed(2) : "");
           setRetail(retail ?? "");
           setError(null);
         }
@@ -55,7 +53,7 @@ export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit 
       <DialogTrigger asChild>
         <Button variant="outline" className="h-9 px-3">
           <Tags aria-hidden />
-          Edit selling prices
+          Edit shop retail price
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
@@ -67,17 +65,14 @@ export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit 
           className="flex flex-col gap-4"
         >
           <DialogHeader>
-            <DialogTitle>Prices for batch {batchNumber}</DialogTitle>
+            <DialogTitle>Shop retail price for batch {batchNumber}</DialogTitle>
             <DialogDescription>
-              Future deliveries from this batch start with these prices (you can still change them on a delivery). Invoices already issued keep their own prices. The
-              buying price can&apos;t be changed.
+              Future deliveries from this batch start with this price (you can still change it on a delivery). Invoices already issued keep their own prices. The buying price
+              can&apos;t be changed.
             </DialogDescription>
           </DialogHeader>
           <FormAlert error={error ?? undefined} />
-          <Field id={fid("selling")} label={`Your selling price / ${unit}`} required>
-            <Input id={fid("selling")} inputMode="decimal" value={sellingValue} onChange={(event) => setSelling(event.target.value)} autoComplete="off" maxLength={16} />
-          </Field>
-          <Field id={fid("retail")} label={`Shop retail price / ${unit}`} hint="Not below your selling price. Leave empty if there is none.">
+          <Field id={fid("retail")} label={`Shop retail price / ${unit}`} hint="Leave empty if there is none.">
             <Input
               id={fid("retail")}
               inputMode="decimal"
@@ -94,7 +89,7 @@ export function BatchPricesDialog({ batchId, batchNumber, selling, retail, unit 
             </Button>
             <Button type="submit" disabled={pending}>
               {pending && <Loader2 className="animate-spin" aria-hidden />}
-              Save prices
+              Save price
             </Button>
           </DialogFooter>
         </form>

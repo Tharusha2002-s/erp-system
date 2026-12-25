@@ -54,7 +54,7 @@ async function BatchDetail({ params }: { params: PageProps<"/inventory/batches/[
         }
         actions={
           <div className="flex flex-wrap gap-2">
-            {batch.state !== "VOIDED" && <BatchPricesDialog batchId={batch.id} batchNumber={batch.number} selling={batch.recommendedPrice} retail={batch.retailPrice} unit={unit} />}
+            {batch.state !== "VOIDED" && <BatchPricesDialog batchId={batch.id} batchNumber={batch.number} retail={batch.retailPrice} unit={unit} />}
             {adjustable && (
               <Button asChild className="h-9 px-3">
                 <Link href={`/inventory/adjustments/new?product=${batch.product.id}&batch=${batch.id}`}>
@@ -132,7 +132,7 @@ async function BatchDetail({ params }: { params: PageProps<"/inventory/batches/[
             <CardTitle>
               <h2>Quantities and cost</h2>
             </CardTitle>
-            <CardDescription>Buying price is owner-only. Selling and shop retail prices are what deliveries from this batch start with.</CardDescription>
+            <CardDescription>Buying price is owner-only. The shop retail price is what deliveries from this batch start with.</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="flex flex-col gap-2.5 text-sm" data-testid="batch-figures">
@@ -143,7 +143,6 @@ async function BatchDetail({ params }: { params: PageProps<"/inventory/batches/[
                   ["accepted", "Accepted into stock", <Qty key="a" value={batch.initial} unit={unit} />],
                   ["remaining", "Remaining", <Qty key="m" value={batch.remaining} unit={unit} className="font-semibold" />],
                   ["cost", "Buying price", <span key="c" className="tabular-nums">{formatUnitPrice(batch.unitCost)} / {unit}</span>],
-                  ["recommended", "Selling price", <span key="p" className="tabular-nums">{formatUnitPrice(batch.recommendedPrice)} / {unit}</span>],
                   [
                     "retail",
                     "Shop retail price",

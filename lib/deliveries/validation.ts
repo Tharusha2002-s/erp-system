@@ -1,5 +1,5 @@
 import { compare, parseFixed, toPlainString as fmt } from "@/lib/fixed-decimal";
-import { PAYMENT_METHODS, type PaymentMethodValue, retailPriceOf } from "@/lib/purchases/validation";
+import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/validation";
 import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
 import { isCalendarDay } from "@/lib/time";
 
@@ -14,7 +14,7 @@ export const MAX_LINES = 100;
 const MAX_MONEY = parseFixed("999999999999.99", 2)!; // NUMERIC(14,2)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** saveAsBatchPrices: also make these prices the batch's defaults for future deliveries. */
+/** saveAsBatchPrices: also make this shop retail price the batch's default for future deliveries. */
 export type LineInput = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string; saveAsBatchPrices: boolean };
 
 /** What the server knows about a submitted batch (read inside the transaction). */
@@ -39,7 +39,7 @@ export type ValidDeliveryLine = {
   retailPrice: string; // 2 dp
   unitCost: string; // 4 dp, from the batch
   recommendedPrice: string; // 2 dp, from the batch
-  /** Update the batch's selling and retail price (future deliveries) to this line's prices. */
+  /** Update the batch's shop retail price (future deliveries) to this line's retail price. */
   saveAsBatchPrices: boolean;
   lineTotal: string;
   lineCost: string;
@@ -162,12 +162,6 @@ export function validateDelivery(
       if (!distributor || distributor.units === 0n) fail(key("distributorPrice"), "Enter your selling price per unit (more than 0, up to 2 decimals).");
       const retail = parseFixed(line.retailPrice, 2, 12);
       if (!retail || retail.units === 0n) fail(key("retailPrice"), "Enter the shop's retail price per unit (more than 0, up to 2 decimals).");
-      // A delivery may go below the selling price (with a warning), but a batch's saved
-      // default may not: the same rule as on the purchase.
-      if (line.saveAsBatchPrices && distributor && retail && retail.units > 0n) {
-        const asDefault = retailPriceOf(fmt(retail), fmt(distributor));
-        if (!asDefault.ok) fail(key("retailPrice"), "To save these as the batch's prices, the shop retail price can't be below your selling price.");
-      }
 
       const cost = parseFixed(batch.unitCost, 4, 10)!;
       if (quantity && quantity.units > 0n && distributor && distributor.units > 0n && retail && retail.units > 0n && !errors[key("quantity")]) {

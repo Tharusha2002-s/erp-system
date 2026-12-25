@@ -131,7 +131,7 @@ function DeliveryFormInner({
     else if (qty && !group.product.allowsDecimal && qty.units % 1000n !== 0n) quantityProblem = "This product's unit only allows whole numbers.";
     else if (qty && available && compare(qty, available) > 0) quantityProblem = `Only ${formatQuantity(batch!.available)} ${group.product.unit} available in this batch.`;
     const figures = batch && !quantityProblem ? allocationFigures({ ...allocation, unitCost: batch.unitCost }) : null;
-    const warnings = batch ? priceWarnings({ distributorPrice: allocation.distributorPrice, retailPrice: allocation.retailPrice, unitCost: batch.unitCost, recommendedPrice: batch.recommendedPrice }) : [];
+    const warnings = batch ? priceWarnings({ distributorPrice: allocation.distributorPrice, retailPrice: allocation.retailPrice, unitCost: batch.unitCost }) : [];
     const after = qty && available && !quantityProblem ? subtract(available, qty) : null;
     return { quantityProblem, figures, warnings, after };
   });
@@ -618,12 +618,9 @@ function BatchRow({
   onChange: (patch: Partial<Allocation>) => void;
 }) {
   const money = (value: Fixed) => formatMoney(plain(value), currency);
-  const recommended = Number(batch.recommendedPrice) > 0 ? batch.recommendedPrice : null;
   const { selling, retail } = batch.defaults;
-  // The prices on this line differ from what the batch has saved: offer to keep them for future deliveries.
-  const pricesChanged = Boolean(
-    allocation && (!sameMoney(allocation.distributorPrice, recommended) || !sameMoney(allocation.retailPrice, batch.retailPrice)) && allocation.distributorPrice && allocation.retailPrice,
-  );
+  // The shop retail price on this line differs from the batch's: offer to keep it for future deliveries.
+  const pricesChanged = Boolean(allocation && allocation.retailPrice && !sameMoney(allocation.retailPrice, batch.retailPrice));
   const sourceHint = (value: string | undefined, def: typeof selling) => (def && value !== undefined && sameMoney(value, def.price) ? SOURCE_HINT[def.from] : undefined);
   const figures = check?.figures ?? null;
   const margin = figures ? marginPercent(figures.profit, figures.total) : null;
@@ -647,7 +644,6 @@ function BatchRow({
           </span>
           <span className="text-xs text-muted-foreground">
             Buying price <span className="font-medium text-foreground tabular-nums">{formatUnitPrice(batch.unitCost)}</span>
-            {recommended && <> · selling {formatUnitPrice(recommended)}</>}
             {batch.retailPrice && <> · shop retail {formatUnitPrice(batch.retailPrice)}</>} · received {batch.receivedDay ? formatCalendarDate(batch.receivedDay) : "—"}
           </span>
           <span className="truncate text-xs text-muted-foreground">
@@ -677,13 +673,6 @@ function BatchRow({
               error={serverError("distributorPrice")}
               hint={sourceHint(allocation.distributorPrice, selling)}
               onChange={(distributorPrice) => onChange({ distributorPrice })}
-              action={
-                recommended && allocation.distributorPrice !== recommended ? (
-                  <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline" onClick={() => onChange({ distributorPrice: recommended })}>
-                    Use recommended {formatUnitPrice(recommended)}
-                  </button>
-                ) : null
-              }
             />
             <AmountInput
               id={fid("retail")}
@@ -703,7 +692,8 @@ function BatchRow({
                 onChange={(event) => onChange({ saveAsBatchPrices: event.target.checked })}
               />
               <span>
-                Use these prices for <span className="font-medium text-foreground">future deliveries from batch {batch.number}</span>. Invoices already issued keep their own prices.
+                Use this shop retail price for <span className="font-medium text-foreground">future deliveries from batch {batch.number}</span>. Invoices already issued keep
+                their own prices.
               </span>
             </label>
           )}

@@ -221,7 +221,7 @@ async function ReportBody({ params, currency, timezone }: { params: ReportParams
                 <TableHead className="text-right">Original</TableHead>
                 <TableHead className="text-right">Remaining</TableHead>
                 <TableHead className="text-right">Buying price</TableHead>
-                <TableHead className="text-right">Recommended</TableHead>
+                <TableHead className="text-right">Shop retail</TableHead>
                 <TableHead className="text-right">Value (cost)</TableHead>
               </TableRow>
             </TableHeader>
@@ -243,7 +243,7 @@ async function ReportBody({ params, currency, timezone }: { params: ReportParams
                     <Qty value={b.remaining} unit={b.product.unit} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{formatUnitPrice(b.unitCost)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatUnitPrice(b.recommendedPrice)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{b.retailPrice ? formatUnitPrice(b.retailPrice) : "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(b.value)}</TableCell>
                 </TableRow>
               ))}

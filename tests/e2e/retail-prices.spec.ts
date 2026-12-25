@@ -26,7 +26,6 @@ function purchaseLine(page: Page) {
     item,
     quantity: item.getByLabel(/^Quantity/),
     cost: item.getByLabel("Buying price / unit"),
-    selling: item.getByLabel("Recommended selling price"),
     retail: item.getByLabel("Shop retail price"),
   };
 }
@@ -90,32 +89,32 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     const p1 = await newPurchase(page);
     await p1.quantity.fill("10");
     await p1.cost.fill("2000");
-    await p1.selling.fill("2200");
+    await expect(p1.item.getByLabel("Recommended selling price")).toHaveCount(0); // purchases carry no selling price
     await p1.retail.fill("2500");
-    await expect(p1.item).toContainText("Shop margin Rs. 300.00 / unit");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();
     ids.p1 = page.url().split("/purchases/")[1].split("?")[0];
-    await expect(v(page.getByTestId("purchase-line-retail"))).toHaveText("shop retail 2,500.00");
-    const first = await row<{ line: string; batch: string; status: string; number: string }>(
-      `SELECT l.recommended_retail_price::text AS line, b.recommended_retail_price::text AS batch, b.status::text AS status, b.batch_number AS number
+    await expect(v(page.getByTestId("purchase-line-retail"))).toHaveText("2,500.00");
+    const first = await row<{ line: string; batch: string; status: string; number: string; selling: string }>(
+      `SELECT l.recommended_retail_price::text AS line, b.recommended_retail_price::text AS batch, b.status::text AS status, b.batch_number AS number,
+              b.recommended_unit_price::text AS selling
        FROM purchase_lines l JOIN stock_batches b ON b.purchase_line_id = l.id WHERE l.purchase_id = $1`,
       [ids.p1],
     );
-    expect(first).toMatchObject({ line: "2500.00", batch: "2500.00", status: "PENDING_RECEIPT" });
+    expect(first).toMatchObject({ line: "2500.00", batch: "2500.00", status: "PENDING_RECEIPT", selling: "0.00" });
     batch.withRetail = first.number;
 
     // The next purchase of the product starts with the last prices, retail included.
     const p2 = await newPurchase(page);
-    await expect(p2.selling).toHaveValue("2200.00");
+    await expect(p2.cost).toHaveValue("2000");
     await expect(p2.retail).toHaveValue("2500.00");
     await p2.quantity.fill("5");
     await p2.cost.fill("2100");
-    await p2.selling.fill("2300");
-    await p2.retail.fill("2250"); // below our selling price: refused
-    await expect(p2.item).toContainText("Below your selling price");
+    await p2.retail.fill("2050"); // allowed, with a hint
+    await expect(p2.item).toContainText("Below the buying price");
+    await p2.retail.fill("abc");
     await page.getByRole("button", { name: "Place order" }).click();
-    await expect(v(page.getByText("The shop retail price can't be below your selling price (2300.00)."))).toBeVisible();
+    await expect(v(page.getByText("Enter a shop retail price of 0 or more (up to 2 decimals), or leave it empty."))).toBeVisible();
     // Left empty: like every batch bought before this feature.
     await p2.retail.fill("");
     await page.getByRole("button", { name: "Place order" }).click();
@@ -147,16 +146,17 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     }
   });
 
-  test("deliveries fill in both prices; an edited price can be kept for future deliveries; issued invoices never change", async ({ page }) => {
+  test("deliveries fill in the shop retail price from the batch and our price from the last delivery; an edited retail price can be kept; issued invoices never change", async ({ page }) => {
     await login(page);
     let group = await newDelivery(page);
     let b1 = batchRow(group, batch.withRetail);
-    await expect(b1.row).toContainText("selling 2,200.00");
+    await expect(b1.row).not.toContainText("selling");
     await expect(b1.row).toContainText("shop retail 2,500.00");
     await b1.tick.check();
-    await expect(b1.selling).toHaveValue("2200.00");
+    await expect(b1.selling).toHaveValue(""); // first delivery of the product: the owner types our price
     await expect(b1.retail).toHaveValue("2500.00");
     await expect(b1.row).toContainText("Saved with this batch");
+    await b1.selling.fill("2200");
     await b1.quantity.fill("2");
     await expect(b1.row.getByTestId("allocation-shop-profit")).toHaveText("Rs. 600.00"); // 2 x (2,500 - 2,200)
     await expect(b1.row.getByTestId("save-batch-prices")).toHaveCount(0); // nothing changed
@@ -164,7 +164,7 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     // A batch without a retail price, before the product was ever delivered: the owner types it.
     const b2 = batchRow(group, batch.withoutRetail);
     await b2.tick.check();
-    await expect(b2.selling).toHaveValue("2300.00");
+    await expect(b2.selling).toHaveValue("");
     await expect(b2.retail).toHaveValue("");
     await expect(b2.row).toContainText("No retail price saved for this product yet: enter it");
     await b2.tick.uncheck();
@@ -177,10 +177,11 @@ test.describe("shop retail price from purchasing to deliveries", () => {
       margin: "600.00",
     });
 
-    // Now the batch without its own retail price starts from the product's last delivery.
+    // Now both prices of a batch without its own retail price come from the product's last delivery.
     group = await newDelivery(page);
     const old = batchRow(group, batch.withoutRetail);
     await old.tick.check();
+    await expect(old.selling).toHaveValue("2200.00");
     await expect(old.retail).toHaveValue("2500.00");
     await expect(old.row).toContainText("From this product's last delivery");
     await old.tick.uncheck();
@@ -188,6 +189,7 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     // Prices changed: this delivery uses 2,600 and keeps it for future deliveries from the batch.
     b1 = batchRow(group, batch.withRetail);
     await b1.tick.check();
+    await expect(b1.selling).toHaveValue("2200.00"); // our price from the last delivery
     await b1.quantity.fill("1");
     await b1.retail.fill("2600");
     await expect(b1.row.getByTestId("save-batch-prices")).toContainText(`future deliveries from batch ${batch.withRetail}`);
@@ -195,7 +197,7 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     const d2 = await confirmDelivery(page);
     expect(await row("SELECT recommended_retail_price::text AS retail, recommended_unit_price::text AS selling FROM stock_batches WHERE batch_number = $1", [batch.withRetail])).toEqual({
       retail: "2600.00",
-      selling: "2200.00",
+      selling: "0.00", // batches carry no selling price
     });
     expect(
       await row("SELECT count(*)::text AS n FROM audit_logs a JOIN stock_batches b ON b.id::text = a.entity_id WHERE b.batch_number = $1 AND a.action = 'batch.prices.update'", [batch.withRetail]),
@@ -211,20 +213,22 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     await expect(b1.retail).toHaveValue("2600.00");
   });
 
-  test("the batch page edits the prices for future deliveries, with the same rules", async ({ page }) => {
+  test("the batch page edits the shop retail price for future deliveries", async ({ page }) => {
     await login(page);
     const id = (await row<{ id: string }>("SELECT id FROM stock_batches WHERE batch_number = $1", [batch.withRetail])).id;
     await page.goto(`/inventory/batches/${id}`);
     await expect(v(page.getByTestId("batch-retail"))).toContainText("2,600.00");
-    await v(page.getByRole("button", { name: "Edit selling prices" })).click();
+    await expect(page.getByTestId("batch-recommended")).toHaveCount(0); // no selling price on batches
+    await v(page.getByRole("button", { name: "Edit shop retail price" })).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByLabel(/Your selling price/)).toHaveValue("2200.00");
-    await dialog.getByLabel(/Shop retail price/).fill("2100");
-    await dialog.getByRole("button", { name: "Save prices" }).click();
-    await expect(dialog).toContainText("The shop retail price can't be below your selling price (2200.00).");
+    await expect(dialog.getByLabel(/Shop retail price/)).toHaveValue("2600.00");
+    await expect(dialog.getByLabel(/selling price/i)).toHaveCount(0);
+    await dialog.getByLabel(/Shop retail price/).fill("-5");
+    await dialog.getByRole("button", { name: "Save price" }).click();
+    await expect(dialog).toContainText("Enter a shop retail price of 0 or more (up to 2 decimals), or leave it empty.");
     await dialog.getByLabel(/Shop retail price/).fill("2700");
-    await dialog.getByRole("button", { name: "Save prices" }).click();
-    await expect(toast(page, "Batch prices saved.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Save price" }).click();
+    await expect(toast(page, "Shop retail price saved.")).toBeVisible();
     await expect(v(page.getByTestId("batch-retail"))).toContainText("2,700.00");
     await expect(v(page.getByTestId("batch-cost"))).toContainText("2,000.00"); // buying price untouched
     // Issued invoices still untouched.
