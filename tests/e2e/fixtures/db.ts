@@ -1,5 +1,6 @@
 import { v2 as cloudinary } from "cloudinary";
 import { Client, Pool, type PoolClient } from "pg";
+import { directUrlFrom } from "../../../lib/db/direct-url";
 
 /** The disposable e2e schema; refuses anything else so tests can never touch real data. */
 function testSchema(): string {
@@ -15,7 +16,7 @@ function testSchema(): string {
  */
 export function testDbConfig() {
   return {
-    connectionString: process.env.DIRECT_URL,
+    connectionString: directUrlFrom(process.env.DATABASE_URL),
     connectionTimeoutMillis: 30_000,
     keepAlive: true,
     options: `-c search_path=${testSchema()}`,

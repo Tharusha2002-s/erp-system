@@ -21,6 +21,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { v2 as cloudinary } from "cloudinary";
 import { Client } from "pg";
+import { directUrlFrom } from "../lib/db/direct-url";
 
 const SCHEMA = "e2e_auth";
 // Product images uploaded by the tests go here and are deleted afterwards.
@@ -36,10 +37,11 @@ const BIN = {
 };
 
 if (!/^e2e_[a-z0-9_]+$/.test(SCHEMA)) throw new Error("Refusing to use a non-test schema.");
-if (!process.env.DIRECT_URL || !process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL and DIRECT_URL must be set.");
+if (!process.env.DATABASE_URL) {
+  throw new Error("DATABASE_URL must be set.");
 }
-const directUrl: string = process.env.DIRECT_URL;
+const databaseUrl: string = process.env.DATABASE_URL;
+const directUrl = directUrlFrom(databaseUrl) as string;
 
 function withSchema(url: string, schema: string): string {
   const parsed = new URL(url);
@@ -248,7 +250,7 @@ async function main(): Promise<number> {
         console.log(`▶ Resetting disposable schema "${SCHEMA}"`);
         await dropSchema();
         run("Apply migrations to test schema", [BIN.prisma, "migrate", "deploy"], {
-          DIRECT_URL: withSchema(directUrl, SCHEMA),
+          DATABASE_URL: withSchema(databaseUrl, SCHEMA),
         });
         run("Seed reference data into test schema", [BIN.tsx, "prisma/seed.ts"], schemaEnv);
         run("Create throwaway owner", [BIN.tsx, "scripts/owner.ts", "create"], { ...schemaEnv, ...owner });

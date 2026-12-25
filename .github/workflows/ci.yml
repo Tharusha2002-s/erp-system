@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 25
     env:
       DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci_placeholder
-      DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci_placeholder
       CLOUDINARY_CLOUD_NAME: ci-placeholder
       CLOUDINARY_API_KEY: ci-placeholder
       CLOUDINARY_API_SECRET: ci-placeholder

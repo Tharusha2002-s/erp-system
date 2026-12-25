@@ -4,6 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import type { CustomerInvoice } from "../../lib/deliveries/queries";
 import { buildXlsx, columnName, excelDate, xlsxFileName } from "../../lib/export/xlsx";
 import { PRINT_DOTS, chunks, rasterJob, toMonochrome, trimBottom } from "../../lib/printing/escpos";
+import { rawbtUrl, toBase64 } from "../../lib/printing/rawbt";
 import { receiptDataOf } from "../../lib/printing/receipt-data";
 
 describe("ESC/POS raster", () => {
@@ -50,6 +51,20 @@ describe("ESC/POS raster", () => {
       parts.map((p) => p.length),
       [180, 180, 90],
     );
+  });
+});
+
+describe("RawBT hand-off", () => {
+  it("builds a rawbt:base64 link that decodes back to the exact job", () => {
+    const job = rasterJob(new Uint8Array(48 * 3).fill(0xaa), 384, 3);
+    const url = rawbtUrl(job);
+    assert.ok(url.startsWith("rawbt:base64,"));
+    assert.deepEqual([...Buffer.from(url.slice("rawbt:base64,".length), "base64")], [...job]);
+  });
+
+  it("encodes jobs larger than one slice", () => {
+    const big = new Uint8Array(100_000).map((_, i) => i % 256);
+    assert.deepEqual([...Buffer.from(toBase64(big), "base64")], [...big]);
   });
 });
 

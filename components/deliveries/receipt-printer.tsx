@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, useSyncExternalStore } from "react";
-import { Bluetooth, Image as ImageIcon, Loader2, Printer } from "lucide-react";
+import { Bluetooth, Image as ImageIcon, Loader2, Printer, Smartphone } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { shareFile } from "@/lib/native/files";
@@ -9,6 +9,7 @@ import { isNativeApp } from "@/lib/native/platform";
 import { printDocument } from "@/lib/native/print";
 import { bluetoothAvailable, connectPrinter, connectedPrinterName, paperForPrinter, printerErrorMessage, sendToPrinter } from "@/lib/printing/bluetooth";
 import { rasterJob, toMonochrome, trimBottom } from "@/lib/printing/escpos";
+import { RAWBT_PLAY_URL, rawbtUrl } from "@/lib/printing/rawbt";
 import { drawReceipt, loadReceiptFonts } from "@/lib/printing/receipt-canvas";
 import type { ReceiptData } from "@/lib/printing/receipt-data";
 import { ThermalReceipt } from "./thermal-receipt";
@@ -26,9 +27,11 @@ function savedPaper(): 58 | 80 | null {
 }
 
 /**
- * Shop receipt for the portable thermal printer, three ways:
+ * Shop receipt for the portable thermal printer, four ways:
  *  - Print: the browser's print dialog (printer installed on this computer or
  *    phone), page sized to the receipt so the roll isn't wasted;
+ *  - RawBT: hands the ESC/POS job to the RawBT Android app, which owns the
+ *    Bluetooth link to the printer (works with Classic-Bluetooth printers);
  *  - Bluetooth: straight to a BLE ESC/POS printer (Chrome / Edge);
  *  - Share image: a PNG at printer resolution for the printer's own app.
  * Sinhala is drawn by the browser in every case.
@@ -82,6 +85,33 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
     window.print();
   };
 
+  /** The receipt as an ESC/POS raster job (what both Bluetooth and RawBT send). */
+  const buildJob = async (mm: 58 | 80) => {
+    const canvas = await render(mm);
+    const ctx = canvas.getContext("2d")!;
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const bits = toMonochrome(image.data, canvas.width, canvas.height);
+    const height = trimBottom(bits, canvas.width / 8, canvas.height);
+    return rasterJob(bits, canvas.width, height);
+  };
+
+  const printRawBT = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      setStatus("Preparing the receipt…");
+      const job = await buildJob(paper);
+      // Opens RawBT, which prints on the printer chosen in its settings.
+      window.location.href = rawbtUrl(job);
+      setStatus(`Sent to RawBT (${paper} mm). If nothing opened, install RawBT first.`);
+    } catch (e) {
+      setStatus(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const printBluetooth = async () => {
     setError(null);
     setBusy(true);
@@ -98,12 +128,7 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
       const mm = fits ?? paper;
       if (fits && fits !== paper) choose(fits);
       setStatus(fits && fits !== paper ? `${name} uses ${fits} mm paper: switched to ${fits} mm. Preparing the receipt…` : "Preparing the receipt…");
-      const canvas = await render(mm);
-      const ctx = canvas.getContext("2d")!;
-      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const bits = toMonochrome(image.data, canvas.width, canvas.height);
-      const height = trimBottom(bits, canvas.width / 8, canvas.height);
-      const job = rasterJob(bits, canvas.width, height);
+      const job = await buildJob(mm);
       await sendToPrinter(job, (f) => setStatus(`Printing on ${name}… ${Math.round(f * 100)}%`));
       setStatus(`Sent to ${name} (${mm} mm).`);
     } catch (e) {
@@ -169,6 +194,10 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
               <Printer aria-hidden />
               Print
             </Button>
+            <Button type="button" variant="outline" className="h-9 px-3" onClick={printRawBT} disabled={busy} title="Print through the RawBT Android app">
+              <Smartphone aria-hidden />
+              RawBT
+            </Button>
             <Button type="button" variant="outline" className="h-9 px-3" onClick={printBluetooth} disabled={busy || !hasBluetooth} title={hasBluetooth ? undefined : "Bluetooth printing needs Chrome or Edge"}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Bluetooth aria-hidden />}
               {printer ? `Print on ${printer}` : "Bluetooth printer"}
@@ -184,6 +213,12 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
             {error ?? status}
           </p>
         )}
+        <p className="text-xs text-muted-foreground">
+          RawBT (Android): pair the printer in Android Bluetooth settings, choose it once in the RawBT app, set paper to 58 mm here, then tap RawBT.{" "}
+          <a href={RAWBT_PLAY_URL} className="underline" target="_blank" rel="noreferrer">
+            Get RawBT
+          </a>
+        </p>
         {!hasBluetooth && (
           <p className="text-xs text-muted-foreground">
             Bluetooth printing needs Chrome or Edge (Android, Windows, macOS). Otherwise use Print with the printer installed, or Share image to the printer&apos;s app.

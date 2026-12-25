@@ -1,5 +1,6 @@
 import { config } from "dotenv";
 import { defineConfig } from "prisma/config";
+import { directUrlFrom } from "./lib/db/direct-url";
 
 // The Prisma CLI does not read .env.local on its own. Load it here (and .env
 // as a fallback) so migrate/studio/db commands use the same secrets as Next.js.
@@ -28,9 +29,10 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    // CLI only (migrations, introspection, studio): use Neon's DIRECT
-    // (non-pooled) connection. The running app uses the pooled DATABASE_URL
-    // via the driver adapter in lib/db/create-client.ts.
-    url: withConnectTimeout(process.env.DIRECT_URL),
+    // CLI only (migrations, introspection, studio): Neon's DIRECT (non-pooled)
+    // connection, derived from the single DATABASE_URL by dropping "-pooler".
+    // The running app uses DATABASE_URL as-is via the driver adapter in
+    // lib/db/create-client.ts.
+    url: withConnectTimeout(directUrlFrom(process.env.DATABASE_URL)),
   },
 });
