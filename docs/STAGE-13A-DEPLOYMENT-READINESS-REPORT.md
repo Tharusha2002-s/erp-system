@@ -203,8 +203,8 @@ Connect these yourself (never paste passwords or keys into chat; enter them only
 
 1. Review this report; decide on the production plan (D-H5).
 2. Neon: keep the current default branch (it already has all 9 migrations, reference data, the owner login and no business records) as **production**, and create `preview` and `dev` branches from it. Point your `.env.local` at `dev`.
-3. On the production branch, from your PC (with that branch's `DATABASE_URL` and `DIRECT_URL` set in the terminal or a temporary env file): `npm run db:check`; only for a fresh, empty database: `npx prisma migrate deploy`, then `npx prisma db seed`, then `npm run owner:create` (with `OWNER_*` set just for that command). Never `migrate reset`.
-4. Vercel: import the repository; set Production variables (production pooled `DATABASE_URL`, Cloudinary three values) and Preview variables (preview pooled `DATABASE_URL`, Cloudinary values, `CLOUDINARY_PRODUCTS_FOLDER=retail-distribution-preview/products`). Do not add `DIRECT_URL` or `OWNER_*`.
+3. On the production branch, from your PC (with that branch's `DATABASE_URL` set in the terminal or a temporary env file): `npm run db:check`; only for a fresh, empty database: `npx prisma migrate deploy`, then `npx prisma db seed`, then `npm run owner:create` (with `OWNER_*` set just for that command). Never `migrate reset`.
+4. Vercel: import the repository; set Production variables (production pooled `DATABASE_URL`, Cloudinary three values) and Preview variables (preview pooled `DATABASE_URL`, Cloudinary values, `CLOUDINARY_PRODUCTS_FOLDER=retail-distribution-preview/products`). Do not add `OWNER_*`.
 5. Merge `feature/deployment-readiness` into `master` and push (CI runs; Vercel deploys).
 6. After the first deployment: sign in on the HTTPS address, check a few pages, watch Vercel's function logs for "[db]" messages, run `npm run db:integrity` against production from your PC.
 7. Android: `CAP_SERVER_URL=https://<production address> npm run android:release`, install on your phone, test, keep the signing key backed up.

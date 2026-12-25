@@ -25,7 +25,9 @@ npm run brand:icons         # favicon + web + Android icons (-- --logo file.png 
 
 ## Rules (business and safety)
 
-- Ask the owner before: database migrations, starting a new stage/module, pushing or merging (the GitHub repo is PUBLIC), deploying, creating/deleting Neon branches or databases.
+- Ask the owner before: database migrations, starting a new stage/module, deploying, creating/deleting Neon branches or databases.
+- **Git workflow: work on `master` only.** Do not create feature/fix branches or pull requests, even for a single feature. Commit directly to `master` and push all changes to `origin/master`. (The GitHub repo is PUBLIC: still never commit secrets.)
+- One database URL only: `DATABASE_URL` (Neon pooled). There is no `DIRECT_URL`; the Prisma CLI derives the direct connection from it (`lib/db/direct-url.ts`).
 - Never reset the database, delete business records, edit applied migrations, or print/commit secrets (`.env*` except `.env.example`, keystores).
 - Money is `NUMERIC(14,2)`, unit cost `(14,4)`, quantity `(14,3)`; never floats. Totals, costs, profit and balances are always computed on the server.
 - Stock only comes from ACCEPTED GRN quantities; batches are never merged or averaged; deliveries take from the batch the owner chose; voids and reversals are new records, never edits.

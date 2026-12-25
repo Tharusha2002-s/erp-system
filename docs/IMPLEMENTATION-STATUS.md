@@ -943,7 +943,7 @@ No database schema changes and no migrations in Stage 3.
 | Task | Result |
 |---|---|
 | Review schema against the SRS | All 21 SRS data entities (section 6) are present, plus the approved additions (purchase adjustments, shop snapshots, sessions, login attempts, numbering). **No missing fields, indexes or relationships were found, so no new migration was needed.** |
-| Configure Neon | App: pooled `DATABASE_URL` through `@prisma/adapter-pg`, with a warm connection pool (see below). CLI: direct `DIRECT_URL` with `connect_timeout=30` added automatically in `prisma.config.ts`. |
+| Configure Neon | App: pooled `DATABASE_URL` through `@prisma/adapter-pg`, with a warm connection pool (see below). CLI: the direct URL is derived from the same `DATABASE_URL` (`-pooler` removed, `lib/db/direct-url.ts`) with `connect_timeout=30` added automatically in `prisma.config.ts`. |
 | Run migrations | `prisma migrate deploy`: **"No pending migrations to apply."** The database was not reset and no data was deleted. |
 | Generate Prisma Client | Prisma Client 7.10.1 generated to `lib/generated/prisma` (gitignored; regenerated on `npm install`). |
 | Seed reference data | `npx prisma db seed`: added 4 units (Piece, Packet, Kilogram, Litre) and 8 numbering series (`PUR`, `GRN`, `B`, `INV`, `RCPT`, `SP`, `EXP`, `ADJ`; yearly reset, 6 digits). Insert-only and idempotent: existing rows are never changed. |

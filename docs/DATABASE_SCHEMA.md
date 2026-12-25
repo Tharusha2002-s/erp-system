@@ -254,7 +254,7 @@ Prisma can't express these, so they are appended to the first migration:
 | Item | Value |
 |---|---|
 | App runtime | `lib/prisma.ts`: `import 'server-only'` + `PrismaPg` adapter on the **pooled** `DATABASE_URL` |
-| Prisma CLI (migrate/studio) | `prisma.config.ts` loads `.env.local` and uses the **direct** `DIRECT_URL` |
+| Prisma CLI (migrate/studio) | `prisma.config.ts` loads `.env.local` and uses the **direct** URL derived from the single `DATABASE_URL` (`-pooler` removed) |
 | Generated client | `lib/generated/prisma` (gitignored, regenerated on `npm install`) |
 | Secrets | Only in `.env.local` (gitignored); `.env.example` has placeholders |
 | Connectivity | Verified read-only on both URLs: PostgreSQL 18.7, database empty (0 tables) |

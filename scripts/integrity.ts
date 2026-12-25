@@ -9,13 +9,14 @@
 import "./lib/env";
 
 import { Client } from "pg";
+import { directUrlFrom } from "@/lib/db/direct-url";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "@/lib/integrity/checks";
 
 const schema = process.env.DATABASE_SCHEMA || "public";
 if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error("DATABASE_SCHEMA must be a plain identifier.");
 
 async function main() {
-  const client = new Client({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL });
+  const client = new Client({ connectionString: directUrlFrom(process.env.DATABASE_URL) });
   await client.connect();
   let failed = 0;
   try {

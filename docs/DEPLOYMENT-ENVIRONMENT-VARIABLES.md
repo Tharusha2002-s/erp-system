@@ -26,13 +26,13 @@ Set automatically (never set by hand): `NODE_ENV` (by Next.js; `production` turn
 |---|---|
 | `AUTH_SECRET` / `NEXTAUTH_SECRET` / JWT secret | Sessions are random 256-bit tokens stored (hashed) in the database, not signed cookies; there is nothing to sign |
 | `NEXT_PUBLIC_APP_URL` / `APP_URL` | The site builds no absolute URLs (links, redirects and Server Actions are same-origin). Only the Android build needs the address (`CAP_SERVER_URL`, below) |
-| `DIRECT_URL` on Vercel | Only the Prisma CLI uses it (migrations, scripts) and those run from your PC; `prisma generate` and the build work without it. Leave it off Vercel (one less credential there) |
+| `DIRECT_URL` | Removed. There is one database URL, `DATABASE_URL`; the Prisma CLI derives the direct connection from it by dropping `-pooler` (`lib/db/direct-url.ts`) |
 
 ## Your PC only (CLI, tests, Android builds)
 
 | Variable | Purpose | Visibility | Required |
 |---|---|---|---|
-| `DIRECT_URL` | Neon **direct** connection (no `-pooler`) for `prisma migrate deploy`, `npm run db:check`, `db:integrity`, `owner:create`, and the e2e runner | Secret | Yes, for those commands |
+| `DATABASE_URL` (same single variable) | For `prisma migrate deploy`, `npm run db:check`, `db:integrity`, `owner:create` and the e2e runner, set it in `.env.local` to the same Neon pooled URL; the direct connection is derived automatically | Secret | Yes, for those commands |
 | `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_PASSWORD` | `npm run owner:create` / `owner:reset-password` (create the owner login in a database). Set them only for that command; never on Vercel | Secret (password) | Only for those commands |
 | `CAP_SERVER_URL` | Production HTTPS address loaded by the release APK (`npm run android:release`) | Not secret | Yes, for release APKs |
 | `ANDROID_KEYSTORE_PROPERTIES` | Path to the signing-key properties file if not in the default place | Path (the file it points to is secret) | No |
