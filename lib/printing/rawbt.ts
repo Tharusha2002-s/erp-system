@@ -23,11 +23,32 @@ export const RAWBT_PACKAGE = "ru.a402d.rawbtprinter";
 export const RAWBT_PLAY_STORE = `https://play.google.com/store/apps/details?id=${RAWBT_PACKAGE}`;
 
 /**
- * Largest job sent in one link. Android passes the link to RawBT inside an
- * Intent, and an Intent above about 1 MB fails; 700 000 base64 characters
- * (about 520 KB of raster, a receipt over 10 m long at 58 mm) stays well below.
+ * Largest job sent inside the link itself. Android hands the link to RawBT
+ * inside an Intent, which crosses processes through Binder: the whole
+ * transaction must stay well under 1 MB, and the link's characters count
+ * twice (UTF-16). The previous 700 000-character limit (1.4 MB) could make
+ * Android drop a long receipt without opening RawBT at all.
+ *
+ * 150 000 characters (300 KB in the Intent, 112 KB of raster: about 2 300
+ * dot rows = 29 cm of 58 mm receipt) is the safe ceiling; a longer receipt is
+ * handed to RawBT as a picture through Android's share sheet instead (RawBT's
+ * own image printing, the route of its demo's ACTION_SEND image/png), which
+ * passes a file, not the data, so it has no size problem.
  */
-export const RAWBT_MAX_BASE64 = 700_000;
+export const RAWBT_DIRECT_MAX_BASE64 = 150_000;
+
+/** How the job reaches RawBT: inside the link (one tap) or as a picture file (share sheet). */
+export type RawbtRoute = "direct" | "picture";
+
+export function rawbtRoute(base64Length: number): RawbtRoute {
+  return base64Length <= RAWBT_DIRECT_MAX_BASE64 ? "direct" : "picture";
+}
+
+/**
+ * Lines fed after the receipt (ESC d n, ~4 mm each) so the footer clears the
+ * tear bar of a portable printer before the owner tears it off.
+ */
+export const RAWBT_FEED_LINES = 6;
 
 /** Standard base64 (with + / and = padding), as RawBT's demo sends it. */
 export function bytesToBase64(bytes: Uint8Array): string {

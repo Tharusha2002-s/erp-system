@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { formatMoney } from "../../lib/format";
+import { rasterJob } from "../../lib/printing/escpos";
+import { RAWBT_FEED_LINES, bytesToBase64, rawbtRoute } from "../../lib/printing/rawbt";
 import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
 import { makePng } from "./fixtures/images";
@@ -14,6 +16,14 @@ import { crc32, deflateSync } from "node:zlib";
  * is exercised end to end against a simulated BLE printer that records the
  * ESC/POS bytes it receives.
  */
+
+/** The 1-bit image inside a receipt PDF (lib/printing/receipt-pdf.ts). */
+function pdfImage(pdf: Buffer) {
+  const text = pdf.toString("latin1");
+  const m = /\/Width (\d+) \/Height (\d+) [^>]*\/Length (\d+) >>\nstream\n/.exec(text)!;
+  const start = m.index + m[0].length;
+  return { width: Number(m[1]), height: Number(m[2]), bits: pdf.subarray(start, start + Number(m[3])) };
+}
 
 /** Screenshots only: the GS v 0 bands of an ESC/POS job as a black-and-white PNG (what the printer burns). */
 function rasterPng(job: Buffer): Buffer {
@@ -85,13 +95,55 @@ test.beforeAll(async () => {
       "INSERT INTO deliveries (id, invoice_number, shop_id, delivery_date, shop_name_snapshot, shop_owner_name_snapshot, shop_phone_snapshot, shop_address_snapshot, total_amount, shop_potential_profit, cogs_amount, created_by_id, updated_at) VALUES (gen_random_uuid(), 'INV-RCP-0001', $1, $2, 'Dilani Stores', 'Dilani Perera', '076 555 1234', '45 Temple Road, Galle', 6730.00, 980.00, 5983.13, $3, now()) RETURNING id",
       [ids.shop, TODAY, owner],
     );
-    const line = (no: number, product: string, batchId: string, qty: string, en: string, si: string | null, unit: string, cost: string, price: string, retail: string, total: string, lineCost: string, shopProfit: string) =>
+    const line = (no: number, product: string, batchId: string, qty: string, en: string, si: string | null, unit: string, cost: string, price: string, retail: string, total: string, lineCost: string, shopProfit: string, delivery = ids.delivery) =>
       client.query(
         "INSERT INTO delivery_lines (id, delivery_id, line_no, product_id, batch_id, quantity, product_name_en_snapshot, product_name_si_snapshot, invoice_display_name_snapshot, unit_name_snapshot, unit_cost_snapshot, recommended_unit_price_snapshot, distributor_unit_price, shop_retail_unit_price, line_total, line_cost, shop_potential_profit) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15)",
-        [ids.delivery, no, product, batchId, qty, en, si, si ?? en, unit, cost, price, retail, total, lineCost, shopProfit],
+        [delivery, no, product, batchId, qty, en, si, si ?? en, unit, cost, price, retail, total, lineCost, shopProfit],
       );
     await line(1, oil, oilBatch, "12", "Coconut Oil", "පොල් තෙල්", "Piece", "401.2500", "450.00", "520.00", "5400.00", "4815.00", "840.00");
     await line(2, dhal, dhalBatch, "3.5", "Mysore Dhal", null, "Kilogram", "333.7500", "380.00", "420.00", "1330.00", "1168.13", "140.00");
+
+    // Invoices of 1, 20 and 30 items with long Sinhala names (and long English fallbacks) for the
+    // complete-printing checks. Stock stays consistent: bought n, delivered n, remaining 0.
+    const sizes = [1, 20, 30];
+    const longPurchase = await one(
+      "INSERT INTO purchases (id, purchase_number, supplier_id, purchase_date, total_amount, status, payment_status, created_by_id, updated_at) VALUES (gen_random_uuid(), 'PUR-RCP-0002', $1, CURRENT_DATE - 3, $2, 'RECEIVED', 'UNPAID', $3, now()) RETURNING id",
+      [supplier, 80 * sizes.reduce((a, n) => a + n, 0), owner],
+    );
+    const milk = await one(
+      "INSERT INTO products (id, product_name_en, product_name_si, sku, unit_id, updated_at) VALUES (gen_random_uuid(), 'Full Cream Milk Powder Family Pack', 'පවුලේ සැමට සම්පූර්ණ ආහාරයක් වන කිරි පිටි පැකට්ටුව', 'RCP-MLK', $1, now()) RETURNING id",
+      [pcs],
+    );
+    let offset = 0;
+    for (const n of sizes) {
+      const total = Array.from({ length: n }, (_, i) => 100 + i).reduce((a, v) => a + v, 0); // line i costs the shop 100 + i
+      ids[`long${n}`] = await one(
+        "INSERT INTO deliveries (id, invoice_number, shop_id, delivery_date, shop_name_snapshot, shop_owner_name_snapshot, shop_phone_snapshot, shop_address_snapshot, total_amount, shop_potential_profit, cogs_amount, created_by_id, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, 'Dilani Stores', 'Dilani Perera', '076 555 1234', '45 Temple Road, Galle', $4, $5, $6, $7, now()) RETURNING id",
+        [`INV-RCP-L${String(n).padStart(2, "0")}`, ids.shop, TODAY, total, 20 * n, 80 * n, owner],
+      );
+      // One statement per invoice (fast on a slow link). One batch per line (an invoice takes each batch
+      // once): bought 1, delivered 1, remaining 0. A different price per line -> one receipt row each;
+      // odd lines have a long Sinhala name, even lines only English (the fallback).
+      await client.query(
+        `WITH pl AS (
+           INSERT INTO purchase_lines (id, purchase_id, line_no, product_id, quantity, received_quantity, unit_cost, recommended_unit_price, line_total, product_name_en_snapshot, unit_name_snapshot)
+           SELECT gen_random_uuid(), $1, $2 + g, $3, 1, 1, 80, 0, 80, 'Full Cream Milk Powder Family Pack', 'x' FROM generate_series(1, $4::int) g
+           RETURNING id, line_no
+         ), b AS (
+           INSERT INTO stock_batches (id, batch_number, purchase_line_id, product_id, supplier_id, unit_cost, recommended_unit_price, initial_quantity, remaining_quantity, status, first_received_at, updated_at)
+           SELECT gen_random_uuid(), 'B-RCP-L' || lpad(pl.line_no::text, 3, '0'), pl.id, $3, $5, 80, 0, 1, 0, 'ACTIVE', now(), now() FROM pl
+           RETURNING id, purchase_line_id
+         )
+         INSERT INTO delivery_lines (id, delivery_id, line_no, product_id, batch_id, quantity, product_name_en_snapshot, product_name_si_snapshot, invoice_display_name_snapshot, unit_name_snapshot, unit_cost_snapshot, recommended_unit_price_snapshot, distributor_unit_price, shop_retail_unit_price, line_total, line_cost, shop_potential_profit)
+         SELECT gen_random_uuid(), $6, x.i, $3, b.id, 1, y.en, y.si, coalesce(y.si, y.en), 'Piece', 80, 0, 99 + x.i, 119 + x.i, 99 + x.i, 80, 20
+         FROM b JOIN pl ON pl.id = b.purchase_line_id
+         CROSS JOIN LATERAL (SELECT pl.line_no - $2 AS i) x
+         CROSS JOIN LATERAL (SELECT 'Full Cream Milk Powder Family Pack 400 g, item number ' || x.i AS en,
+                                    CASE WHEN x.i % 2 = 1 THEN 'පවුලේ සැමට සම්පූර්ණ ආහාරයක් වන කිරි පිටි පැකට්ටුව අංක ' || x.i END AS si) y`,
+        [longPurchase, offset, milk, n, supplier, ids[`long${n}`]],
+      );
+      offset += n;
+    }
   });
 });
 
@@ -297,7 +349,7 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     await context.close();
   });
 
-  test("Print with RawBT hands RawBT the ESC/POS image; no RawBT, no false success, and no accidental second copy", async ({ browser }) => {
+  test("Print with RawBT: the full ESC/POS image, no false failure, double taps ignored, Retry and another copy always work", async ({ browser }) => {
     const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
     // As on the owner's phone: font loading fails with "A network error occurred." (next/font's fallback
     // faces point at local Arial, which Android lacks). The receipt must still be prepared and sent.
@@ -305,12 +357,19 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
       FontFaceSet.prototype.load = () => Promise.reject(new DOMException("A network error occurred.", "NetworkError"));
     });
     const page = await context.newPage();
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.message());
+      void dialog.dismiss();
+    });
     await login(page);
     await page.goto(`/deliveries/${ids.delivery}/receipt`);
     await v(page.getByRole("radio", { name: "58 mm" })).click();
+    const toolbar = page.getByTestId("receipt-toolbar");
     const link = v(page.getByTestId("receipt-rawbt"));
     await expect(link).toHaveAttribute("href", /^intent:base64,/, { timeout: 30_000 });
     await expect(link).toHaveText("Print with RawBT");
+    await expect(link).toHaveAttribute("data-route", "direct");
     const href = (await link.getAttribute("href"))!;
     const [data, intent] = href.split("#");
     expect(intent).toMatch(/^Intent;scheme=rawbt;package=ru\.a402d\.rawbtprinter;S\.browser_fallback_url=[^;]+;end;$/);
@@ -318,41 +377,119 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     expect(new URL(fallback).pathname + new URL(fallback).search).toBe(`/deliveries/${ids.delivery}/receipt?rawbt=missing`);
     const job = Buffer.from(data.slice("intent:base64,".length), "base64");
     expect([...job.subarray(0, 10)]).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 48, 0, 64, 0]); // reset, raster 384 dots (48 mm) wide
-    expect([...job.subarray(-3)]).toEqual([0x1b, 0x64, 4]);
+    expect([...job.subarray(-3)]).toEqual([0x1b, 0x64, 6]); // feed so the footer clears the tear bar
     expect(job.length).toBeGreaterThan(48 * 600);
-    await expect(page.getByTestId("receipt-status")).toHaveCount(0); // no error although every font load failed
-    await expect(page.getByRole("button", { name: "Share image" })).toHaveCount(0);
+    await expect(page.getByTestId("receipt-status")).toHaveCount(0); // ready, no error although every font load failed
     if (process.env.E2E_SCREENSHOTS) writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm-printer.png`, rasterPng(job));
 
-    // Here nothing handles intent: links (as on a phone without RawBT): the page must not claim success.
-    await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest("[data-testid=receipt-rawbt]") && e.preventDefault(), true));
-    await link.click();
-    await expect(v(page.getByTestId("receipt-status"))).toContainText("RawBT didn't open", { timeout: 10_000 });
-    await expect(v(page.getByRole("link", { name: "Get RawBT on Google Play" }))).toHaveAttribute("href", "https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter");
+    // Taps are recorded but never leave the page here (no RawBT in the test browser).
+    await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest("a[data-testid^=receipt-rawbt]") && e.preventDefault(), true));
+    const firstJob = await toolbar.getAttribute("data-job-id");
 
-    // A second tap asks first; declining sends nothing.
-    await expect(link).toHaveText("Print again with RawBT");
-    let question = "";
-    page.once("dialog", (dialog) => {
-      question = dialog.message();
-      void dialog.dismiss();
-    });
+    // An accidental double tap sends once.
     await link.click();
-    expect(question).toMatch(/already sent to RawBT at \d{2}:\d{2}\. Print another copy\?/);
-    await expect(page.getByTestId("receipt-status")).toHaveCount(0);
-
-    // Accepting, and Android switching to RawBT (the page loses focus): reported as handed over, not as printed.
-    page.once("dialog", (dialog) => void dialog.accept());
     await link.click();
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await expect(v(page.getByTestId("receipt-status"))).toContainText(/Sent to RawBT at \d{2}:\d{2} \(58 mm\)\. Check the printed receipt\./, { timeout: 10_000 });
+    await expect(v(page.getByTestId("receipt-status"))).toHaveText("Opening RawBT…");
+    await expect(toolbar).toHaveAttribute("data-print-copies", "1", { timeout: 10_000 });
+    await expect(toolbar).toHaveAttribute("data-print-phase", "sent");
+    // Reported as handed over, never as printed, and never as a failure just because the page can't see RawBT.
+    await expect(v(page.getByTestId("receipt-status"))).toHaveText(/^Sent to RawBT at \d{2}:\d{2}\. Check your printer\./);
+    await expect(page.getByText(/printed successfully|RawBT didn't open/i)).toHaveCount(0);
 
-    // Chrome's fallback when RawBT isn't installed.
+    // A fresh job is prepared for the next tap.
+    const retry = v(page.getByTestId("receipt-rawbt-retry"));
+    await expect(retry).toHaveText("Nothing printed? Retry");
+    await expect(toolbar).not.toHaveAttribute("data-job-id", firstJob!, { timeout: 30_000 });
+    await expect(toolbar).not.toHaveAttribute("data-job-id", "");
+    const secondJob = await toolbar.getAttribute("data-job-id");
+
+    // Retry sends at once, no question.
+    await retry.click();
+    await expect(toolbar).toHaveAttribute("data-print-copies", "2", { timeout: 10_000 });
+    await expect(toolbar).not.toHaveAttribute("data-job-id", secondJob!, { timeout: 30_000 });
+    await expect(toolbar).not.toHaveAttribute("data-job-id", "");
+
+    // Another copy needs a second tap (no pop-up dialog, which can stop Android opening RawBT).
+    const copy = v(page.getByTestId("receipt-rawbt-copy"));
+    await copy.click();
+    await expect(copy).toHaveText("Tap again to print");
+    await expect(v(page.getByTestId("receipt-status"))).toContainText("Print another copy? Tap “Tap again to print” to confirm. The printer may still be busy");
+    await expect(toolbar).toHaveAttribute("data-print-copies", "2");
+    await copy.click();
+    await expect(toolbar).toHaveAttribute("data-print-copies", "3", { timeout: 10_000 });
+    expect(dialogs).toEqual([]);
+
+    // Chrome's fallback when RawBT isn't installed: an accurate message and the Play Store link.
     await page.goto(`/deliveries/${ids.delivery}/receipt?rawbt=missing`);
-    await expect(v(page.getByTestId("receipt-status"))).toContainText("RawBT is not installed on this phone");
-    await expect(v(page.getByRole("link", { name: "Get RawBT on Google Play" }))).toBeVisible();
+    await expect(v(page.getByTestId("receipt-status"))).toContainText("Could not open RawBT: it isn't installed on this phone");
+    await expect(v(page.getByRole("link", { name: "Get RawBT on Google Play" }))).toHaveAttribute("href", "https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter");
+    // Browser print stays available as a fallback.
+    await expect(v(page.getByTestId("receipt-browser-print"))).toBeVisible();
     await context.close();
   });
+
+  const rowsBySize: Record<number, number> = {};
+  for (const n of [1, 20, 30]) {
+    test(`${n}-item invoice: every item, the totals and the footer reach the printer image`, async ({ browser }) => {
+      const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
+      const page = await context.newPage();
+      await login(page);
+      await page.goto(`/deliveries/${ids[`long${n}`]}/receipt`);
+      await v(page.getByRole("radio", { name: "58 mm" })).click();
+      const receipt = v(page.getByTestId("thermal-receipt"));
+      const prices = Array.from({ length: n }, (_, i) => 100 + i);
+      const total = prices.reduce((a, b) => a + b, 0);
+      await expect(receipt.getByTestId("receipt-item")).toHaveCount(n);
+      await expect(receipt.getByTestId("receipt-item-name").first()).toHaveText("පවුලේ සැමට සම්පූර්ණ ආහාරයක් වන කිරි පිටි පැකට්ටුව අංක 1");
+      if (n > 1) await expect(receipt.getByTestId("receipt-item-name").nth(1)).toHaveText("Full Cream Milk Powder Family Pack 400 g, item number 2"); // English fallback
+      await expect(receipt.getByTestId("receipt-item-total").last()).toHaveText(`${prices[n - 1]}.00`);
+      await expect(receipt.getByTestId("receipt-total")).toHaveText(formatMoney(String(total)));
+      await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney(String(total)));
+      await expect(receipt.getByTestId("receipt-payment-status")).toHaveText("Unpaid");
+      await expect(receipt.getByTestId("receipt-shop-margin")).toContainText(formatMoney(String(20 * n)));
+      await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you!");
+      // No internal figures in the page.
+      const html = await (await page.request.get(`/deliveries/${ids[`long${n}`]}/receipt`)).text();
+      for (const secret of ["B-RCP-L", "80.0000", "PUR-RCP", "cogs", "unitCost", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
+
+      // The printer image (same drawing the RawBT job uses), from the downloaded receipt.
+      const toolbar = page.getByTestId("receipt-toolbar");
+      await expect(toolbar).not.toHaveAttribute("data-job-id", "", { timeout: 30_000 });
+      const jobRows = Number(await toolbar.getAttribute("data-job-rows"));
+      const download = page.waitForEvent("download");
+      await v(page.getByRole("button", { name: "Download receipt" })).click();
+      const image = pdfImage(readFileSync(await (await download).path()));
+      expect(image.width).toBe(384);
+      expect(image.height).toBe(jobRows);
+      rowsBySize[n] = image.height;
+      // Ink right down to the footer: the last printed row is within the 8 trailing blank rows kept.
+      const inked = (y: number) => image.bits.subarray(y * 48, (y + 1) * 48).some((b) => b !== 0);
+      let last = image.height - 1;
+      while (last > 0 && !inked(last)) last--;
+      expect(image.height - 1 - last).toBeLessThanOrEqual(8);
+      let first = 0;
+      while (first < image.height && !inked(first)) first++;
+      expect(first).toBeLessThan(60); // starts with the business name, nothing lost at the top either
+
+      // The RawBT job carries exactly this image, all of it: inside the link (short receipts) or as a picture file (long ones).
+      const job = Buffer.from(rasterJob(new Uint8Array(image.bits), 384, image.height, { feedLines: RAWBT_FEED_LINES }));
+      const route = rawbtRoute(bytesToBase64(job).length);
+      const action = v(page.getByTestId("receipt-rawbt"));
+      await expect(action).toHaveAttribute("data-route", route);
+      if (route === "direct") {
+        const href = (await action.getAttribute("href"))!;
+        expect(Buffer.from(href.slice("intent:base64,".length, href.indexOf("#")), "base64").equals(job)).toBe(true);
+      } else {
+        await expect(v(page.getByText("This receipt is long, so it goes to RawBT as a picture"))).toBeVisible();
+      }
+      if (n === 30) {
+        expect(rowsBySize[30]).toBeGreaterThan(rowsBySize[20]);
+        expect(rowsBySize[20]).toBeGreaterThan(rowsBySize[1]);
+        if (process.env.E2E_SCREENSHOTS) writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-30-items-printer.png`, rasterPng(job));
+      }
+      await context.close();
+    });
+  }
 });
 
 test.describe("Excel export", () => {
