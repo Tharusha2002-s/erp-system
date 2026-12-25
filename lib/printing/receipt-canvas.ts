@@ -17,10 +17,29 @@ function fontFamily(): string {
   return [latin, sinhala, "sans-serif"].filter(Boolean).join(", ");
 }
 
+/**
+ * The site's own web fonts (Geist, Noto Sans Sinhala), without next/font's
+ * "… Fallback" faces: those point at local("Arial"), which Android phones
+ * don't have, and asking for them makes document.fonts.load() reject with
+ * "A network error occurred." (the receipt then never got drawn).
+ */
+export function webFontNames(cssValues: string[]): string[] {
+  return cssValues
+    .flatMap((value) => value.split(","))
+    .map((name) => name.trim().replace(/^["']|["']$/g, ""))
+    .filter((name) => name && !/fallback/i.test(name));
+}
+
+/**
+ * Waits (at most 5 s) for the receipt fonts. Never fails: a font that can't
+ * load leaves the next font in the list (Android's own Sinhala font) to draw
+ * the text, which is better than no receipt at all.
+ */
 export async function loadReceiptFonts(): Promise<void> {
-  const family = fontFamily();
-  await Promise.all([document.fonts.load(`400 20px ${family}`, "Invoice 0123"), document.fonts.load(`700 20px ${family}`, "සබන් TOTAL")]);
-  await document.fonts.ready;
+  const style = getComputedStyle(document.documentElement);
+  const names = webFontNames([style.getPropertyValue("--font-geist-sans"), style.getPropertyValue("--font-noto-sinhala")]);
+  const loads = names.flatMap((name) => [400, 600, 700, 800].map((weight) => document.fonts.load(`${weight} 20px "${name}"`, /sinhala/i.test(name) ? "සබන් පොල් තෙල්" : "Invoice 0123 TOTAL")));
+  await Promise.race([Promise.allSettled([...loads, document.fonts.ready]), new Promise((resolve) => setTimeout(resolve, 5000))]);
 }
 
 const graphemes = (text: string) =>

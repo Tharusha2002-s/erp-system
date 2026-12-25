@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { formatMoney } from "../../lib/format";
 import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
 import { makePng } from "./fixtures/images";
 import { expect, login, test } from "./helpers";
+import { crc32, deflateSync } from "node:zlib";
 
 /**
  * Shop receipt for the 58 / 80 mm thermal printer (owner's design), the
@@ -13,6 +14,34 @@ import { expect, login, test } from "./helpers";
  * is exercised end to end against a simulated BLE printer that records the
  * ESC/POS bytes it receives.
  */
+
+/** Screenshots only: the GS v 0 bands of an ESC/POS job as a black-and-white PNG (what the printer burns). */
+function rasterPng(job: Buffer): Buffer {
+  const rows: Buffer[] = [];
+  let width = 0;
+  for (let i = 0; i + 8 <= job.length; ) {
+    if (job[i] === 0x1d && job[i + 1] === 0x76 && job[i + 2] === 0x30) {
+      const bytes = job[i + 4] + job[i + 5] * 256;
+      const height = job[i + 6] + job[i + 7] * 256;
+      width = bytes * 8;
+      for (let r = 0; r < height; r++) rows.push(Buffer.concat([Buffer.from([0]), Buffer.from(job.subarray(i + 8 + r * bytes, i + 8 + (r + 1) * bytes).map((b) => ~b & 0xff))]));
+      i += 8 + bytes * height;
+    } else i++;
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body) >>> 0, body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(rows.length, 4);
+  header[8] = 1; // 1 bit per pixel, greyscale
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
 
 const v = <T extends { filter(o: { visible: boolean }): T }>(locator: T) => locator.filter({ visible: true });
 const toast = (page: Page, text: string | RegExp) => page.locator("[data-sonner-toast]").filter({ hasText: text });
@@ -110,7 +139,6 @@ test.describe("business profile and shop receipt", () => {
     for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
     if (process.env.E2E_SCREENSHOTS) {
       await page.emulateMedia({ media: "print" });
-      const { writeFileSync } = await import("node:fs");
       writeFileSync(`${process.env.E2E_SCREENSHOTS}/invoice-a4.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
       await page.emulateMedia({ media: "screen" });
     }
@@ -125,7 +153,6 @@ test.describe("business profile and shop receipt", () => {
     if (process.env.E2E_SCREENSHOTS) {
       await report.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/report-a4.png` });
       await page.emulateMedia({ media: "print" });
-      const { writeFileSync } = await import("node:fs");
       writeFileSync(`${process.env.E2E_SCREENSHOTS}/report-a4.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
       await page.emulateMedia({ media: "screen" });
     }
@@ -165,6 +192,9 @@ test.describe("business profile and shop receipt", () => {
     for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "5983.13", "unitCost", "cogs", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
     // RawBT is an Android app: not offered on a desktop browser.
     await expect(page.getByTestId("receipt-rawbt")).toHaveCount(0);
+    // The owner's choice: only Download receipt (and Print with RawBT on Android); no other print or share buttons.
+    await expect(v(page.getByTestId("receipt-toolbar").getByRole("button", { name: "Download receipt" }))).toBeVisible();
+    for (const gone of ["Share image", "Bluetooth printer", "Print"]) await expect(page.getByRole("button", { name: gone, exact: true })).toHaveCount(0);
 
     // Fits the paper: 80 mm wide at 96 px per inch, and only the receipt prints.
     const width = await receipt.evaluate((el) => el.getBoundingClientRect().width);
@@ -177,16 +207,11 @@ test.describe("business profile and shop receipt", () => {
     expect(pdf.toString("latin1")).toMatch(/NotoSansSinhala/);
     if (process.env.E2E_SCREENSHOTS) {
       await receipt.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/receipt-80mm.png` });
-      const { writeFileSync } = await import("node:fs");
       writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-80mm.pdf`, pdf);
     }
   });
 
-  test("58 mm layout is remembered on this device and the image is at printer resolution", async ({ page }) => {
-    await page.addInitScript(() => {
-      // Desktop browsers may offer a share sheet; force the "save image" path.
-      Object.defineProperty(navigator, "canShare", { value: undefined, configurable: true });
-    });
+  test("58 mm layout is remembered on this device and the downloaded receipt is at printer resolution", async ({ page }) => {
     await login(page);
     await page.goto(`/deliveries/${ids.delivery}/receipt`);
     await v(page.getByRole("radio", { name: "58 mm" })).click();
@@ -198,75 +223,16 @@ test.describe("business profile and shop receipt", () => {
     if (process.env.E2E_SCREENSHOTS) await v(page.getByTestId("thermal-receipt")).screenshot({ path: `${process.env.E2E_SCREENSHOTS}/receipt-58mm.png` });
 
     const download = page.waitForEvent("download");
-    await v(page.getByRole("button", { name: "Share image" })).click();
+    await v(page.getByRole("button", { name: "Download receipt" })).click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe("INV-RCP-0001.png");
-    const png = readFileSync(await file.path());
-    expect(png.subarray(1, 4).toString()).toBe("PNG");
-    expect(png.readUInt32BE(16)).toBe(384); // 58 mm paper = 384 dots at 203 dpi
-    expect(png.readUInt32BE(20)).toBeGreaterThan(600);
-    if (process.env.E2E_SCREENSHOTS) {
-      const { writeFileSync } = await import("node:fs");
-      writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm-printer.png`, png);
-    }
-  });
-
-  test("Bluetooth printing sends an ESC/POS raster job to the chosen printer", async ({ page }) => {
-    // Simulates the owner's HPRT HM-A200U (58 mm, Bluetooth 4.0 LE): a decoy writable
-    // characteristic listed first, the ISSC print characteristic second, and a link that
-    // refuses writes longer than 20 bytes.
-    await page.addInitScript(() => {
-      const sent: number[] = [];
-      const decoy: number[] = [];
-      const sizes: number[] = [];
-      Object.assign(window, { __printed: sent, __decoy: decoy, __sizes: sizes });
-      const bytes = (data: Uint8Array) => new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
-      const notifyChannel = {
-        uuid: "49535343-1e4d-4bd9-ba61-23c647249616",
-        properties: { write: true, writeWithoutResponse: true, notify: true },
-        writeValueWithoutResponse: async (data: Uint8Array) => void decoy.push(...bytes(data)),
-      };
-      const printChannel = {
-        uuid: "49535343-8841-43f4-a8d4-ecbe34729bb3",
-        properties: { write: true, writeWithoutResponse: true, notify: false },
-        writeValueWithoutResponse: async (data: Uint8Array) => {
-          const b = bytes(data);
-          if (b.length > 20) throw new DOMException("GATT operation failed for unknown reason.", "NotSupportedError");
-          sizes.push(b.length);
-          sent.push(...b);
-        },
-      };
-      const gatt = {
-        connected: false,
-        async connect() {
-          gatt.connected = true;
-          return {
-            getPrimaryServices: async () => [
-              { uuid: "0000180a-0000-1000-8000-00805f9b34fb", getCharacteristics: async () => [] },
-              { uuid: "49535343-fe7d-4ae5-8fa9-9fafd205e455", getCharacteristics: async () => [notifyChannel, printChannel] },
-            ],
-          };
-        },
-      };
-      Object.defineProperty(navigator, "bluetooth", { value: { requestDevice: async () => ({ name: "HM-A200U-2A47", gatt }) }, configurable: true });
-    });
-    await login(page);
-    await page.goto(`/deliveries/${ids.delivery}/receipt`); // new context: the business default (80 mm)
-    await expect(v(page.getByTestId("thermal-receipt"))).toHaveAttribute("data-paper", "80");
-    await v(page.getByRole("button", { name: "Bluetooth printer" })).click();
-    await expect(v(page.getByTestId("receipt-status"))).toHaveText("Sent to HM-A200U-2A47 (58 mm).", { timeout: 60_000 });
-    const printed = await page.evaluate(() => {
-      const w = window as unknown as { __printed: number[]; __decoy: number[]; __sizes: number[] };
-      return { head: w.__printed.slice(0, 10), tail: w.__printed.slice(-3), length: w.__printed.length, decoy: w.__decoy.length, largest: Math.max(...w.__sizes) };
-    });
-    expect(printed.head).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 48, 0, 64, 0]); // reset, raster 384 dots wide (58 mm), 64-row band
-    expect(printed.tail).toEqual([0x1b, 0x64, 4]); // feed
-    expect(printed.length).toBeGreaterThan(48 * 600);
-    expect(printed.decoy).toBe(0); // nothing went to the notification channel
-    expect(printed.largest).toBeLessThanOrEqual(20); // fell back to 20-byte writes after the refusal
-    // The 58 mm printer switched the receipt to 58 mm and it is remembered on this device.
-    await expect(v(page.getByTestId("thermal-receipt"))).toHaveAttribute("data-paper", "58");
-    await expect(v(page.getByRole("button", { name: "Print on HM-A200U-2A47" }))).toBeVisible();
+    expect(file.suggestedFilename()).toBe("INV-RCP-0001-receipt-58mm.pdf");
+    const pdf = readFileSync(await file.path()).toString("latin1");
+    expect(pdf.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdf).toMatch(/\/MediaBox \[0 0 164\.409 /); // 58 mm wide
+    const size = /\/Width (\d+) \/Height (\d+) \/ColorSpace \/DeviceGray \/BitsPerComponent 1/.exec(pdf)!;
+    expect(Number(size[1])).toBe(384); // 58 mm paper = 384 dots at 203 dpi
+    expect(Number(size[2])).toBeGreaterThan(600);
+    await expect(v(page.getByTestId("receipt-status"))).toHaveText("Receipt PDF downloaded (58 mm wide).");
   });
 });
 
@@ -315,9 +281,9 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     expect(Number(box[2])).toBeLessThan(842); // shorter than A4
     await page.emulateMedia({ media: "screen" });
 
-    // Download PDF: one page as wide as the roll holding the 384-dot printer image.
+    // Download receipt: one page as wide as the roll holding the 384-dot printer image.
     const download = page.waitForEvent("download");
-    await v(page.getByRole("button", { name: "Download PDF" })).click();
+    await v(page.getByRole("button", { name: "Download receipt" })).click();
     const file = await download;
     expect(file.suggestedFilename()).toBe("INV-RCP-0001-receipt-58mm.pdf");
     const receiptPdf = readFileSync(await file.path()).toString("latin1");
@@ -325,7 +291,6 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     expect(receiptPdf).toMatch(/\/MediaBox \[0 0 164\.409 /);
     expect(receiptPdf).toMatch(/\/Width 384 \/Height \d+ \/ColorSpace \/DeviceGray \/BitsPerComponent 1/);
     if (process.env.E2E_SCREENSHOTS) {
-      const { writeFileSync } = await import("node:fs");
       writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm.pdf`, readFileSync(await file.path()));
       await receipt.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/receipt-58mm-android.png` });
     }
@@ -334,6 +299,11 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
 
   test("Print with RawBT hands RawBT the ESC/POS image; no RawBT, no false success, and no accidental second copy", async ({ browser }) => {
     const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
+    // As on the owner's phone: font loading fails with "A network error occurred." (next/font's fallback
+    // faces point at local Arial, which Android lacks). The receipt must still be prepared and sent.
+    await context.addInitScript(() => {
+      FontFaceSet.prototype.load = () => Promise.reject(new DOMException("A network error occurred.", "NetworkError"));
+    });
     const page = await context.newPage();
     await login(page);
     await page.goto(`/deliveries/${ids.delivery}/receipt`);
@@ -350,6 +320,9 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     expect([...job.subarray(0, 10)]).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 48, 0, 64, 0]); // reset, raster 384 dots (48 mm) wide
     expect([...job.subarray(-3)]).toEqual([0x1b, 0x64, 4]);
     expect(job.length).toBeGreaterThan(48 * 600);
+    await expect(page.getByTestId("receipt-status")).toHaveCount(0); // no error although every font load failed
+    await expect(page.getByRole("button", { name: "Share image" })).toHaveCount(0);
+    if (process.env.E2E_SCREENSHOTS) writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm-printer.png`, rasterPng(job));
 
     // Here nothing handles intent: links (as on a phone without RawBT): the page must not claim success.
     await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest("[data-testid=receipt-rawbt]") && e.preventDefault(), true));

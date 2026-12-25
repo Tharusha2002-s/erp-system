@@ -4,13 +4,14 @@ The guide for the owner's printer: **HPRT MA200U-2A47 (HM-A200U)**: 58 mm paper,
 
 ## How printing works
 
-| Button on the receipt page | What happens | Use it for |
-|---|---|---|
-| **Print with RawBT** (Android only) | The page draws the receipt as a black-and-white picture at printer resolution (384 dots for 58 mm) and hands it to RawBT as ESC/POS raster data. RawBT connects to the printer over Bluetooth and prints it. | Everyday printing on the phone. Sinhala always prints correctly because the printer receives a picture, not text. |
-| **Print** | Android's print screen. The page is exactly receipt-sized (58 mm × receipt length), never A4. | Printing through the RawBT print service, or "Save as PDF". |
-| **Bluetooth printer** | The page connects to the printer itself (Chrome or the app), without RawBT. | A backup when RawBT isn't available. |
-| **Download PDF** | A PDF one page long, 58 mm wide, holding the same picture the printer gets. | Keeping a copy, WhatsApp, or opening it in RawBT. |
-| **Share image** | The same picture as a PNG. | Sending it to RawBT or another printer app. |
+The receipt page has two actions (the owner's choice):
+
+| Button | What happens |
+|---|---|
+| **Print with RawBT** (Android only) | The page draws the receipt as a black-and-white picture at printer resolution (384 dots for 58 mm) and hands it to RawBT as ESC/POS raster data. RawBT connects to the printer over Bluetooth and prints it. Sinhala always prints correctly because the printer receives a picture, not text. |
+| **Download receipt** | A PDF, one page, as wide as the roll (58 mm), holding the same picture the printer gets. In the Android app it opens the share sheet (save it, or choose RawBT to print it). |
+
+If the page is printed from the browser menu anyway, it prints on receipt-sized paper (58 mm × receipt length), never A4.
 
 The A4 invoice (office printer, A4 PDF) is still under **Delivery → A4 invoice**, with **Print A4 / Save PDF**. The A4 page links to the **Thermal receipt (58 mm)**, and the receipt page links back to the A4 invoice.
 
@@ -30,10 +31,7 @@ Menu names can differ a little between RawBT versions. Look for the closest matc
    - Allow the Bluetooth (and, on Android 11 or older, location) permission when RawBT asks. Android needs it to see Bluetooth printers.
 5. **Set the paper in RawBT.** In RawBT's printer settings, choose an **ESC/POS** printer with **58 mm** paper. The print width is **48 mm / 384 dots**.
 6. **Test RawBT on its own.** Use RawBT's own **test print**. If that doesn't print, fix the connection in RawBT first (see "If it doesn't print").
-7. **Optional: the Print button route.**
-   - Go to Android **Settings → Connected devices → Connection preferences → Printing** and turn on **RawBT print service**.
-   - In the print screen, pick the **RawBT** printer and the **58 mm** paper size (not A4).
-8. **In the ERP,** open any delivery → **Print receipt** and set **Paper** to **58 mm**. The phone remembers this. You can also set **Settings → Receipt paper width → 58 mm** so every device starts at 58 mm.
+7. **In the ERP,** open any delivery → **Print receipt** and set **Paper** to **58 mm**. The phone remembers this. You can also set **Settings → Receipt paper width → 58 mm** so every device starts at 58 mm.
 
 ## Printing a receipt
 
@@ -50,11 +48,11 @@ Menu names can differ a little between RawBT versions. Look for the closest matc
 | "RawBT didn't open" on the page | RawBT isn't installed or is disabled. Install or enable it (the page has a Google Play link), then tap again. |
 | "RawBT is not installed on this phone" | Chrome found no RawBT. Install it from Google Play and do the one-time setup. |
 | RawBT says it can't connect | Turn Bluetooth on, keep the printer within 1–2 m, turn the printer off and on, then print again. Try the other connection type in RawBT (Bluetooth ↔ Bluetooth LE). |
-| RawBT can't connect after you used "Bluetooth printer" on the page | Only one app can be connected to the printer. The page lets go of the printer when you tap Print with RawBT or leave the page. If it's still busy, reload the page or turn the printer off and on. |
+| RawBT can't connect and another printer app is open | Only one app can be connected to the printer. Close the other app, or turn the printer off and on. |
+| "The receipt couldn't be prepared for printing" | Tap Print with RawBT once to prepare it again, then tap again when it's ready. (Fixed cause: font loading on Android used to fail with "A network error occurred.") |
 | Blank paper | The roll is in the wrong way round. Turn it so the shiny side faces the print head. |
 | Faded print | Battery low: charge the printer. |
 | Printer light blinking, nothing prints | Out of paper or lid open: load paper, close the lid, print again. |
-| Text tiny, or an A4 page in the print screen | You used **Print** with A4 selected. Choose the RawBT printer and the 58 mm paper size, or use **Print with RawBT**. |
 | Right side cut off | The page's Paper is set to 80 mm. Choose **58 mm**. |
 
 ## Tests
@@ -79,8 +77,9 @@ Menu names can differ a little between RawBT versions. Look for the closest matc
     - a second copy needs confirmation;
     - success is only claimed as "Sent to RawBT";
     - the not-installed page works;
-    - the receipt PDF downloads at 58 mm;
-  - the direct Bluetooth path still works against a simulated HM-A200U.
+    - the receipt is still prepared and sent when every font load fails (what happened on the owner's phone);
+  - the receipt PDF downloads at 58 mm;
+  - only Download receipt and Print with RawBT are offered.
 
 **Needs the real printer** (not yet done):
 
@@ -90,5 +89,5 @@ Menu names can differ a little between RawBT versions. Look for the closest matc
 4. A long invoice (20 or more items) prints completely, with no blank paper after it.
 5. Turn the printer off, tap Print with RawBT, and check that RawBT shows its connection error. Turn it on and tap again: it prints, and the page asked before the second copy.
 6. Out of paper or lid open: RawBT or the printer shows the problem, and after reloading paper the next print works.
-7. The Print button → RawBT print service at 58 mm gives a readable receipt (not an A4 page shrunk down).
+7. Download receipt saves a 58 mm PDF, and opening it in RawBT prints it.
 8. The A4 invoice still prints on an office printer / Save as PDF in A4.
