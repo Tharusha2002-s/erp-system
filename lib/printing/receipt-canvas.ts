@@ -1,5 +1,5 @@
 import { PRINT_DOTS } from "./escpos";
-import type { ReceiptData } from "./receipt-data";
+import { businessContact, type ReceiptData } from "./receipt-data";
 
 /**
  * Draws the shop receipt on a canvas at printer resolution (384 dots for
@@ -65,7 +65,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
   // Larger type (owner's request): each piece of text still fits the paper,
   // a pair whose value would collide moves the value to its own line and a
   // narrow column cell shrinks to fit rather than overlap its neighbour.
-  const size = wide ? { base: 27, small: 24, title: 46, heading: 34, shop: 32, total: 38 } : { base: 23, small: 22, title: 36, heading: 28, shop: 27, total: 32 };
+  const size = wide ? { base: 30, small: 27, title: 50, heading: 38, shop: 36, total: 42 } : { base: 26, small: 25, title: 40, heading: 32, shop: 30, total: 36 };
   const gapX = 12;
 
   const run = (ctx: Ctx, draw: boolean): number => {
@@ -119,6 +119,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     ctx.fillStyle = "#000";
     ctx.strokeStyle = "#000";
     lines(data.business.name.toUpperCase(), size.title, 800, "center");
+    for (const t of businessContact(data)) lines(t, size.small, 400, "center");
     line(10, 4);
     font(size.heading, 700);
     y += size.heading * 1.25;
@@ -131,7 +132,8 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     y += 6;
     pair("Invoice No:", data.number, size.base, 600, 400);
     pair("Date Invoice:", data.date, size.base, 600, 400);
-    line(8, 2, [10, 7]);
+    if (data.time) pair("Time:", data.time, size.base, 600, 400);
+    line(12, 2, [10, 7]);
     lines("Invoice to:", size.base, 400);
     lines(data.shop.name, size.shop, 700);
     for (const t of [data.shop.owner, data.shop.address, data.shop.phone]) if (t) lines(t, size.base, 400);
@@ -205,7 +207,13 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     line(8, 3);
     pair("Amount Paid", data.paid, size.base, 600, 400);
     pair("Outstanding Balance", data.outstanding, size.base, 600, 700);
+    pair("Payment Status", data.paymentStatus, size.base, 600, 700);
     line(8, 3);
+    if (data.shopMargin) {
+      pair("Est. Shop Margin", data.shopMargin, size.base, 600, 700);
+      lines("If every item is sold at the retail prices above. An estimate.", size.small - 2, 400);
+      line(8, 1, [2, 4]);
+    }
     line(2, 2, [10, 7]);
     if (data.note) lines(data.note, size.small, 400);
 
@@ -222,7 +230,6 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     y += 4;
     if (data.business.signatoryName) lines(data.business.signatoryName, size.base, 600, "center");
     if (data.business.signatoryTitle) lines(data.business.signatoryTitle.toUpperCase(), size.small, 700, "center");
-    if (data.business.phone) lines(`Tel: ${data.business.phone}`, size.base, 400, "center");
     line(10, 2, [10, 7]);
     lines(data.business.footer, size.base + 2, 700, "center");
     return Math.ceil(y + pad + 10);
