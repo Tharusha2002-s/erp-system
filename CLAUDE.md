@@ -35,7 +35,7 @@ npm run brand:icons         # favicon + web + Android icons (-- --logo file.png 
 
 ## Where things are
 
-- Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`, `STAGE-13A-E2E-TEST-ANALYSIS.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`, `RAWBT-PRINTING.md` (thermal printer setup and tests).
+- Docs: `docs/IMPLEMENTATION-PLAN.md`, `IMPLEMENTATION-STATUS.md`, `TECHNICAL-DECISIONS.md`, stage reports (`STAGE-11-AUDIT-REPORT.md`, `STAGE-12-ANDROID-REPORT.md`, `STAGE-13A-DEPLOYMENT-READINESS-REPORT.md`, `STAGE-13A-E2E-TEST-ANALYSIS.md`), `DEPLOYMENT-ENVIRONMENT-VARIABLES.md`, `RAWBT-PRINTING.md` (thermal printer setup and tests), `SECURITY-PERFORMANCE-AUDIT.md` (security / performance review and checklists).
 - Modules: `lib/<module>/{actions,queries,validation,rules,posting}.ts`, pages in `app/(app)/<module>`, components in `components/<module>`.
 - A4 document layout (letterhead, cards, signatures, page footer): `components/reports/report-document.tsx`.
 - Integrity rules: `lib/integrity/checks.ts`. Reports: `lib/reports/*`. Android helpers: `lib/native/*`.
