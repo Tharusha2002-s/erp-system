@@ -4,7 +4,9 @@ import { strFromU8, unzipSync } from "fflate";
 import type { CustomerInvoice } from "../../lib/deliveries/queries";
 import { buildXlsx, columnName, excelDate, xlsxFileName } from "../../lib/export/xlsx";
 import { PRINT_DOTS, chunks, rasterJob, toMonochrome, trimBottom } from "../../lib/printing/escpos";
-import { receiptDataOf } from "../../lib/printing/receipt-data";
+import { RAWBT_PACKAGE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtUri } from "../../lib/printing/rawbt";
+import { businessContact, receiptDataOf, receiptProblem } from "../../lib/printing/receipt-data";
+import { receiptPdf } from "../../lib/printing/receipt-pdf";
 
 describe("ESC/POS raster", () => {
   it("printable widths at 203 dpi", () => {
@@ -66,7 +68,13 @@ describe("Excel writer", () => {
         name: "Profit/loss: Dec [2026]",
         heading: ["Profit and loss", "ABEYSEKARA DISTRIBUTORS"],
         columns: [{ label: "Product" }, { label: "Sales", width: 16 }, { label: "Date" }],
-        rows: [[{ t: "text", v: "සබන් & <Soap>" }, { t: "number", v: 1517.08, style: "money" }, { t: "date", v: "2026-12-23" }]],
+        rows: [
+          [
+            { t: "text", v: "සබන් & <Soap>" },
+            { t: "number", v: 1517.08, style: "money" },
+            { t: "date", v: "2026-12-23" },
+          ],
+        ],
         totals: [{ t: "text", v: "Total" }, { t: "number", v: 1517.08, style: "money" }, null],
         summary: [{ label: "Net profit", value: { t: "number", v: -20.5, style: "money" }, bold: true }],
       },
@@ -94,14 +102,60 @@ describe("thermal receipt data", () => {
   const invoice: CustomerInvoice = {
     number: "INV-2026-000012",
     date: "2026-05-10",
+    issuedAt: "2026-05-10T03:35:00.000Z", // 09:05 in Colombo (UTC+5:30)
+    timezone: "Asia/Colombo",
     status: "POSTED",
-    business: { name: "Abeysekara Distributors", address: null, phone: "077 000 0000", email: null, registrationNo: null, footerNote: null, logoUrl: null, signatoryName: "Tharidu abeysekara", signatoryTitle: "Warehouse Manager", receiptPaperMm: 58 },
+    business: {
+      name: "Abeysekara Distributors",
+      address: "5 Lake Road, Kandy",
+      phone: "077 000 0000",
+      email: null,
+      registrationNo: null,
+      footerNote: null,
+      logoUrl: null,
+      signatoryName: "Tharidu abeysekara",
+      signatoryTitle: "Warehouse Manager",
+      receiptPaperMm: 58,
+    },
     showShopProfit: true,
     shop: { name: "Saman Stores", ownerName: "Saman Perera", phone: "071 111 1111", address: "12 Main Street, Kandy" },
     lines: [
-      { productId: "p1", displayName: "සබන්", nameEn: "Soap", unit: "Piece", unitSymbol: "pcs", quantity: "10.000", distributorPrice: "150.00", retailPrice: "175.00", lineTotal: "1500.00", shopProfit: "250.00" },
-      { productId: "p1", displayName: "සබන්", nameEn: "Soap", unit: "Piece", unitSymbol: "pcs", quantity: "10.000", distributorPrice: "150.00", retailPrice: "175.00", lineTotal: "1500.00", shopProfit: "250.00" },
-      { productId: "p2", displayName: "Rice", nameEn: "Rice", unit: "Kilogram", unitSymbol: "kg", quantity: "2.500", distributorPrice: "333.33", retailPrice: "360.00", lineTotal: "833.33", shopProfit: "66.68" },
+      {
+        productId: "p1",
+        displayName: "සබන්",
+        nameEn: "Soap",
+        unit: "Piece",
+        unitSymbol: "pcs",
+        quantity: "10.000",
+        distributorPrice: "150.00",
+        retailPrice: "175.00",
+        lineTotal: "1500.00",
+        shopProfit: "250.00",
+      },
+      {
+        productId: "p1",
+        displayName: "සබන්",
+        nameEn: "Soap",
+        unit: "Piece",
+        unitSymbol: "pcs",
+        quantity: "10.000",
+        distributorPrice: "150.00",
+        retailPrice: "175.00",
+        lineTotal: "1500.00",
+        shopProfit: "250.00",
+      },
+      {
+        productId: "p2",
+        displayName: "Rice",
+        nameEn: "Rice",
+        unit: "Kilogram",
+        unitSymbol: "kg",
+        quantity: "2.500",
+        distributorPrice: "333.33",
+        retailPrice: "360.00",
+        lineTotal: "833.33",
+        shopProfit: "66.68",
+      },
     ],
     total: "3833.33",
     shopProfit: "566.68",
@@ -126,8 +180,82 @@ describe("thermal receipt data", () => {
     assert.equal(r.business.footer, "Thank you!");
     assert.equal(r.business.signatoryTitle, "Warehouse Manager");
   });
-  it("carries no cost, batch or profit field", () => {
-    const json = JSON.stringify(receiptDataOf(invoice));
-    for (const word of ["cost", "batch", "profit", "cogs"]) assert.doesNotMatch(json, new RegExp(word, "i"));
+  it("adds contact, time, payment status and the shop's own margin", () => {
+    const r = receiptDataOf(invoice);
+    assert.equal(r.time, "09:05");
+    assert.equal(r.paymentStatus, "Partially paid");
+    assert.equal(r.shopMargin, "Rs. 566.68");
+    assert.deepEqual(businessContact(r), ["5 Lake Road, Kandy", "Tel: 077 000 0000"]);
+    // Settings can hide the shop margin; a void invoice shows none and says Void.
+    assert.equal(receiptDataOf({ ...invoice, showShopProfit: false }).shopMargin, null);
+    const voided = receiptDataOf({ ...invoice, status: "VOIDED" });
+    assert.equal(voided.shopMargin, null);
+    assert.equal(voided.paymentStatus, "Void");
+  });
+  it("carries no cost, batch, COGS or company-profit field", () => {
+    const r = receiptDataOf(invoice);
+    const json = JSON.stringify(r);
+    for (const word of ["cost", "batch", "cogs", "gross", "supplier", "buying"]) assert.doesNotMatch(json, new RegExp(word, "i"));
+    // The only profit-like figure is the shop's own estimated margin, exactly the invoice's shopProfit.
+    assert.deepEqual(Object.keys(r).sort(), ["business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "rows", "shop", "shopMargin", "time", "total", "voided"]);
+  });
+  it("refuses an empty or broken receipt", () => {
+    const r = receiptDataOf(invoice);
+    assert.equal(receiptProblem(r), null);
+    assert.equal(receiptProblem({ ...r, rows: [] }), "The invoice has no items to print.");
+    assert.match(receiptProblem({ ...r, rows: [{ ...r.rows[0], name: " " }] })!, /missing its name/);
+    assert.match(receiptProblem({ ...r, total: "" })!, /totals are missing/);
+  });
+});
+
+describe("RawBT hand-off", () => {
+  const job = rasterJob(new Uint8Array(48 * 2).fill(0xff), 384, 2);
+  const base64 = bytesToBase64(job);
+  it("sends the raw ESC/POS bytes as standard base64", () => {
+    assert.deepEqual([...Buffer.from(base64, "base64")], [...job]);
+    assert.equal(bytesToBase64(new Uint8Array(70_000).fill(7)), Buffer.alloc(70_000, 7).toString("base64")); // larger than one chunk
+  });
+  it("uses RawBT's rawbt:base64 URI in the app and a Chrome intent link with a fallback in the browser", () => {
+    assert.equal(rawbtUri(base64), `rawbt:base64,${base64}`);
+    const url = rawbtIntentUrl(base64, "https://erp.example/deliveries/x/receipt?rawbt=missing");
+    assert.equal(url, `intent:base64,${base64}#Intent;scheme=rawbt;package=${RAWBT_PACKAGE};S.browser_fallback_url=https%3A%2F%2Ferp.example%2Fdeliveries%2Fx%2Freceipt%3Frawbt%3Dmissing;end;`);
+    assert.equal(RAWBT_PACKAGE, "ru.a402d.rawbtprinter");
+    assert.doesNotMatch(url.split("#")[0], /[#\s]/);
+  });
+  it("is offered on Android only", () => {
+    assert.equal(isAndroid("Mozilla/5.0 (Linux; Android 14; SM-A145F) Chrome/131.0 Mobile"), true);
+    assert.equal(isAndroid("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0"), false);
+  });
+});
+
+describe("thermal receipt PDF", () => {
+  const width = 384;
+  const height = 800; // 100 mm of receipt
+  const bits = new Uint8Array((width / 8) * height);
+  bits[0] = 0x80;
+  const pdf = receiptPdf(bits, width, height, 58, "INV-1 receipt");
+  const text = Buffer.from(pdf).toString("latin1");
+  it("is one page exactly 58 mm wide holding the 48 mm, 203 dpi printer image", () => {
+    assert.equal(text.slice(0, 8), "%PDF-1.4");
+    assert.match(text, /\/Count 1 /);
+    const box = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(text)!;
+    assert.ok(Math.abs(Number(box[1]) - (58 * 72) / 25.4) < 0.01, "page width = 58 mm");
+    assert.ok(Math.abs(Number(box[2]) - ((100 + 4) * 72) / 25.4) < 0.01, "page height = receipt + 2 mm margins");
+    assert.match(text, /\/Width 384 \/Height 800 \/ColorSpace \/DeviceGray \/BitsPerComponent 1 \/Decode \[1 0\]/);
+    const cm = /q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm/.exec(text)!;
+    assert.ok(Math.abs(Number(cm[1]) - (48 * 72) / 25.4) < 0.01, "image is 48 mm wide");
+    assert.ok(Math.abs(Number(cm[3]) - (5 * 72) / 25.4) < 0.01, "5 mm side margins");
+  });
+  it("has a valid cross-reference table", () => {
+    const xref = Number(/startxref\n(\d+)/.exec(text)![1]);
+    assert.equal(text.slice(xref, xref + 4), "xref");
+    const offsets = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+    assert.equal(offsets.length, 6);
+    offsets.forEach((o, i) => assert.equal(text.slice(o, o + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
+    assert.ok(text.endsWith("%%EOF\n"));
+  });
+  it("rejects a broken image", () => {
+    assert.throws(() => receiptPdf(bits, 383, height, 58, "x"), /Invalid/);
+    assert.throws(() => receiptPdf(bits.subarray(0, 10), width, height, 58, "x"), /incomplete/);
   });
 });

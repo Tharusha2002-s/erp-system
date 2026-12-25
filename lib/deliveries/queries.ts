@@ -533,6 +533,9 @@ export type DeliveryDetail = NonNullable<Awaited<ReturnType<typeof getDelivery>>
 export type CustomerInvoice = {
   number: string;
   date: string;
+  /** When the invoice was recorded (ISO), shown with the business time zone. */
+  issuedAt: string;
+  timezone: string;
   status: RecordStatus;
   business: {
     name: string;
@@ -567,12 +570,13 @@ export type CustomerInvoice = {
 export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | null> {
   await verifySession();
   if (!UUID_RE.test(id)) return null;
-  const [delivery, settings, { currency }] = await Promise.all([
+  const [delivery, settings, { currency, timezone }] = await Promise.all([
     prisma.delivery.findUnique({
       where: { id },
       select: {
         invoiceNumber: true,
         deliveryDate: true,
+        createdAt: true,
         status: true,
         shopNameSnapshot: true,
         shopOwnerNameSnapshot: true,
@@ -623,6 +627,8 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
   return {
     number: delivery.invoiceNumber,
     date: fromDbDate(delivery.deliveryDate),
+    issuedAt: delivery.createdAt.toISOString(),
+    timezone,
     status: delivery.status,
     business: {
       name: settings?.businessName ?? "Retail Distribution",

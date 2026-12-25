@@ -335,8 +335,11 @@ test.describe("new delivery", () => {
     const forbidden = ["B-DLV-", "Ceylon Traders", "Lanka Soap", "PUR-DLV", "4,401.25", "4401.25", "1,517.08", "1517.08", "180.5", "100.0000", "120.0000", "SECRET-INTERNAL-NOTE", "unit_cost", "unitCost", "cogs", "lineCost", "Gross profit", "Buying"];
     const html = await (await page.request.get(`/deliveries/${ids.inv1}/invoice`)).text();
     const text = await doc.innerText();
+    // The 58 mm thermal receipt is built from the same shop-facing data: no internal figures either.
+    const receiptHtml = await (await page.request.get(`/deliveries/${ids.inv1}/receipt`)).text();
     for (const value of forbidden) {
       expect(html, `invoice HTML must not contain ${value}`).not.toContain(value);
+      expect(receiptHtml, `receipt HTML must not contain ${value}`).not.toContain(value);
       expect(text).not.toContain(value);
     }
 
@@ -347,11 +350,15 @@ test.describe("new delivery", () => {
     });
     expect(sinhalaFont).toBe(true);
 
-    // Print layout and PDF with the font embedded.
+    // A4 print and the way to the thermal receipt are offered on screen...
+    await expect(v(page.getByRole("button", { name: "Print A4 / Save PDF" }))).toBeVisible();
+    await expect(v(page.getByRole("link", { name: "Thermal receipt (58 mm)" }))).toHaveAttribute("href", `/deliveries/${ids.inv1}/receipt`);
+    // ...and hidden in the print layout; PDF with the font embedded.
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("complementary")).toBeHidden();
     await expect(page.getByRole("banner")).toBeHidden();
-    await expect(v(page.getByRole("button", { name: "Print / PDF" }))).toHaveCount(0);
+    await expect(v(page.getByRole("button", { name: "Print A4 / Save PDF" }))).toHaveCount(0);
+    await expect(v(page.getByRole("link", { name: "Thermal receipt (58 mm)" }))).toHaveCount(0);
     const pdf = await page.pdf({ format: "A4", printBackground: true });
     expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
     expect(pdf.toString("latin1")).toMatch(/NotoSansSinhala/);

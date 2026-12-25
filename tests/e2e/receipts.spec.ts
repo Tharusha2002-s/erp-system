@@ -163,6 +163,8 @@ test.describe("business profile and shop receipt", () => {
 
     const html = await (await page.request.get(`/deliveries/${ids.delivery}/receipt`)).text();
     for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "5983.13", "unitCost", "cogs", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
+    // RawBT is an Android app: not offered on a desktop browser.
+    await expect(page.getByTestId("receipt-rawbt")).toHaveCount(0);
 
     // Fits the paper: 80 mm wide at 96 px per inch, and only the receipt prints.
     const width = await receipt.evaluate((el) => el.getBoundingClientRect().width);
@@ -265,6 +267,118 @@ test.describe("business profile and shop receipt", () => {
     // The 58 mm printer switched the receipt to 58 mm and it is remembered on this device.
     await expect(v(page.getByTestId("thermal-receipt"))).toHaveAttribute("data-paper", "58");
     await expect(v(page.getByRole("button", { name: "Print on HM-A200U-2A47" }))).toBeVisible();
+  });
+});
+
+test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
+  const ANDROID_CHROME = "Mozilla/5.0 (Linux; Android 14; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+  test("the 58 mm receipt fits the 48 mm print width, prints as one receipt-sized page and has the shop's details", async ({ browser }) => {
+    const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
+    const page = await context.newPage();
+    await login(page);
+    await page.goto(`/deliveries/${ids.delivery}/receipt`);
+    await v(page.getByRole("radio", { name: "58 mm" })).click();
+    const receipt = v(page.getByTestId("thermal-receipt"));
+    await expect(receipt).toHaveAttribute("data-paper", "58");
+    await expect(receipt.getByTestId("receipt-time")).toHaveText(/^\d{2}:\d{2}$/);
+    await expect(receipt.getByTestId("receipt-payment-status")).toHaveText("Unpaid");
+    await expect(receipt.getByTestId("receipt-shop-margin")).toContainText(formatMoney("980"));
+    await expect(receipt.getByTestId("receipt-business-contact")).toContainText(["Tel: 077 123 9876"]);
+    await expect(receipt.getByTestId("receipt-item-name")).toHaveText(["පොල් තෙල්", "Mysore Dhal"]); // Sinhala first, English fallback
+
+    // 58 mm paper, 5 mm each side, 48 mm of content; nothing sticks out of the 48 mm.
+    const fit = await receipt.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      const left = box.left + parseFloat(style.paddingLeft);
+      const right = box.right - parseFloat(style.paddingRight);
+      const outside = [...el.querySelectorAll("*")].filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && (r.left < left - 0.5 || r.right > right + 0.5);
+      }).length;
+      return { width: box.width, content: right - left, outside, overflow: el.scrollWidth - el.clientWidth };
+    });
+    const mm = (n: number) => (n * 96) / 25.4;
+    expect(Math.abs(fit.width - mm(58))).toBeLessThan(1);
+    expect(Math.abs(fit.content - mm(48))).toBeLessThan(1);
+    expect(fit.outside).toBe(0);
+    expect(fit.overflow).toBeLessThanOrEqual(0);
+
+    // Printing uses the page size the receipt declares: one 58 mm page, never A4, no blank pages.
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByTestId("receipt-toolbar")).toBeHidden();
+    const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+    expect(pdf.match(/\/Type\s*\/Page\b(?!s)/g)?.length).toBe(1);
+    const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf)!;
+    expect(Math.abs(Number(box[1]) - (58 * 72) / 25.4)).toBeLessThan(1.5); // 58 mm wide, not 595 pt (A4)
+    expect(Number(box[2])).toBeLessThan(842); // shorter than A4
+    await page.emulateMedia({ media: "screen" });
+
+    // Download PDF: one page as wide as the roll holding the 384-dot printer image.
+    const download = page.waitForEvent("download");
+    await v(page.getByRole("button", { name: "Download PDF" })).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("INV-RCP-0001-receipt-58mm.pdf");
+    const receiptPdf = readFileSync(await file.path()).toString("latin1");
+    expect(receiptPdf.startsWith("%PDF-1.4")).toBe(true);
+    expect(receiptPdf).toMatch(/\/MediaBox \[0 0 164\.409 /);
+    expect(receiptPdf).toMatch(/\/Width 384 \/Height \d+ \/ColorSpace \/DeviceGray \/BitsPerComponent 1/);
+    if (process.env.E2E_SCREENSHOTS) {
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm.pdf`, readFileSync(await file.path()));
+      await receipt.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/receipt-58mm-android.png` });
+    }
+    await context.close();
+  });
+
+  test("Print with RawBT hands RawBT the ESC/POS image; no RawBT, no false success, and no accidental second copy", async ({ browser }) => {
+    const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
+    const page = await context.newPage();
+    await login(page);
+    await page.goto(`/deliveries/${ids.delivery}/receipt`);
+    await v(page.getByRole("radio", { name: "58 mm" })).click();
+    const link = v(page.getByTestId("receipt-rawbt"));
+    await expect(link).toHaveAttribute("href", /^intent:base64,/, { timeout: 30_000 });
+    await expect(link).toHaveText("Print with RawBT");
+    const href = (await link.getAttribute("href"))!;
+    const [data, intent] = href.split("#");
+    expect(intent).toMatch(/^Intent;scheme=rawbt;package=ru\.a402d\.rawbtprinter;S\.browser_fallback_url=[^;]+;end;$/);
+    const fallback = decodeURIComponent(/S\.browser_fallback_url=([^;]+)/.exec(intent)![1]);
+    expect(new URL(fallback).pathname + new URL(fallback).search).toBe(`/deliveries/${ids.delivery}/receipt?rawbt=missing`);
+    const job = Buffer.from(data.slice("intent:base64,".length), "base64");
+    expect([...job.subarray(0, 10)]).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 48, 0, 64, 0]); // reset, raster 384 dots (48 mm) wide
+    expect([...job.subarray(-3)]).toEqual([0x1b, 0x64, 4]);
+    expect(job.length).toBeGreaterThan(48 * 600);
+
+    // Here nothing handles intent: links (as on a phone without RawBT): the page must not claim success.
+    await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest("[data-testid=receipt-rawbt]") && e.preventDefault(), true));
+    await link.click();
+    await expect(v(page.getByTestId("receipt-status"))).toContainText("RawBT didn't open", { timeout: 10_000 });
+    await expect(v(page.getByRole("link", { name: "Get RawBT on Google Play" }))).toHaveAttribute("href", "https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter");
+
+    // A second tap asks first; declining sends nothing.
+    await expect(link).toHaveText("Print again with RawBT");
+    let question = "";
+    page.once("dialog", (dialog) => {
+      question = dialog.message();
+      void dialog.dismiss();
+    });
+    await link.click();
+    expect(question).toMatch(/already sent to RawBT at \d{2}:\d{2}\. Print another copy\?/);
+    await expect(page.getByTestId("receipt-status")).toHaveCount(0);
+
+    // Accepting, and Android switching to RawBT (the page loses focus): reported as handed over, not as printed.
+    page.once("dialog", (dialog) => void dialog.accept());
+    await link.click();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(v(page.getByTestId("receipt-status"))).toContainText(/Sent to RawBT at \d{2}:\d{2} \(58 mm\)\. Check the printed receipt\./, { timeout: 10_000 });
+
+    // Chrome's fallback when RawBT isn't installed.
+    await page.goto(`/deliveries/${ids.delivery}/receipt?rawbt=missing`);
+    await expect(v(page.getByTestId("receipt-status"))).toContainText("RawBT is not installed on this phone");
+    await expect(v(page.getByRole("link", { name: "Get RawBT on Google Play" }))).toBeVisible();
+    await context.close();
   });
 });
 

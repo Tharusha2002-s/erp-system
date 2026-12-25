@@ -33,7 +33,7 @@ async function Receipt({ params }: { params: PageProps<"/deliveries/[id]/receipt
           Back to {invoice.number}
         </Link>
         <Link href={`/deliveries/${id}/invoice`} className="text-sm text-muted-foreground hover:text-foreground hover:underline">
-          A4 invoice →
+          A4 invoice (office printer / PDF) →
         </Link>
       </div>
       <ReceiptPrinter data={receiptDataOf(invoice)} />

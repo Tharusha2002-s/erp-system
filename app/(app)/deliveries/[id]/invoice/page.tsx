@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ReceiptText } from "lucide-react";
 import { InvoiceDocument } from "@/components/deliveries/invoice-document";
 import { PrintButton } from "@/components/inventory/print-button";
 import { DetailSkeleton } from "@/components/page-parts";
@@ -35,9 +35,13 @@ async function Invoice({ params }: { params: PageProps<"/deliveries/[id]/invoice
           <ArrowLeft className="size-4" aria-hidden />
           Back to {invoice.number}
         </Link>
-        <div className="flex items-center gap-3">
-          <p className="hidden text-xs text-muted-foreground sm:block">Shop copy: selling prices only, no costs.</p>
-          <PrintButton />
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="hidden text-xs text-muted-foreground sm:block">Shop copy: selling prices only, no costs. A4 paper; for the thermal printer use the receipt.</p>
+          <Link href={`/deliveries/${id}/receipt`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium hover:bg-muted" data-testid="invoice-thermal-link">
+            <ReceiptText className="size-4" aria-hidden />
+            Thermal receipt (58 mm)
+          </Link>
+          <PrintButton label="Print A4 / Save PDF" />
         </div>
       </div>
       <InvoiceDocument invoice={invoice} />

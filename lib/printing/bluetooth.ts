@@ -84,6 +84,8 @@ type Printer = {
   name: string;
   isConnected(): boolean;
   reconnect(): Promise<void>;
+  /** Releases the printer (a Bluetooth LE printer accepts one connection: RawBT can't connect while this page holds it). */
+  disconnect(): Promise<void>;
   /** Bytes per write that the link accepts. */
   chunkSize(): number;
   write(part: Uint8Array): Promise<void>;
@@ -98,7 +100,7 @@ type Characteristic = {
   writeValue?: (data: BufferSource) => Promise<void>;
 };
 type Service = { uuid?: string; getCharacteristics(): Promise<Characteristic[]> };
-type Device = { name?: string; gatt?: { connected: boolean; connect(): Promise<{ getPrimaryServices(): Promise<Service[]> }> } };
+type Device = { name?: string; gatt?: { connected: boolean; connect(): Promise<{ getPrimaryServices(): Promise<Service[]> }>; disconnect?: () => void } };
 type BluetoothApi = { requestDevice(options: unknown): Promise<Device> };
 
 async function webWritable(device: Device): Promise<Characteristic> {
@@ -125,6 +127,9 @@ async function connectWeb(): Promise<Printer> {
     isConnected: () => Boolean(device.gatt?.connected),
     reconnect: async () => {
       characteristic = await webWritable(device);
+    },
+    disconnect: async () => {
+      if (device.gatt?.connected) device.gatt.disconnect?.();
     },
     chunkSize: () => webChunkSize(navigator.userAgent, characteristic.properties.writeWithoutResponse),
     write: (part) => {
@@ -177,6 +182,10 @@ async function connectNative(): Promise<Printer> {
     name: device.name ?? "Bluetooth printer",
     isConnected: () => connected,
     reconnect: open,
+    disconnect: async () => {
+      connected = false;
+      await BleClient.disconnect(device.deviceId).catch(() => undefined);
+    },
     chunkSize: () => bleChunkSize(mtu, target?.withoutResponse ?? false),
     write: (part) => {
       const t = target!;
@@ -207,6 +216,13 @@ export async function connectPrinter(): Promise<string> {
 
 export function connectedPrinterName(): string | null {
   return current?.isConnected() ? current.name : null;
+}
+
+/** Lets go of the printer so another app (RawBT) can connect to it. Safe to call when nothing is connected. */
+export async function disconnectPrinter(): Promise<void> {
+  const printer = current;
+  current = null;
+  await printer?.disconnect().catch(() => undefined);
 }
 
 /**
