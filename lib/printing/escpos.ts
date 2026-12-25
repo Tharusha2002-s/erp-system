@@ -38,12 +38,12 @@ export function trimBottom(bits: Uint8Array, bytesPerRow: number, height: number
 
 /**
  * Full job: ESC @ (reset), the image in bands of `band` rows (GS v 0 m=0),
- * then feed `feedLines` lines so the receipt clears the tear bar. Bands keep
- * each command within small printer buffers.
+ * then feed `feedLines` lines so the receipt clears the tear bar. Bands of 64
+ * rows (3 KB at 58 mm) keep each command within small portable-printer buffers.
  */
 export function rasterJob(bits: Uint8Array, width: number, height: number, options: { band?: number; feedLines?: number } = {}): Uint8Array {
   const bytesPerRow = width / 8;
-  const band = Math.max(1, Math.min(options.band ?? 128, 255));
+  const band = Math.max(1, Math.min(options.band ?? 64, 255));
   const parts: number[][] = [[0x1b, 0x40]];
   for (let top = 0; top < height; top += band) {
     const rows = Math.min(band, height - top);

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { shareFile } from "@/lib/native/files";
 import { isNativeApp } from "@/lib/native/platform";
 import { printDocument } from "@/lib/native/print";
-import { bluetoothAvailable, connectPrinter, connectedPrinterName, sendToPrinter } from "@/lib/printing/bluetooth";
+import { bluetoothAvailable, connectPrinter, connectedPrinterName, paperForPrinter, printerErrorMessage, sendToPrinter } from "@/lib/printing/bluetooth";
 import { rasterJob, toMonochrome, trimBottom } from "@/lib/printing/escpos";
 import { drawReceipt, loadReceiptFonts } from "@/lib/printing/receipt-canvas";
 import type { ReceiptData } from "@/lib/printing/receipt-data";
@@ -56,9 +56,9 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
     }
   };
 
-  const render = async () => {
+  const render = async (mm: 58 | 80 = paper) => {
     await loadReceiptFonts();
-    return drawReceipt(document.createElement("canvas"), data, paper);
+    return drawReceipt(document.createElement("canvas"), data, mm);
   };
 
   const printSystem = () => {
@@ -92,19 +92,24 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
         name = await connectPrinter();
         setPrinter(name);
       }
-      setStatus("Preparing the receipt…");
-      const canvas = await render();
+      // A known 58 mm / 80 mm printer (from its Bluetooth name) decides the width:
+      // an 80 mm image is wider than a 58 mm print head.
+      const fits = paperForPrinter(name);
+      const mm = fits ?? paper;
+      if (fits && fits !== paper) choose(fits);
+      setStatus(fits && fits !== paper ? `${name} uses ${fits} mm paper: switched to ${fits} mm. Preparing the receipt…` : "Preparing the receipt…");
+      const canvas = await render(mm);
       const ctx = canvas.getContext("2d")!;
       const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const bits = toMonochrome(image.data, canvas.width, canvas.height);
       const height = trimBottom(bits, canvas.width / 8, canvas.height);
       const job = rasterJob(bits, canvas.width, height);
       await sendToPrinter(job, (f) => setStatus(`Printing on ${name}… ${Math.round(f * 100)}%`));
-      setStatus(`Sent to ${name}.`);
+      setStatus(`Sent to ${name} (${mm} mm).`);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setStatus(null);
-      setError(/cancel|chosen|NotFoundError/i.test(message) ? "No printer was chosen." : message);
+      setError(/cancel|chosen|NotFoundError/i.test(message) ? "No printer was chosen." : printerErrorMessage(e));
     } finally {
       setBusy(false);
     }

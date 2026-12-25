@@ -210,37 +210,61 @@ test.describe("business profile and shop receipt", () => {
   });
 
   test("Bluetooth printing sends an ESC/POS raster job to the chosen printer", async ({ page }) => {
+    // Simulates the owner's HPRT HM-A200U (58 mm, Bluetooth 4.0 LE): a decoy writable
+    // characteristic listed first, the ISSC print characteristic second, and a link that
+    // refuses writes longer than 20 bytes.
     await page.addInitScript(() => {
       const sent: number[] = [];
-      (window as unknown as { __printed: number[] }).__printed = sent;
-      const characteristic = {
-        properties: { write: false, writeWithoutResponse: true },
+      const decoy: number[] = [];
+      const sizes: number[] = [];
+      Object.assign(window, { __printed: sent, __decoy: decoy, __sizes: sizes });
+      const bytes = (data: Uint8Array) => new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+      const notifyChannel = {
+        uuid: "49535343-1e4d-4bd9-ba61-23c647249616",
+        properties: { write: true, writeWithoutResponse: true, notify: true },
+        writeValueWithoutResponse: async (data: Uint8Array) => void decoy.push(...bytes(data)),
+      };
+      const printChannel = {
+        uuid: "49535343-8841-43f4-a8d4-ecbe34729bb3",
+        properties: { write: true, writeWithoutResponse: true, notify: false },
         writeValueWithoutResponse: async (data: Uint8Array) => {
-          sent.push(...new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
+          const b = bytes(data);
+          if (b.length > 20) throw new DOMException("GATT operation failed for unknown reason.", "NotSupportedError");
+          sizes.push(b.length);
+          sent.push(...b);
         },
       };
       const gatt = {
         connected: false,
         async connect() {
           gatt.connected = true;
-          return { getPrimaryServices: async () => [{ getCharacteristics: async () => [characteristic] }] };
+          return {
+            getPrimaryServices: async () => [
+              { uuid: "0000180a-0000-1000-8000-00805f9b34fb", getCharacteristics: async () => [] },
+              { uuid: "49535343-fe7d-4ae5-8fa9-9fafd205e455", getCharacteristics: async () => [notifyChannel, printChannel] },
+            ],
+          };
         },
       };
-      Object.defineProperty(navigator, "bluetooth", { value: { requestDevice: async () => ({ name: "Test BT-58", gatt }) }, configurable: true });
+      Object.defineProperty(navigator, "bluetooth", { value: { requestDevice: async () => ({ name: "HM-A200U-2A47", gatt }) }, configurable: true });
     });
     await login(page);
-    await page.goto(`/deliveries/${ids.delivery}/receipt`); // 58 mm remembered from the previous test? New context: business default 80 mm
+    await page.goto(`/deliveries/${ids.delivery}/receipt`); // new context: the business default (80 mm)
     await expect(v(page.getByTestId("thermal-receipt"))).toHaveAttribute("data-paper", "80");
     await v(page.getByRole("button", { name: "Bluetooth printer" })).click();
-    await expect(v(page.getByTestId("receipt-status"))).toHaveText("Sent to Test BT-58.", { timeout: 30_000 });
+    await expect(v(page.getByTestId("receipt-status"))).toHaveText("Sent to HM-A200U-2A47 (58 mm).", { timeout: 60_000 });
     const printed = await page.evaluate(() => {
-      const bytes = (window as unknown as { __printed: number[] }).__printed;
-      return { head: bytes.slice(0, 10), tail: bytes.slice(-3), length: bytes.length };
+      const w = window as unknown as { __printed: number[]; __decoy: number[]; __sizes: number[] };
+      return { head: w.__printed.slice(0, 10), tail: w.__printed.slice(-3), length: w.__printed.length, decoy: w.__decoy.length, largest: Math.max(...w.__sizes) };
     });
-    expect(printed.head).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 72, 0, 128, 0]); // reset, raster 576 dots wide (80 mm)
+    expect(printed.head).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0x00, 48, 0, 64, 0]); // reset, raster 384 dots wide (58 mm), 64-row band
     expect(printed.tail).toEqual([0x1b, 0x64, 4]); // feed
-    expect(printed.length).toBeGreaterThan(72 * 600);
-    await expect(v(page.getByRole("button", { name: "Print on Test BT-58" }))).toBeVisible();
+    expect(printed.length).toBeGreaterThan(48 * 600);
+    expect(printed.decoy).toBe(0); // nothing went to the notification channel
+    expect(printed.largest).toBeLessThanOrEqual(20); // fell back to 20-byte writes after the refusal
+    // The 58 mm printer switched the receipt to 58 mm and it is remembered on this device.
+    await expect(v(page.getByTestId("thermal-receipt"))).toHaveAttribute("data-paper", "58");
+    await expect(v(page.getByRole("button", { name: "Print on HM-A200U-2A47" }))).toBeVisible();
   });
 });
 
