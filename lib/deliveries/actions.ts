@@ -12,8 +12,7 @@ import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { lockShop } from "@/lib/finance/posting";
 import { InsufficientStockError, InventoryRuleError, moveStock } from "@/lib/inventory/posting";
-import type { SelectableBatch } from "@/lib/inventory/queries";
-import { listSelectableBatches } from "@/lib/inventory/queries";
+import { type DeliveryBatch, listDeliveryBatches } from "./queries";
 import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
 import { paymentStatusFor } from "@/lib/purchases/posting";
@@ -58,10 +57,10 @@ export async function searchDeliveryProducts(q: string): Promise<DeliveryProduct
   return searchProductsForDelivery(typeof q === "string" ? q : "");
 }
 
-/** Batches with stock for one product, for manual selection (FR-SALE-02, FR-STK-03). */
-export async function fetchDeliveryBatches(productId: string): Promise<SelectableBatch[]> {
+/** Batches with stock for one product, for manual selection (FR-SALE-02, FR-STK-03), with their default prices. */
+export async function fetchDeliveryBatches(productId: string): Promise<DeliveryBatch[]> {
   await verifySession();
-  return listSelectableBatches(typeof productId === "string" ? productId : "", "available");
+  return listDeliveryBatches(typeof productId === "string" ? productId : "");
 }
 
 // ---------------------------------------------------------------- create ---
@@ -118,6 +117,7 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
             remainingQuantity: true,
             unitCost: true,
             recommendedUnitPrice: true,
+            recommendedRetailPrice: true,
             firstReceivedAt: true,
             product: { select: { nameEn: true, nameSi: true, sku: true, isActive: true, unit: { select: { name: true, allowsDecimal: true } } } },
           },
@@ -197,6 +197,19 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
             },
             select: { id: true },
           });
+          // "Use these prices for future deliveries": the batch's defaults change from now on.
+          // This invoice and every earlier one keep their own price snapshots.
+          if (line.saveAsBatchPrices) {
+            const before = { sellingPrice: batch.recommendedUnitPrice.toFixed(2), retailPrice: batch.recommendedRetailPrice?.toFixed(2) ?? null };
+            const after = { sellingPrice: line.distributorPrice, retailPrice: line.retailPrice };
+            if (before.sellingPrice !== after.sellingPrice || before.retailPrice !== after.retailPrice) {
+              await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedUnitPrice: line.distributorPrice, recommendedRetailPrice: line.retailPrice } });
+              await writeAuditLog(
+                { actorId: user.id, action: "batch.prices.update", entityType: "stock_batch", entityId: batch.id, before, after: { ...after, via: invoiceNumber }, ...meta },
+                tx,
+              );
+            }
+          }
           // Only the selected batch loses stock; refuses (and rolls back) if it no longer holds enough.
           await moveStock(tx, {
             batchId: line.batchId,

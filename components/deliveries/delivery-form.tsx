@@ -25,15 +25,22 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { type DeliveryFormState, fetchDeliveryBatches, searchDeliveryProducts, searchDeliveryShops } from "@/lib/deliveries/actions";
-import type { DeliveryFormPrefill, DeliveryProductOption, DeliveryShopOption } from "@/lib/deliveries/queries";
+import type { DeliveryBatch, DeliveryFormPrefill, DeliveryProductOption, DeliveryShopOption } from "@/lib/deliveries/queries";
 import { type AllocationFigures, PRICE_WARNING_TEXT, allocationFigures, deliveryTotals, marginPercent, priceWarnings } from "@/lib/deliveries/rules";
 import { type Fixed, compare, parseFixed, subtract, toPlainString } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
-import type { SelectableBatch } from "@/lib/inventory/queries";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
 
-type Allocation = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string };
-type Group = { key: string; product: DeliveryProductOption; batches: SelectableBatch[] | null; loadError: string | null; allocations: Allocation[] };
+type Allocation = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string; saveAsBatchPrices: boolean };
+type Group = { key: string; product: DeliveryProductOption; batches: DeliveryBatch[] | null; loadError: string | null; allocations: Allocation[] };
+
+/** Same money amount (2 dp), ignoring formatting ("2500" = "2500.00"). */
+const sameMoney = (a: string | null, b: string | null) => {
+  const x = a ? parseFixed(a, 2, 12) : null;
+  const y = b ? parseFixed(b, 2, 12) : null;
+  return x && y ? compare(x, y) === 0 : !x && !y;
+};
+const SOURCE_HINT = { batch: "Saved with this batch", "last-delivery": "From this product's last delivery" } as const;
 
 const METHOD_LABEL: Record<(typeof PAYMENT_METHODS)[number], string> = { CASH: "Cash", BANK_TRANSFER: "Bank transfer", CARD: "Card", CHEQUE: "Cheque", OTHER: "Other" };
 
@@ -89,11 +96,16 @@ function DeliveryFormInner({
       }
     });
   };
-  const toggleBatch = (group: Group, batch: SelectableBatch, on: boolean) =>
+  const toggleBatch = (group: Group, batch: DeliveryBatch, on: boolean) =>
     updateGroup(group.key, (g) => {
       if (!on) return { ...g, allocations: g.allocations.filter((a) => a.batchId !== batch.id) };
       const order = (g.batches ?? []).map((b) => b.id);
-      const next = [...g.allocations, { batchId: batch.id, quantity: "", distributorPrice: "", retailPrice: "" }];
+      // Both prices start from the batch (entered on its purchase), else from the product's
+      // last delivery; the owner can change them for this delivery.
+      const next = [
+        ...g.allocations,
+        { batchId: batch.id, quantity: "", distributorPrice: batch.defaults.selling?.price ?? "", retailPrice: batch.defaults.retail?.price ?? "", saveAsBatchPrices: false },
+      ];
       return { ...g, allocations: next.sort((a, b) => order.indexOf(a.batchId) - order.indexOf(b.batchId)) };
     });
   const setAllocation = (group: Group, batchId: string, patch: Partial<Allocation>) =>
@@ -513,7 +525,7 @@ function ProductGroup({
   checks: Check[];
   errors: Record<string, string[] | undefined>;
   onRemove: () => void;
-  onToggle: (batch: SelectableBatch, on: boolean) => void;
+  onToggle: (batch: DeliveryBatch, on: boolean) => void;
   onChange: (batchId: string, patch: Partial<Allocation>) => void;
 }) {
   const { product } = group;
@@ -594,7 +606,7 @@ function BatchRow({
   onToggle,
   onChange,
 }: {
-  batch: SelectableBatch;
+  batch: DeliveryBatch;
   unit: string;
   allowsDecimal: boolean;
   allocation: Allocation | null;
@@ -607,6 +619,12 @@ function BatchRow({
 }) {
   const money = (value: Fixed) => formatMoney(plain(value), currency);
   const recommended = Number(batch.recommendedPrice) > 0 ? batch.recommendedPrice : null;
+  const { selling, retail } = batch.defaults;
+  // The prices on this line differ from what the batch has saved: offer to keep them for future deliveries.
+  const pricesChanged = Boolean(
+    allocation && (!sameMoney(allocation.distributorPrice, recommended) || !sameMoney(allocation.retailPrice, batch.retailPrice)) && allocation.distributorPrice && allocation.retailPrice,
+  );
+  const sourceHint = (value: string | undefined, def: typeof selling) => (def && value !== undefined && sameMoney(value, def.price) ? SOURCE_HINT[def.from] : undefined);
   const figures = check?.figures ?? null;
   const margin = figures ? marginPercent(figures.profit, figures.total) : null;
   return (
@@ -629,7 +647,8 @@ function BatchRow({
           </span>
           <span className="text-xs text-muted-foreground">
             Buying price <span className="font-medium text-foreground tabular-nums">{formatUnitPrice(batch.unitCost)}</span>
-            {recommended && <> · recommended {formatUnitPrice(recommended)}</>} · received {batch.receivedDay ? formatCalendarDate(batch.receivedDay) : "—"}
+            {recommended && <> · selling {formatUnitPrice(recommended)}</>}
+            {batch.retailPrice && <> · shop retail {formatUnitPrice(batch.retailPrice)}</>} · received {batch.receivedDay ? formatCalendarDate(batch.receivedDay) : "—"}
           </span>
           <span className="truncate text-xs text-muted-foreground">
             {batch.supplierName} · {batch.purchaseNumber}
@@ -656,6 +675,7 @@ function BatchRow({
               label="Your price / unit"
               value={allocation.distributorPrice}
               error={serverError("distributorPrice")}
+              hint={sourceHint(allocation.distributorPrice, selling)}
               onChange={(distributorPrice) => onChange({ distributorPrice })}
               action={
                 recommended && allocation.distributorPrice !== recommended ? (
@@ -670,9 +690,23 @@ function BatchRow({
               label="Shop retail price / unit"
               value={allocation.retailPrice}
               error={serverError("retailPrice")}
+              hint={sourceHint(allocation.retailPrice, retail) ?? (retail ? undefined : "No retail price saved for this product yet: enter it")}
               onChange={(retailPrice) => onChange({ retailPrice })}
             />
           </div>
+          {pricesChanged && (
+            <label className="flex items-start gap-2 text-xs text-muted-foreground" data-testid="save-batch-prices">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-foreground"
+                checked={allocation.saveAsBatchPrices}
+                onChange={(event) => onChange({ saveAsBatchPrices: event.target.checked })}
+              />
+              <span>
+                Use these prices for <span className="font-medium text-foreground">future deliveries from batch {batch.number}</span>. Invoices already issued keep their own prices.
+              </span>
+            </label>
+          )}
           {check && check.warnings.length > 0 && (
             <ul className="flex flex-col gap-0.5" data-testid="price-warnings">
               {check.warnings.map((w) => (

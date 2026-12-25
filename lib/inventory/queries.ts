@@ -369,6 +369,7 @@ const BATCH_ROW_SELECT = {
   remainingQuantity: true,
   unitCost: true,
   recommendedUnitPrice: true,
+  recommendedRetailPrice: true,
   firstReceivedAt: true,
   createdAt: true,
   product: { select: { id: true, nameEn: true, nameSi: true, sku: true, unit: { select: { symbol: true } } } },
@@ -398,6 +399,8 @@ export type BatchRow = {
   remaining: string;
   unitCost: string;
   recommendedPrice: string;
+  /** Shop retail price future deliveries start with; null on batches that predate it. */
+  retailPrice: string | null;
   value: string;
 };
 
@@ -418,6 +421,7 @@ function toBatchRow(b: BatchRowData): BatchRow {
     remaining: b.remainingQuantity.toString(),
     unitCost: b.unitCost.toString(),
     recommendedPrice: b.recommendedUnitPrice.toString(),
+    retailPrice: b.recommendedRetailPrice ? b.recommendedRetailPrice.toFixed(2) : null,
     value: b.remainingQuantity.times(b.unitCost).toDecimalPlaces(2).toFixed(2),
   };
 }
@@ -520,6 +524,8 @@ export type SelectableBatch = {
   available: string;
   unitCost: string;
   recommendedPrice: string;
+  /** Shop retail price saved with the batch (purchase or later edit); null on older batches. */
+  retailPrice: string | null;
   /** Business day the batch first received stock (YYYY-MM-DD, business time zone). */
   receivedDay: string | null;
   supplierName: string;
@@ -547,6 +553,7 @@ export async function listSelectableBatches(productId: string, mode: "available"
       remainingQuantity: true,
       unitCost: true,
       recommendedUnitPrice: true,
+      recommendedRetailPrice: true,
       firstReceivedAt: true,
       supplier: { select: { name: true } },
       purchaseLine: { select: { purchase: { select: { purchaseNumber: true } } } },
@@ -558,6 +565,7 @@ export async function listSelectableBatches(productId: string, mode: "available"
     available: b.remainingQuantity.toString(),
     unitCost: b.unitCost.toString(),
     recommendedPrice: b.recommendedUnitPrice.toString(),
+    retailPrice: b.recommendedRetailPrice ? b.recommendedRetailPrice.toFixed(2) : null,
     receivedDay: b.firstReceivedAt ? calendarDateIn(timezone, b.firstReceivedAt) : null,
     supplierName: b.supplier.name,
     purchaseNumber: b.purchaseLine.purchase.purchaseNumber,

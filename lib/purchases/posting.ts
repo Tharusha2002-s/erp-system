@@ -28,7 +28,7 @@ export async function createPendingBatches(tx: Tx, purchaseId: string, supplierI
   const lines = await tx.purchaseLine.findMany({
     where: { purchaseId },
     orderBy: { lineNo: "asc" },
-    select: { id: true, productId: true, unitCost: true, recommendedUnitPrice: true },
+    select: { id: true, productId: true, unitCost: true, recommendedUnitPrice: true, recommendedRetailPrice: true },
   });
   for (const line of lines) {
     await tx.stockBatch.create({
@@ -39,6 +39,7 @@ export async function createPendingBatches(tx: Tx, purchaseId: string, supplierI
         supplierId,
         unitCost: line.unitCost,
         recommendedUnitPrice: line.recommendedUnitPrice,
+        recommendedRetailPrice: line.recommendedRetailPrice, // the shop retail price deliveries from this batch start with
         initialQuantity: 0,
         remainingQuantity: 0,
         status: "PENDING_RECEIPT",

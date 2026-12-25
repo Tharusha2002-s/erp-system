@@ -9,7 +9,9 @@ import { getRequestMeta } from "@/lib/auth/request-meta";
 import { getBusinessContext } from "@/lib/business-context";
 import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
+import { parseFixed, toPlainString } from "@/lib/fixed-decimal";
 import { isUuid } from "@/lib/master-data/validation";
+import { retailPriceOf } from "@/lib/purchases/validation";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn } from "@/lib/time";
 import { InsufficientStockError, InventoryRuleError, lockBatch, moveStock } from "./posting";
@@ -280,6 +282,47 @@ export async function setReorderLevel(productId: string, valueInput: string): Pr
   }
   revalidateInventory({ productId });
   return { ok: true, message: "Reorder level saved." };
+}
+
+// ------------------------------------------------------------ batch prices ---
+
+/**
+ * Changes the prices future deliveries from a batch start with: our selling
+ * price and the shop retail price. Never the buying price (batch cost), and
+ * never an issued invoice: every delivery line keeps its own price snapshot.
+ */
+export async function setBatchPrices(batchId: string, sellingInput: string, retailInput: string): Promise<ActionResult> {
+  const { user } = await verifySession();
+  if (!isUuid(batchId)) return { ok: false, error: "Batch not found." };
+  const selling = parseFixed(String(sellingInput ?? "").trim(), 2, 12);
+  if (!selling) return { ok: false, error: "Enter your selling price: 0 or more, up to 2 decimals." };
+  const retail = retailPriceOf(String(retailInput ?? ""), toPlainString(selling));
+  if (!retail.ok) return { ok: false, error: retail.error };
+  try {
+    const meta = await getRequestMeta();
+    const outcome = await prisma.$transaction(async (tx) => {
+      await lockBatch(tx, batchId);
+      const batch = await tx.stockBatch.findUnique({ where: { id: batchId }, select: { status: true, recommendedUnitPrice: true, recommendedRetailPrice: true } });
+      if (!batch) return "missing" as const;
+      if (batch.status === "VOIDED") return "voided" as const;
+      const before = { sellingPrice: batch.recommendedUnitPrice.toFixed(2), retailPrice: batch.recommendedRetailPrice?.toFixed(2) ?? null };
+      const after = { sellingPrice: toPlainString(selling), retailPrice: retail.value };
+      if (before.sellingPrice === after.sellingPrice && before.retailPrice === after.retailPrice) return "unchanged" as const;
+      await tx.stockBatch.update({ where: { id: batchId }, data: { recommendedUnitPrice: after.sellingPrice, recommendedRetailPrice: after.retailPrice } });
+      await writeAuditLog({ actorId: user.id, action: "batch.prices.update", entityType: "stock_batch", entityId: batchId, before, after, ...meta }, tx);
+      return "saved" as const;
+    });
+    if (outcome === "missing") return { ok: false, error: "Batch not found." };
+    if (outcome === "voided") return { ok: false, error: "This batch was voided with its purchase; its prices can't be changed." };
+    if (outcome === "unchanged") return { ok: true, message: "No change: the batch already has these prices." };
+  } catch (error) {
+    if (error instanceof InventoryRuleError) return { ok: false, error: error.message };
+    console.error("[inventory] batch prices failed", error);
+    return { ok: false, error: GENERIC_ERROR };
+  }
+  revalidatePath(`/inventory/batches/${batchId}`);
+  revalidateInventory({});
+  return { ok: true, message: "Batch prices saved. Future deliveries from this batch start with them; issued invoices keep their prices." };
 }
 
 // ------------------------------------------------------- batch selection ---

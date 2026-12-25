@@ -222,6 +222,7 @@ export async function getPurchase(id: string) {
       closedQuantity: line.closedQuantity.toString(),
       unitCost: line.unitCost.toString(),
       recommendedUnitPrice: line.recommendedUnitPrice.toFixed(2),
+      recommendedRetailPrice: line.recommendedRetailPrice ? line.recommendedRetailPrice.toFixed(2) : null,
       lineTotal: line.lineTotal.toFixed(2),
       batch: line.batch,
     })),
@@ -297,10 +298,12 @@ export async function getPurchaseForEdit(id: string) {
         allowsDecimal: line.product.unit.allowsDecimal,
         lastUnitCost: null,
         lastRecommendedPrice: null,
+        lastRetailPrice: null,
       },
       quantity: line.quantity.toString(),
       unitCost: line.unitCost.toString(),
       recommendedUnitPrice: line.recommendedUnitPrice.toFixed(2),
+      recommendedRetailPrice: line.recommendedRetailPrice ? line.recommendedRetailPrice.toFixed(2) : "",
     })),
   };
 }
