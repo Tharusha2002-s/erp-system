@@ -10,9 +10,19 @@ import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-/** Already signed in with a valid session? Go straight to the dashboard. */
+/**
+ * Already signed in with a valid session? Go straight to the dashboard. If the
+ * database can't be reached just now, show the sign-in form instead of an
+ * error page (signing in then reports the problem in plain words).
+ */
 async function RedirectIfSignedIn() {
-  if (await getOptionalSession()) redirect(DEFAULT_AFTER_LOGIN_PATH);
+  let signedIn = false;
+  try {
+    signedIn = Boolean(await getOptionalSession());
+  } catch (error) {
+    console.error("[login] session check failed", error);
+  }
+  if (signedIn) redirect(DEFAULT_AFTER_LOGIN_PATH);
   return null;
 }
 
@@ -26,8 +36,14 @@ function FormSkeleton() {
   );
 }
 
+/** The business name is decoration here: a database hiccup must never break the sign-in page. */
 async function BusinessName() {
-  const { name } = await getLetterhead();
+  let name = "Retail Distribution";
+  try {
+    name = (await getLetterhead()).name;
+  } catch (error) {
+    console.error("[login] business name unavailable", error);
+  }
   return <>{name}</>;
 }
 

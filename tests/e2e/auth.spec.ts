@@ -10,6 +10,8 @@ import {
   pageHeading,
   test,
 } from "./helpers";
+import { withTestDb } from "./fixtures/db";
+import { hashPassword } from "../../lib/auth/password";
 
 /** Authentication end-to-end tests (see helpers.ts for how the suite runs). */
 
@@ -206,41 +208,51 @@ test.describe("change password", () => {
   const newPassword = `Changed-${OWNER.password}`;
 
   test("validates and changes the password", async ({ page }) => {
-    await login(page);
-    await page.goto("/account");
+    let restored = false;
+    try {
+      await login(page);
+      await page.goto("/account");
 
-    const submit = () => page.getByRole("button", { name: "Change password" }).click();
-    await page.getByLabel("Current password").fill("wrong-current-password");
-    await page.getByLabel("New password", { exact: true }).fill(newPassword);
-    await page.getByLabel("Confirm new password").fill(newPassword);
-    await submit();
-    await expect(page.getByText("Current password is incorrect.")).toBeVisible();
+      const submit = () => page.getByRole("button", { name: "Change password" }).click();
+      await page.getByLabel("Current password").fill("wrong-current-password");
+      await page.getByLabel("New password", { exact: true }).fill(newPassword);
+      await page.getByLabel("Confirm new password").fill(newPassword);
+      await submit();
+      await expect(page.getByText("Current password is incorrect.")).toBeVisible();
 
-    await page.getByLabel("Current password").fill(OWNER.password);
-    await page.getByLabel("New password", { exact: true }).fill("short");
-    await page.getByLabel("Confirm new password").fill("different");
-    await submit();
-    await expect(page.getByText("Use at least 12 characters.")).toBeVisible();
+      await page.getByLabel("Current password").fill(OWNER.password);
+      await page.getByLabel("New password", { exact: true }).fill("short");
+      await page.getByLabel("Confirm new password").fill("different");
+      await submit();
+      await expect(page.getByText("Use at least 12 characters.")).toBeVisible();
 
-    await page.getByLabel("Current password").fill(OWNER.password);
-    await page.getByLabel("New password", { exact: true }).fill(newPassword);
-    await page.getByLabel("Confirm new password").fill(newPassword);
-    await submit();
-    await expect(page.locator(`form [role="status"]`)).toContainText("Password changed.");
+      await page.getByLabel("Current password").fill(OWNER.password);
+      await page.getByLabel("New password", { exact: true }).fill(newPassword);
+      await page.getByLabel("Confirm new password").fill(newPassword);
+      await submit();
+      await expect(page.locator(`form [role="status"]`)).toContainText("Password changed.");
 
-    await logoutViaHeader(page);
-    await fillLogin(page, OWNER.email, OWNER.password);
-    await expect(formAlert(page)).toHaveText("Invalid email or password.");
-    await fillLogin(page, OWNER.email, newPassword);
-    await expect(page).toHaveURL(/\/dashboard$/);
+      await logoutViaHeader(page);
+      await fillLogin(page, OWNER.email, OWNER.password);
+      await expect(formAlert(page)).toHaveText("Invalid email or password.");
+      await fillLogin(page, OWNER.email, newPassword);
+      await expect(page).toHaveURL(/\/dashboard$/);
 
-    // Restore the original password for the specs that run after this one.
-    await page.goto("/account");
-    await page.getByLabel("Current password").fill(newPassword);
-    await page.getByLabel("New password", { exact: true }).fill(OWNER.password);
-    await page.getByLabel("Confirm new password").fill(OWNER.password);
-    await submit();
-    await expect(page.locator(`form [role="status"]`)).toContainText("Password changed.");
+      // Restore the original password for the specs that run after this one.
+      await page.goto("/account");
+      await page.getByLabel("Current password").fill(newPassword);
+      await page.getByLabel("New password", { exact: true }).fill(OWNER.password);
+      await page.getByLabel("Confirm new password").fill(OWNER.password);
+      await submit();
+      await expect(page.locator(`form [role="status"]`)).toContainText("Password changed.");
+      restored = true;
+    } finally {
+      // Safety net: if any step above failed after the change, put the throwaway test
+      // owner's password back so the specs after this one can still sign in.
+      if (!restored) {
+        await withTestDb(async (client) => client.query("UPDATE users SET password_hash = $1 WHERE email = $2", [await hashPassword(OWNER.password), OWNER.email]));
+      }
+    }
   });
 });
 
