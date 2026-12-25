@@ -77,11 +77,10 @@ export function marginPercent(profit: Fixed, total: Fixed): number | null {
   return Number(num < 0n ? -magnitude : magnitude) / 10;
 }
 
-export type PriceWarning = "BELOW_COST" | "BELOW_RECOMMENDED" | "RETAIL_BELOW_DISTRIBUTOR";
+export type PriceWarning = "BELOW_COST" | "RETAIL_BELOW_DISTRIBUTOR";
 
 export const PRICE_WARNING_TEXT: Record<PriceWarning, string> = {
   BELOW_COST: "Below this batch's buying price: sold at a loss",
-  BELOW_RECOMMENDED: "Below the recommended selling price",
   RETAIL_BELOW_DISTRIBUTOR: "Shop retail price is below your selling price",
 };
 
@@ -89,14 +88,12 @@ export const PRICE_WARNING_TEXT: Record<PriceWarning, string> = {
  * The SRS sets no selling-price limit, so prices are never blocked; these are
  * warnings shown on the form and in the review step (decision T51).
  */
-export function priceWarnings(input: { distributorPrice: string; retailPrice: string; unitCost: string; recommendedPrice: string }): PriceWarning[] {
+export function priceWarnings(input: { distributorPrice: string; retailPrice: string; unitCost: string }): PriceWarning[] {
   const distributor = parseFixed(input.distributorPrice, 2, 12);
   const retail = parseFixed(input.retailPrice, 2, 12);
   const cost = parseFixed(input.unitCost, 4, 10);
-  const recommended = parseFixed(input.recommendedPrice, 2, 12);
   const warnings: PriceWarning[] = [];
   if (distributor && cost && compare(distributor, cost) < 0) warnings.push("BELOW_COST");
-  else if (distributor && recommended && recommended.units > 0n && compare(distributor, recommended) < 0) warnings.push("BELOW_RECOMMENDED");
   if (distributor && retail && compare(retail, distributor) < 0) warnings.push("RETAIL_BELOW_DISTRIBUTOR");
   return warnings;
 }
@@ -109,15 +106,15 @@ export type PriceDefault = { price: string; from: PriceSource } | null;
 /**
  * The prices a delivery line starts with when the owner ticks a batch (both
  * stay editable):
- *  - our selling price: the batch's selling price; if it has none (0), the
- *    selling price on the product's last delivery;
+ *  - our selling price: the selling price on the product's last delivery
+ *    (there is no selling price on purchases or batches: owner's decision);
  *  - shop retail price: the batch's retail price (entered on the purchase or
  *    saved later); for batches that predate it (null), the retail price on
  *    the product's last delivery.
  * Nothing found -> null (the owner types it). Never invented.
  */
 export function priceDefaults(
-  batch: { recommendedPrice: string; retailPrice: string | null },
+  batch: { retailPrice: string | null },
   lastDelivery: { distributorPrice: string; retailPrice: string } | null,
 ): { selling: PriceDefault; retail: PriceDefault } {
   const positive = (value: string | null | undefined) => {
@@ -130,7 +127,7 @@ export function priceDefaults(
     const last = positive(fallback);
     return last ? { price: last, from: "last-delivery" } : null;
   };
-  return { selling: pick(batch.recommendedPrice, lastDelivery?.distributorPrice), retail: pick(batch.retailPrice, lastDelivery?.retailPrice) };
+  return { selling: pick(null, lastDelivery?.distributorPrice), retail: pick(batch.retailPrice, lastDelivery?.retailPrice) };
 }
 
 // ------------------------------------------------- customer-facing invoice ---

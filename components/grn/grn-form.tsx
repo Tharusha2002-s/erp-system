@@ -163,7 +163,6 @@ function GrnFormInner({
                         line.sku,
                         line.batchNumber ? `batch ${line.batchNumber}` : null,
                         `buying price Rs. ${formatUnitPrice(line.unitCost)}`,
-                        Number(line.sellingPrice) > 0 ? `selling Rs. ${formatUnitPrice(line.sellingPrice)}` : null,
                         line.retailPrice ? `shop retail Rs. ${formatUnitPrice(line.retailPrice)}` : null,
                       ]
                         .filter(Boolean)

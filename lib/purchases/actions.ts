@@ -485,7 +485,6 @@ export type ProductOption = {
   unit: string;
   allowsDecimal: boolean;
   lastUnitCost: string | null;
-  lastRecommendedPrice: string | null;
   /** Shop retail price on the last purchase of this product (null if it had none). */
   lastRetailPrice: string | null;
 };
@@ -520,7 +519,7 @@ export async function searchPurchaseProducts(query: string, supplierId: string |
     ? await prisma.purchaseLine.findMany({
         where: { productId: { in: ids }, purchase: committed },
         orderBy: [{ purchase: { purchaseDate: "desc" } }, { purchase: { createdAt: "desc" } }],
-        select: { productId: true, unitCost: true, recommendedUnitPrice: true, recommendedRetailPrice: true, purchase: { select: { supplierId: true } } },
+        select: { productId: true, unitCost: true, recommendedRetailPrice: true, purchase: { select: { supplierId: true } } },
         take: 500,
       })
     : [];
@@ -540,7 +539,6 @@ export async function searchPurchaseProducts(query: string, supplierId: string |
       unit: p.unit.symbol,
       allowsDecimal: p.unit.allowsDecimal,
       lastUnitCost: last ? last.unitCost.toString() : null,
-      lastRecommendedPrice: last ? last.recommendedUnitPrice.toFixed(2) : null,
       lastRetailPrice: last?.recommendedRetailPrice ? last.recommendedRetailPrice.toFixed(2) : null,
     };
   });

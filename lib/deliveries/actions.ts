@@ -197,13 +197,13 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
             },
             select: { id: true },
           });
-          // "Use these prices for future deliveries": the batch's defaults change from now on.
-          // This invoice and every earlier one keep their own price snapshots.
+          // "Use this shop retail price for future deliveries": the batch's default changes
+          // from now on. This invoice and every earlier one keep their own price snapshots.
           if (line.saveAsBatchPrices) {
-            const before = { sellingPrice: batch.recommendedUnitPrice.toFixed(2), retailPrice: batch.recommendedRetailPrice?.toFixed(2) ?? null };
-            const after = { sellingPrice: line.distributorPrice, retailPrice: line.retailPrice };
-            if (before.sellingPrice !== after.sellingPrice || before.retailPrice !== after.retailPrice) {
-              await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedUnitPrice: line.distributorPrice, recommendedRetailPrice: line.retailPrice } });
+            const before = { retailPrice: batch.recommendedRetailPrice?.toFixed(2) ?? null };
+            const after = { retailPrice: line.retailPrice };
+            if (before.retailPrice !== after.retailPrice) {
+              await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedRetailPrice: line.retailPrice } });
               await writeAuditLog(
                 { actorId: user.id, action: "batch.prices.update", entityType: "stock_batch", entityId: batch.id, before, after: { ...after, via: invoiceNumber }, ...meta },
                 tx,

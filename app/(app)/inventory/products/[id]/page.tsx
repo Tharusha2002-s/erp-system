@@ -120,7 +120,7 @@ async function ProductInventoryDetail({ params }: { params: PageProps<"/inventor
                     <TableHead className="text-right">Accepted</TableHead>
                     <TableHead className="text-right">Remaining</TableHead>
                     <TableHead className="text-right">Buying price</TableHead>
-                    <TableHead className="text-right">Recommended price</TableHead>
+                    <TableHead className="text-right">Shop retail price</TableHead>
                     <TableHead className="text-right">Value</TableHead>
                     <TableHead className="pr-4">Status</TableHead>
                   </TableRow>
@@ -152,7 +152,7 @@ async function ProductInventoryDetail({ params }: { params: PageProps<"/inventor
                         <Qty value={b.remaining} unit={unit} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{formatUnitPrice(b.unitCost)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">{formatUnitPrice(b.recommendedPrice)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{b.retailPrice ? formatUnitPrice(b.retailPrice) : "—"}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatMoney(b.value, currency)}</TableCell>
                       <TableCell className="pr-4">
                         <BatchStateBadge state={b.state} />

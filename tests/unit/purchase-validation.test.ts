@@ -28,10 +28,11 @@ describe("validatePurchase", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.deepEqual(
+      // Purchases carry no selling price any more (owner's decision): a submitted one is ignored, 0.00 is stored.
       result.value.lines.map((l) => [l.quantity, l.unitCost, l.recommendedUnitPrice, l.lineTotal]),
       [
-        ["24.000", "208.3333", "230.00", "5000.00"],
-        ["1.250", "480.0000", "520.50", "600.00"],
+        ["24.000", "208.3333", "0.00", "5000.00"],
+        ["1.250", "480.0000", "0.00", "600.00"],
       ],
     );
     assert.equal(result.value.total, "5600.00");
@@ -39,17 +40,17 @@ describe("validatePurchase", () => {
 
   it("rejects zero, negative and non-numeric quantities and prices", () => {
     const result = run({}, [
-      { productId: SOAP, quantity: "0", unitCost: "-5", recommendedUnitPrice: "abc" },
-      { productId: RICE, quantity: "-1", unitCost: "1e3", recommendedUnitPrice: "1.234" },
+      { productId: SOAP, quantity: "0", unitCost: "-5", recommendedRetailPrice: "abc" },
+      { productId: RICE, quantity: "-1", unitCost: "1e3", recommendedRetailPrice: "1.234" },
     ]);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(result.errors["lines.0.quantity"][0], /more than 0/);
     assert.ok(result.errors["lines.0.unitCost"]);
-    assert.ok(result.errors["lines.0.recommendedUnitPrice"]);
+    assert.ok(result.errors["lines.0.recommendedRetailPrice"]);
     assert.ok(result.errors["lines.1.quantity"]);
     assert.ok(result.errors["lines.1.unitCost"]);
-    assert.ok(result.errors["lines.1.recommendedUnitPrice"]);
+    assert.ok(result.errors["lines.1.recommendedRetailPrice"]);
   });
 
   it("allows a zero buying price (free-issue goods)", () => {

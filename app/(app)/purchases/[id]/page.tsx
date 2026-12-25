@@ -149,7 +149,7 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
                   <TableHead className="text-right">Ordered</TableHead>
                   <TableHead className="text-right">Received</TableHead>
                   <TableHead className="text-right">Buying price</TableHead>
-                  <TableHead className="text-right">Recommended price</TableHead>
+                  <TableHead className="text-right">Shop retail price</TableHead>
                   <TableHead className="pr-4 text-right">Line total</TableHead>
                 </TableRow>
               </TableHeader>
@@ -179,13 +179,8 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatUnitPrice(line.unitCost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {formatUnitPrice(line.recommendedUnitPrice)}
-                      {line.recommendedRetailPrice && (
-                        <span className="block text-xs text-muted-foreground" data-testid="purchase-line-retail">
-                          shop retail {formatUnitPrice(line.recommendedRetailPrice)}
-                        </span>
-                      )}
+                    <TableCell className="text-right tabular-nums" data-testid="purchase-line-retail">
+                      {line.recommendedRetailPrice ? formatUnitPrice(line.recommendedRetailPrice) : <span className="text-muted-foreground">—</span>}
                     </TableCell>
                     <TableCell className="pr-4 text-right font-medium tabular-nums">{money(line.lineTotal)}</TableCell>
                   </TableRow>

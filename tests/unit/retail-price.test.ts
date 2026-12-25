@@ -22,32 +22,31 @@ function purchase(lines: unknown[]) {
 describe("shop retail price on the purchase", () => {
   it("is saved per line: different batches of a product can have different retail prices", () => {
     const result = purchase([
-      { productId: MILK, quantity: "10", unitCost: "2000", recommendedUnitPrice: "2200", recommendedRetailPrice: "2500" },
-      { productId: TEA, quantity: "5", unitCost: "300", recommendedUnitPrice: "350", recommendedRetailPrice: "399.5" },
+      { productId: MILK, quantity: "10", unitCost: "2000", recommendedRetailPrice: "2500" },
+      { productId: TEA, quantity: "5", unitCost: "300", recommendedRetailPrice: "399.5" },
     ]);
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.deepEqual(
       result.value.lines.map((l) => [l.unitCost, l.recommendedUnitPrice, l.recommendedRetailPrice]),
       [
-        ["2000.0000", "2200.00", "2500.00"],
-        ["300.0000", "350.00", "399.50"],
+        ["2000.0000", "0.00", "2500.00"],
+        ["300.0000", "0.00", "399.50"],
       ],
     );
   });
 
   it("is optional (purchases entered the old way still save, with no retail price)", () => {
-    const result = purchase([{ productId: MILK, quantity: "10", unitCost: "2000", recommendedUnitPrice: "2200" }]);
+    const result = purchase([{ productId: MILK, quantity: "10", unitCost: "2000" }]);
     assert.equal(result.ok, true);
     if (result.ok) assert.equal(result.value.lines[0].recommendedRetailPrice, null);
   });
 
-  it("can't be below our selling price, negative or have more than 2 decimals", () => {
-    const below = purchase([{ productId: MILK, quantity: "10", unitCost: "2000", recommendedUnitPrice: "2200", recommendedRetailPrice: "2100" }]);
-    assert.equal(below.ok, false);
-    if (!below.ok) assert.match(below.errors["lines.0.recommendedRetailPrice"][0], /can't be below your selling price \(2200\.00\)/);
+  it("can't be negative or have more than 2 decimals; a submitted selling price is ignored", () => {
+    const withSelling = purchase([{ productId: MILK, quantity: "10", unitCost: "2000", recommendedUnitPrice: "2600", recommendedRetailPrice: "2500" }]);
+    assert.equal(withSelling.ok && withSelling.value.lines[0].recommendedUnitPrice, "0.00");
     for (const bad of ["-1", "abc", "10.555"]) {
-      const result = purchase([{ productId: MILK, quantity: "1", unitCost: "1", recommendedUnitPrice: "2", recommendedRetailPrice: bad }]);
+      const result = purchase([{ productId: MILK, quantity: "1", unitCost: "1", recommendedRetailPrice: bad }]);
       assert.equal(result.ok, false, bad);
     }
   });
@@ -64,25 +63,25 @@ describe("shop retail price on the purchase", () => {
 describe("prices a delivery line starts with", () => {
   const last = { distributorPrice: "2150.00", retailPrice: "2450.00" };
 
-  it("uses the batch's own selling and retail price", () => {
-    assert.deepEqual(priceDefaults({ recommendedPrice: "2200.00", retailPrice: "2500.00" }, last), {
-      selling: { price: "2200.00", from: "batch" },
+  it("uses the batch's own retail price and the last delivery's selling price", () => {
+    assert.deepEqual(priceDefaults({ retailPrice: "2500.00" }, last), {
+      selling: { price: "2150.00", from: "last-delivery" }, // no selling price on batches: the last delivery's
       retail: { price: "2500.00", from: "batch" },
     });
   });
 
   it("each batch keeps its own retail price", () => {
-    assert.equal(priceDefaults({ recommendedPrice: "2200", retailPrice: "2500" }, null).retail?.price, "2500.00");
-    assert.equal(priceDefaults({ recommendedPrice: "2300", retailPrice: "2650" }, null).retail?.price, "2650.00");
+    assert.equal(priceDefaults({ retailPrice: "2500" }, null).retail?.price, "2500.00");
+    assert.equal(priceDefaults({ retailPrice: "2650" }, null).retail?.price, "2650.00");
   });
 
   it("older batches without a retail price fall back to the product's last delivery", () => {
-    assert.deepEqual(priceDefaults({ recommendedPrice: "2200.00", retailPrice: null }, last).retail, { price: "2450.00", from: "last-delivery" });
-    assert.deepEqual(priceDefaults({ recommendedPrice: "0.00", retailPrice: null }, last).selling, { price: "2150.00", from: "last-delivery" });
+    assert.deepEqual(priceDefaults({ retailPrice: null }, last).retail, { price: "2450.00", from: "last-delivery" });
+    assert.deepEqual(priceDefaults({ retailPrice: null }, last).selling, { price: "2150.00", from: "last-delivery" });
   });
 
   it("with nothing to go on, the owner types the price (nothing invented)", () => {
-    assert.deepEqual(priceDefaults({ recommendedPrice: "0.00", retailPrice: null }, null), { selling: null, retail: null });
+    assert.deepEqual(priceDefaults({ retailPrice: null }, null), { selling: null, retail: null });
   });
 });
 
@@ -95,7 +94,7 @@ describe("shop estimated margin and company figures", () => {
     assert.equal(toPlainString(f.profit), "600.00");
   });
   it("a delivery below our selling price is still allowed, with the existing warning", () => {
-    assert.deepEqual(priceWarnings({ distributorPrice: "2200", retailPrice: "2100", unitCost: "2000", recommendedPrice: "2200" }), ["RETAIL_BELOW_DISTRIBUTOR"]);
+    assert.deepEqual(priceWarnings({ distributorPrice: "2200", retailPrice: "2100", unitCost: "2000" }), ["RETAIL_BELOW_DISTRIBUTOR"]);
   });
 });
 
@@ -133,12 +132,11 @@ describe("delivery: 'use these prices for future deliveries from this batch'", (
     assert.equal(saving.ok && saving.value.lines[0].retailPrice, "2600.00");
   });
 
-  it("an edited retail price works for this delivery; saving it as the batch default needs retail >= selling", () => {
+  it("an edited retail price works for this delivery and can be kept as the batch's (batches carry no selling price)", () => {
     const below = deliver({ retailPrice: "2100" });
-    assert.equal(below.ok, true); // allowed on the delivery (warning only)
-    const belowAsDefault = deliver({ retailPrice: "2100", saveAsBatchPrices: true });
-    assert.equal(belowAsDefault.ok, false);
-    if (!belowAsDefault.ok) assert.match(belowAsDefault.errors["lines.0.retailPrice"][0], /batch's prices.*can't be below your selling price/);
+    assert.equal(below.ok, true); // allowed on the delivery (the form warns: retail below your price)
+    const asDefault = deliver({ retailPrice: "2100", saveAsBatchPrices: true });
+    assert.equal(asDefault.ok && asDefault.value.lines[0].saveAsBatchPrices, true);
   });
 
   it("a forged saveAsBatchPrices value is treated as not ticked", () => {

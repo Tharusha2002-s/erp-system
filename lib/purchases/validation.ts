@@ -14,13 +14,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const PAYMENT_METHODS = ["CASH", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];
 
-export type LineInput = { productId: string; quantity: string; unitCost: string; recommendedUnitPrice: string; recommendedRetailPrice: string };
+export type LineInput = { productId: string; quantity: string; unitCost: string; recommendedRetailPrice: string };
 
 export type ValidLine = {
   productId: string;
   quantity: string; // 3 dp
   unitCost: string; // 4 dp
-  recommendedUnitPrice: string; // 2 dp
+  /** Always 0.00: purchases no longer carry a selling price (owner's decision); kept for the NOT NULL column. */
+  recommendedUnitPrice: string;
   recommendedRetailPrice: string | null; // 2 dp; null = not entered
   lineTotal: string; // 2 dp
 };
@@ -51,7 +52,6 @@ function parseLines(raw: string): LineInput[] | null {
         productId: str("productId"),
         quantity: str("quantity"),
         unitCost: str("unitCost"),
-        recommendedUnitPrice: str("recommendedUnitPrice"),
         recommendedRetailPrice: str("recommendedRetailPrice"),
       };
     });
@@ -122,13 +122,10 @@ export function validatePurchase(
       const unitCost = parseFixed(line.unitCost, 4, 10);
       if (!unitCost) fail(key("unitCost"), "Enter a buying price of 0 or more (up to 4 decimals).");
 
-      const recommended = parseFixed(line.recommendedUnitPrice, 2, 12);
-      if (!recommended) fail(key("recommendedUnitPrice"), "Enter a selling price of 0 or more (up to 2 decimals).");
-
-      const retail = retailPriceOf(line.recommendedRetailPrice, recommended ? fmt(recommended) : null);
+      const retail = retailPriceOf(line.recommendedRetailPrice, null);
       if (!retail.ok) fail(key("recommendedRetailPrice"), retail.error);
 
-      if (quantity && quantity.units > 0n && unitCost && recommended && retail.ok) {
+      if (quantity && quantity.units > 0n && unitCost && retail.ok) {
         const amount = lineTotal(quantity, unitCost);
         if (compare(amount, MAX_MONEY) > 0) {
           fail(key("quantity"), "This line total is too large.");
@@ -139,7 +136,7 @@ export function validatePurchase(
           productId: line.productId,
           quantity: fmt(quantity),
           unitCost: fmt(unitCost),
-          recommendedUnitPrice: fmt(recommended),
+          recommendedUnitPrice: "0.00",
           recommendedRetailPrice: retail.value,
           lineTotal: fmt(amount),
         });

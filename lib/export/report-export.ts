@@ -147,7 +147,7 @@ async function inventoryTable(raw: RawSearchParams, today: string): Promise<{ ta
             { key: "remaining", label: "Remaining", align: "right" },
             { key: "unit", label: "Unit" },
             { key: "cost", label: "Buying price", align: "right" },
-            { key: "recommended", label: "Recommended", align: "right" },
+            { key: "retail", label: "Shop retail", align: "right" },
             { key: "value", label: "Value (cost)", align: "right" },
           ],
           rows: rows.map((b) => ({
@@ -161,7 +161,7 @@ async function inventoryTable(raw: RawSearchParams, today: string): Promise<{ ta
             remaining: { text: b.remaining, kind: "qty" },
             unit: { text: b.product.unit },
             cost: { text: b.unitCost, kind: "price" },
-            recommended: { text: b.recommendedPrice, kind: "price" },
+            retail: b.retailPrice ? { text: b.retailPrice, kind: "price" } : { text: "" },
             value: { text: b.value, kind: "money" },
           })),
           totals: { batch: { text: `${rows.length} batches` }, value: { text: totalValue, kind: "money" } },

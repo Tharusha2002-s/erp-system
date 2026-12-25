@@ -69,7 +69,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon: ShoppingCart,
     description: "Supplier purchases. Every line creates its own stock batch.",
     planned: [
-      "Purchase lines with buying and recommended selling prices",
+      "Purchase lines with buying and shop retail prices",
       "One separate batch per purchase line",
       "Unpaid, partial or full supplier payment",
     ],

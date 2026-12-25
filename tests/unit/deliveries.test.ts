@@ -114,10 +114,10 @@ describe("batch allocation figures (each batch on its own buying price)", () => 
 });
 
 describe("price warnings (the SRS sets no hard limit)", () => {
-  const p = (distributorPrice: string, retailPrice: string) => priceWarnings({ distributorPrice, retailPrice, unitCost: "100.0000", recommendedPrice: "140.00" });
-  it("warns below cost, below recommended, and when the shop's retail is below our price", () => {
+  const p = (distributorPrice: string, retailPrice: string) => priceWarnings({ distributorPrice, retailPrice, unitCost: "100.0000" });
+  it("warns below cost and when the shop's retail is below our price (no recommended selling price any more)", () => {
     assert.deepEqual(p("90", "120"), ["BELOW_COST"]);
-    assert.deepEqual(p("130", "150"), ["BELOW_RECOMMENDED"]);
+    assert.deepEqual(p("130", "150"), []);
     assert.deepEqual(p("150", "140"), ["RETAIL_BELOW_DISTRIBUTOR"]);
     assert.deepEqual(p("150", "175"), []);
   });
