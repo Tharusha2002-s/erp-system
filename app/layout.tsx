@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Geist, Geist_Mono, Noto_Sans_Sinhala } from "next/font/google";
 import { NativeApp } from "@/components/native/native-app";
 import { ThemeSync } from "@/components/theme/theme-sync";
@@ -53,6 +54,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense fallback={null}>
           <NativeApp />
         </Suspense>
+        {/* Real-user loading speed (Core Web Vitals) from the owner's own devices, shown in
+            the Vercel dashboard (Speed Insights). Only on Vercel, where its script is served
+            from this site (/_vercel/...); it records page timings and the page address, never
+            business data. Reads the path, so it streams in behind its own boundary. */}
+        {process.env.VERCEL ? (
+          <Suspense fallback={null}>
+            <SpeedInsights />
+          </Suspense>
+        ) : null}
       </body>
     </html>
   );

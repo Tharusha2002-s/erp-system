@@ -32,7 +32,14 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+          // Browser features the app never uses are switched off for every page (and anything
+          // injected into one): microphone, location, payments, USB / serial / HID devices,
+          // Bluetooth (receipts print through RawBT, not the page) and ad-interest tracking.
+          // The camera stays allowed for this site only (product photos).
+          {
+            key: "Permissions-Policy",
+            value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()",
+          },
           // No framing, no plugins, no <base> hijack, forms post only to this site.
           // (Script sources are not restricted: that needs per-request nonces,
           // which would turn every cached page dynamic.)

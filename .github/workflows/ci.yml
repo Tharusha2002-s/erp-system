@@ -47,6 +47,11 @@ jobs:
       - name: Install dependencies from the lockfile (also generates Prisma Client)
         run: npm ci
 
+      # Fails on a known HIGH or CRITICAL vulnerability in a package the app runs
+      # with in production (dev-only tools are reported by Dependabot instead).
+      - name: Dependency vulnerabilities (production packages, high and critical)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Validate the Prisma schema
         run: npx prisma validate
 
