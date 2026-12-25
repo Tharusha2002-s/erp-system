@@ -1,13 +1,15 @@
 "use client";
 
-import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { FileDown, Loader2, Send } from "lucide-react";
+import { type MouseEvent, type ReactNode, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { FileDown, Loader2, Printer, RotateCcw, Send } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { shareFile } from "@/lib/native/files";
 import { isNativeApp } from "@/lib/native/platform";
+import { printDocument } from "@/lib/native/print";
 import { rasterJob, toMonochrome, trimBottom } from "@/lib/printing/escpos";
-import { RAWBT_MAX_BASE64, RAWBT_PLAY_STORE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtUri } from "@/lib/printing/rawbt";
+import { SETTLE_MS, decideTap, initialPrintState, printReducer, printerMayBeBusy, type TapIntent } from "@/lib/printing/print-job";
+import { RAWBT_FEED_LINES, RAWBT_PLAY_STORE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtRoute, rawbtUri, type RawbtRoute } from "@/lib/printing/rawbt";
 import { drawReceipt, loadReceiptFonts } from "@/lib/printing/receipt-canvas";
 import { receiptProblem, type ReceiptData } from "@/lib/printing/receipt-data";
 import { receiptPdf } from "@/lib/printing/receipt-pdf";
@@ -15,8 +17,6 @@ import { ThermalReceipt } from "./thermal-receipt";
 
 const STORAGE_KEY = "receipt-paper-mm";
 const noSubscription = () => () => {};
-/** How long to wait for Android to switch to RawBT before saying it didn't open. */
-const RAWBT_OPEN_TIMEOUT_MS = 3000;
 
 function savedPaper(): 58 | 80 | null {
   try {
@@ -27,7 +27,7 @@ function savedPaper(): 58 | 80 | null {
   }
 }
 
-/** The receipt as printer pixels: 1 bit per dot, blank bottom trimmed. */
+/** The receipt as printer pixels: 1 bit per dot (1 = black), blank bottom trimmed. */
 async function rasterOf(data: ReceiptData, mm: 58 | 80) {
   await loadReceiptFonts();
   const canvas = drawReceipt(document.createElement("canvas"), data, mm);
@@ -36,18 +36,46 @@ async function rasterOf(data: ReceiptData, mm: 58 | 80) {
   return { bits, width: canvas.width, height: trimBottom(bits, canvas.width / 8, canvas.height) };
 }
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Exactly the printer's black and white dots as a PNG (what RawBT prints when it gets the picture). */
+function bitsToPng(bits: Uint8Array, width: number, height: number): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(width, height);
+  const bytesPerRow = width / 8;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const black = bits[y * bytesPerRow + (x >> 3)] & (0x80 >> (x & 7));
+      const i = (y * width + x) * 4;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = black ? 0 : 255;
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("The receipt picture couldn't be created."))), "image/png"));
+}
 
-type Problem = { text: string; installRawbt?: boolean };
-type RawbtLink = { href: string; paper: 58 | 80 } | { error: string; paper: 58 | 80 };
+/** Wall-clock time of a tap, from the event itself (keeps render pure). */
+const tapTime = (event: { timeStamp: number }) => Math.round(performance.timeOrigin + event.timeStamp);
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const clock = (ms: number) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+
+/** One prepared print attempt: built fresh for every tap from the current receipt and paper. */
+type Job = { id: number; paper: 58 | 80; route: RawbtRoute; href: string; png: File; rows: number };
 
 /**
- * The shop receipt for the thermal printer, two actions only (owner's choice):
+ * The shop receipt for the thermal printer (58 / 80 mm):
  *  - Print with RawBT (Android): the receipt as an ESC/POS raster image handed
- *    to the RawBT app, which connects to the printer and prints it;
+ *    to the RawBT app, which connects to the printer and prints it. Short
+ *    receipts travel inside the link (one tap); long ones as a picture file
+ *    through the share list (choose RawBT). See lib/printing/rawbt.ts.
+ *  - Retry / Print another copy: always a freshly prepared job; a double tap
+ *    is ignored; another copy needs a second tap (lib/printing/print-job.ts).
  *  - Download receipt: a PDF as wide as the roll with the same 203 dpi image.
- * Sinhala is drawn by the browser, never by the printer's fonts. The page
- * also prints on receipt-sized paper if printed from the browser menu.
+ *  - Browser print: fallback through the system print screen, receipt-sized.
+ * Sinhala is drawn by the browser, never by the printer's fonts. RawBT does
+ * not report back, so the page never says "printed", only "sent to RawBT".
  */
 export function ReceiptPrinter({ data }: { data: ReceiptData }) {
   // Per-device choice (a phone may use 58 mm while the office uses 80 mm).
@@ -65,20 +93,13 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
   );
   const [chosen, setChosen] = useState<58 | 80 | null>(null);
   const paper = chosen ?? saved ?? data.paper;
-  const [status, setStatus] = useState<string | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [state, dispatch] = useReducer(printReducer<Job>, undefined, initialPrintState<Job>);
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [rawbt, setRawbt] = useState<RawbtLink | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [sentAt, setSentAt] = useState<string | null>(null);
   const [heightMm, setHeightMm] = useState(200);
+  const [now, setNow] = useState(() => Date.now());
   const receiptRef = useRef<HTMLDivElement>(null);
   const dataProblem = receiptProblem(data);
-  const shownProblem: Problem | null =
-    problem ??
-    (rawbtMissing
-      ? { text: "RawBT is not installed on this phone. Install it from Google Play, set it up once (see “Set up RawBT” below), then tap Print with RawBT again.", installRawbt: true }
-      : null);
 
   const choose = (mm: 58 | 80) => {
     setChosen(mm);
@@ -101,77 +122,93 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
     return () => observer.disconnect();
   }, [paper]);
 
-  // Build the RawBT link ahead of the tap: Android only opens another app from a
-  // direct tap, so the (slow) drawing can't happen after it.
+  // Prepare a fresh job for each attempt (and when the paper changes), before the
+  // tap: Android only opens another app straight from a tap, so the drawing
+  // can't wait until then.
+  const attempt = state.attempt;
   useEffect(() => {
     if (!android || dataProblem) return;
     let cancelled = false;
-    rasterOf(data, paper)
-      .then(({ bits, width, height }) => {
-        const base64 = bytesToBase64(rasterJob(bits, width, height));
-        if (cancelled) return;
-        if (base64.length > RAWBT_MAX_BASE64) {
-          setRawbt({ paper, error: "This receipt is too long to send to RawBT in one go. Use Download receipt and open the PDF in RawBT." });
-          return;
-        }
-        const fallback = new URL(window.location.href);
-        fallback.searchParams.set("rawbt", "missing");
-        setRawbt({ paper, href: isNativeApp() ? rawbtUri(base64) : rawbtIntentUrl(base64, fallback.toString()) });
+    (async () => {
+      const { bits, width, height } = await rasterOf(data, paper);
+      const base64 = bytesToBase64(rasterJob(bits, width, height, { feedLines: RAWBT_FEED_LINES }));
+      const png = new File([await bitsToPng(bits, width, height)], `${data.number}-receipt.png`, { type: "image/png" });
+      const fallback = new URL(window.location.href);
+      fallback.searchParams.set("rawbt", "missing");
+      const href = isNativeApp() ? rawbtUri(base64) : rawbtIntentUrl(base64, fallback.toString());
+      return { id: attempt, paper, route: rawbtRoute(base64.length), href, png, rows: height } satisfies Job;
+    })()
+      .then((job) => {
+        if (!cancelled) dispatch({ type: "prepared", attempt, job });
       })
       .catch((e: unknown) => {
-        if (!cancelled) setRawbt({ paper, error: `The receipt couldn't be prepared for printing (${errorText(e)}). Tap Print with RawBT to try again.` });
+        if (!cancelled) dispatch({ type: "prepare-failed", attempt, error: `The receipt couldn't be prepared (${errorText(e)}).` });
       });
     return () => {
       cancelled = true;
     };
   }, [android, data, paper, dataProblem, attempt]);
 
-  const rawbtReady = rawbt && rawbt.paper === paper ? rawbt : null;
-  const preparing = android && !dataProblem && !rawbtReady;
+  // Re-render the busy hint as time passes (a copy soon after the last one).
+  useEffect(() => {
+    if (state.lastSentAt === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, [state.lastSentAt]);
 
-  const onRawbt = (event: MouseEvent<HTMLAnchorElement>) => {
-    setProblem(null);
-    if (dataProblem || !rawbtReady || "error" in rawbtReady) {
+  const job = state.job && state.job.paper === paper ? state.job : null;
+  const view = { ...state, job };
+
+  /** Accepts or ignores a tap; on "send" starts the hand-off bookkeeping. Returns whether to send. */
+  const accept = (intent: TapIntent, event: { timeStamp: number }): boolean => {
+    setNote(null);
+    const at = tapTime(event);
+    const decision = decideTap(view, intent, at);
+    if (decision === "confirm") dispatch({ type: "ask-copy" });
+    if (decision !== "send") return false;
+    dispatch({ type: "send", now: at });
+    dispatch({ type: "prepare" }); // a fresh job for any later tap
+    return true;
+  };
+
+  const onDirect = (intent: TapIntent) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!job || job.route !== "direct" || !accept(intent, event)) {
       event.preventDefault();
-      if (rawbtReady && "error" in rawbtReady) {
-        // Prepare again; the owner taps once more when it's ready.
-        setRawbt(null);
-        setAttempt((n) => n + 1);
-        setStatus("Preparing the receipt again… tap Print with RawBT when it's ready.");
-        return;
-      }
-      setProblem({ text: dataProblem ?? "The receipt is still being prepared. Try again in a moment." });
       return;
     }
-    if (sentAt && !window.confirm(`This receipt was already sent to RawBT at ${sentAt}. Print another copy?`)) {
-      event.preventDefault();
+    // The link opens RawBT (default action). RawBT gives no answer, so after a
+    // moment the hand-off simply counts as done; it never blocks another print.
+    window.setTimeout(() => dispatch({ type: "settled", now: Date.now() }), SETTLE_MS);
+  };
+
+  const sharePicture = (intent: TapIntent, event: { timeStamp: number }) => {
+    const picture = job?.png;
+    if (!picture || !accept(intent, event)) return;
+    const shared = isNativeApp()
+      ? shareFile(picture, picture.name, data.number)
+      : navigator.canShare?.({ files: [picture] })
+        ? navigator.share({ files: [picture], title: data.number })
+        : Promise.reject(new Error("This browser can't hand a picture to RawBT. Use Download receipt and open the PDF in RawBT."));
+    shared.then(
+      () => dispatch({ type: "settled", now: Date.now() }),
+      (e: unknown) => {
+        dispatch({ type: "cancelled" });
+        if (!/abort|cancel/i.test(errorText(e))) setNote({ text: `Couldn't hand the receipt to RawBT: ${errorText(e)}`, error: true });
+      },
+    );
+  };
+
+  const printBrowser = () => {
+    if (isNativeApp()) {
+      void printDocument({ name: data.number, widthMm: paper, heightMm }).catch((e: unknown) => setNote({ text: errorText(e), error: true }));
       return;
     }
-    const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
-    setSentAt(time);
-    setStatus("Opening RawBT… RawBT connects to the printer and prints. It does not report back to this page, so check the printed receipt.");
-    // If Android never switches to RawBT, say so instead of pretending it printed.
-    let left = false;
-    const away = () => {
-      left = true;
-    };
-    document.addEventListener("visibilitychange", away, { once: true });
-    window.addEventListener("blur", away, { once: true });
-    window.setTimeout(() => {
-      document.removeEventListener("visibilitychange", away);
-      window.removeEventListener("blur", away);
-      if (left) {
-        setStatus(`Sent to RawBT at ${time} (${paper} mm). Check the printed receipt. Nothing printed? See “If it doesn't print” below, then tap Print with RawBT again.`);
-        return;
-      }
-      setStatus(null);
-      setProblem({ text: "RawBT didn't open. Make sure RawBT is installed and set up (see below), then try again.", installRawbt: true });
-    }, RAWBT_OPEN_TIMEOUT_MS);
+    window.print();
   };
 
   const downloadReceipt = async () => {
-    setProblem(null);
-    if (dataProblem) return setProblem({ text: dataProblem });
+    setNote(null);
+    if (dataProblem) return setNote({ text: dataProblem, error: true });
     setBusy(true);
     try {
       const { bits, width, height } = await rasterOf(data, paper);
@@ -180,7 +217,7 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
       const fileName = `${data.number}-receipt-${paper}mm.pdf`;
       if (isNativeApp()) {
         await shareFile(blob, fileName, data.number);
-        setStatus("Receipt PDF ready: save it, or choose RawBT to print it.");
+        setNote({ text: "Receipt PDF ready: save it, or choose RawBT to print it." });
       } else {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -188,20 +225,73 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
         a.download = fileName;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        setStatus(`Receipt PDF downloaded (${paper} mm wide).`);
+        setNote({ text: `Receipt PDF downloaded (${paper} mm wide).` });
       }
     } catch (e) {
       const message = errorText(e);
-      if (!/abort|cancel/i.test(message)) setProblem({ text: `The receipt PDF couldn't be created (${message}). Try again.` });
+      if (!/abort|cancel/i.test(message)) setNote({ text: `The receipt PDF couldn't be created (${message}). Try again.`, error: true });
     } finally {
       setBusy(false);
     }
   };
 
+  // ------------------------------------------------------------ what to show
+  const sent = state.copies > 0;
+  const preparing = !job && state.phase !== "failed";
+  const busyPrinter = printerMayBeBusy(view, now);
+  let status: { text: string; error?: boolean; install?: boolean } | null = null;
+  if (dataProblem) status = { text: dataProblem, error: true };
+  else if (rawbtMissing && !sent)
+    status = {
+      text: "Could not open RawBT: it isn't installed on this phone. Install it from Google Play, set it up once (see “Set up RawBT” below), then tap Print with RawBT.",
+      error: true,
+      install: true,
+    };
+  else if (state.phase === "failed") status = { text: `Printing attempt failed. ${state.error ?? ""} Retry is available.`, error: true };
+  else if (state.phase === "sending") status = { text: job?.route === "picture" || state.job?.route === "picture" ? "Opening the share list… choose RawBT." : "Opening RawBT…" };
+  else if (state.confirmCopy)
+    status = { text: `Print another copy? Tap “Tap again to print” to confirm.${busyPrinter ? " The printer may still be busy with the last copy: wait until it stops." : ""}` };
+  else if (sent && state.lastSentAt !== null)
+    status = {
+      text: `Sent to RawBT at ${clock(state.lastSentAt)}${state.copies > 1 ? ` (${state.copies} sends)` : ""}. Check your printer. RawBT doesn't report back to this page, so it can't confirm the receipt printed.`,
+    };
+  else if (android && preparing) status = { text: "Preparing receipt…" };
+  const shown: { text: string; error?: boolean; install?: boolean } | null = note ?? status;
+
+  const linkClass = (primary: boolean, disabled: boolean) =>
+    cn(
+      "inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium [&_svg]:size-4",
+      primary ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border bg-background hover:bg-muted",
+      disabled && "opacity-60",
+    );
+
+  /** A RawBT action: a link for the one-tap route, a button for the picture route. */
+  const rawbtAction = (intent: TapIntent, label: string, icon: ReactNode, primary: boolean, testId: string) =>
+    job?.route === "picture" ? (
+      <Button key={testId} type="button" variant={primary ? "default" : "outline"} className="h-10 px-4" onClick={(event) => sharePicture(intent, event)} disabled={!job} data-testid={testId} data-route="picture">
+        {icon}
+        {label}
+      </Button>
+    ) : (
+      <a key={testId} href={job?.href ?? "#"} onClick={onDirect(intent)} aria-disabled={!job} className={linkClass(primary, !job)} data-testid={testId} data-route="direct">
+        {icon}
+        {label}
+      </a>
+    );
+
+  const spinner = <Loader2 className="animate-spin" aria-hidden />;
+
   return (
     <div className="flex flex-col gap-4">
       <style>{`@page { size: ${paper}mm ${heightMm}mm; margin: 0; }`}</style>
-      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3 print:hidden" data-testid="receipt-toolbar">
+      <div
+        className="flex flex-col gap-3 rounded-xl border bg-card p-3 print:hidden"
+        data-testid="receipt-toolbar"
+        data-print-phase={state.phase}
+        data-print-copies={state.copies}
+        data-job-id={job?.id ?? ""}
+        data-job-rows={job?.rows ?? ""}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">Paper</span>
           <div className="flex rounded-lg border p-0.5" role="radiogroup" aria-label="Paper width">
@@ -222,28 +312,39 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {android && (
-            <a
-              href={rawbtReady && "href" in rawbtReady ? rawbtReady.href : "#"}
-              onClick={onRawbt}
-              aria-disabled={preparing}
-              className={cn("inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 [&_svg]:size-4", preparing && "opacity-60")}
-              data-testid="receipt-rawbt"
-            >
-              {preparing ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
-              {sentAt ? "Print again with RawBT" : "Print with RawBT"}
-            </a>
+          {android && state.phase === "failed" && (
+            <Button type="button" className="h-10 px-4" onClick={() => dispatch({ type: "prepare" })} data-testid="receipt-retry-prepare">
+              <RotateCcw aria-hidden />
+              Retry
+            </Button>
+          )}
+          {android && state.phase !== "failed" && !sent && rawbtAction("print", "Print with RawBT", preparing || state.phase === "sending" ? spinner : <Send aria-hidden />, true, "receipt-rawbt")}
+          {android && state.phase !== "failed" && sent && (
+            <>
+              {rawbtAction("copy", state.confirmCopy ? "Tap again to print" : "Print another copy", preparing ? spinner : <Send aria-hidden />, true, "receipt-rawbt-copy")}
+              {state.confirmCopy ? (
+                <Button type="button" variant="outline" className="h-10 px-4" onClick={() => dispatch({ type: "cancel-copy" })}>
+                  Cancel
+                </Button>
+              ) : (
+                rawbtAction("retry", "Nothing printed? Retry", <RotateCcw aria-hidden />, false, "receipt-rawbt-retry")
+              )}
+            </>
           )}
           <Button type="button" variant={android ? "outline" : "default"} className="h-10 px-4" onClick={downloadReceipt} disabled={busy}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
+            {busy ? spinner : <FileDown aria-hidden />}
             Download receipt
+          </Button>
+          <Button type="button" variant="ghost" className="h-10 px-3 text-muted-foreground" onClick={printBrowser} data-testid="receipt-browser-print">
+            <Printer aria-hidden />
+            Browser print
           </Button>
         </div>
 
-        {(status || shownProblem || dataProblem || (rawbtReady && "error" in rawbtReady)) && (
-          <p className={cn("text-sm", shownProblem || dataProblem || (rawbtReady && "error" in rawbtReady) ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="receipt-status">
-            {shownProblem?.text ?? dataProblem ?? (rawbtReady && "error" in rawbtReady ? rawbtReady.error : status)}
-            {shownProblem?.installRawbt && (
+        {shown && (
+          <p className={cn("text-sm", shown.error ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="receipt-status">
+            {shown.text}
+            {shown.install && (
               <>
                 {" "}
                 <a href={RAWBT_PLAY_STORE} target="_blank" rel="noopener noreferrer" className="font-medium underline">
@@ -253,10 +354,21 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
             )}
           </p>
         )}
+        {android && sent && (
+          <p className="text-xs text-muted-foreground" data-testid="receipt-sent-help">
+            RawBT didn&apos;t come up? Check it is installed (
+            <a href={RAWBT_PLAY_STORE} target="_blank" rel="noopener noreferrer" className="underline">
+              Google Play
+            </a>
+            ) and tap Retry. Bottom of the receipt missing? See “If it doesn&apos;t print” below.
+          </p>
+        )}
         <p className="text-xs text-muted-foreground">
           {android
-            ? "Print with RawBT sends the receipt to the printer as a picture, so Sinhala prints exactly as shown. Download receipt saves the same receipt as a PDF."
-            : "Print with RawBT appears on an Android phone. Here you can download the receipt as a PDF."}
+            ? job?.route === "picture"
+              ? "This receipt is long, so it goes to RawBT as a picture: Android shows the share list, choose RawBT. Sinhala prints exactly as shown."
+              : "Print with RawBT sends the receipt to the printer as a picture, so Sinhala prints exactly as shown. Download receipt saves the same receipt as a PDF."
+            : "Print with RawBT appears on an Android phone. Here you can download the receipt as a PDF or use Browser print."}
         </p>
         <RawbtHelp />
       </div>
@@ -269,7 +381,7 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
   );
 }
 
-/** One-time RawBT setup and what to do when nothing prints. */
+/** One-time RawBT setup and what to do when nothing (or not everything) prints. */
 function RawbtHelp() {
   return (
     <details className="rounded-lg border bg-muted/30 px-3 py-2 text-sm" data-testid="rawbt-help">
@@ -286,12 +398,11 @@ function RawbtHelp() {
               Android <span className="font-medium text-foreground">Settings → Bluetooth</span>: pair <span className="font-medium text-foreground">MA200U-2A47</span> (PIN 0000 or 1234 if it asks).
             </li>
             <li>
-              Open RawBT → settings → connection: choose <span className="font-medium text-foreground">Bluetooth</span> and select MA200U-2A47. If it isn&apos;t listed or won&apos;t connect, choose{" "}
-              <span className="font-medium text-foreground">Bluetooth LE</span> instead.
+              RawBT → settings → connection: <span className="font-medium text-foreground">Bluetooth</span> (classic) → MA200U-2A47. Use Bluetooth LE only if classic doesn&apos;t connect.
             </li>
             <li>
-              In RawBT choose an <span className="font-medium text-foreground">ESC/POS</span> printer with{" "}
-              <span className="font-medium text-foreground">58 mm paper (48 mm / 384 dots print width)</span>, then use RawBT&apos;s own test print.
+              RawBT printer: driver <span className="font-medium text-foreground">ESC general</span>, 203 dpi, <span className="font-medium text-foreground">58 mm paper, 384 dots</span>, image command
+              GS v 0. Do RawBT&apos;s test print.
             </li>
             <li>
               Here, set <span className="font-medium text-foreground">Paper</span> to <span className="font-medium text-foreground">58 mm</span> (remembered on this phone).
@@ -301,15 +412,15 @@ function RawbtHelp() {
         <div>
           <p className="font-medium text-foreground">If it doesn&apos;t print</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">
+            <li>Nothing happened: tap Retry. RawBT shows its own connection error if the printer is off, out of range or busy.</li>
             <li>
-              RawBT shows a connection error: turn Bluetooth on, keep the printer within 1–2 m, turn the printer off and on, then tap Print with RawBT again. Still failing: switch RawBT between
-              Bluetooth and Bluetooth LE.
+              <span className="font-medium text-foreground">Bottom of the receipt missing</span>: in RawBT raise the <span className="font-medium text-foreground">wait before disconnect</span> (e.g.
+              3–5 s) and use classic Bluetooth, not Bluetooth LE; then Retry.
             </li>
+            <li>Second copy didn&apos;t print: wait until the printer stops, then Print another copy and tap again to confirm.</li>
             <li>Only one app can be connected to the printer at a time: close other printer apps.</li>
-            <li>Blank paper: the roll is upside down. Faded print: charge the printer.</li>
-            <li>Paper out or lid open: the printer light blinks; load paper, close the lid, print again.</li>
-            <li>Text cut off: RawBT&apos;s paper must be 58 mm and Paper here must be 58 mm.</li>
-            <li>RawBT doesn&apos;t report back to this page, so check the receipt before printing again; this page asks before sending a second copy.</li>
+            <li>Blank paper: the roll is upside down. Faded print: charge the printer. Light blinking: paper out or lid open.</li>
+            <li>RawBT doesn&apos;t report back to this page, so check the receipt before printing again.</li>
           </ul>
         </div>
       </div>

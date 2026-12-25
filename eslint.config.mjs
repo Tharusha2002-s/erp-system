@@ -18,6 +18,9 @@ const eslintConfig = defineConfig([
     "android/**/build/**",
     "android/app/src/main/assets/**",
     "mobile/www/**",
+    // Local Playwright output (HTML report with its bundled trace viewer, failure artifacts).
+    "playwright-report/**",
+    "test-results/**",
   ]),
 ]);
 
