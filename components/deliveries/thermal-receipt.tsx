@@ -13,16 +13,16 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
   const dashed = "border-t-[1.5px] border-dashed border-black";
   return (
     <div
-      className={cn("thermal-receipt mx-auto bg-white px-[3mm] py-[4mm] text-black", wide ? "w-[80mm] text-[11px]" : "w-[58mm] text-[9.5px]")}
+      className={cn("thermal-receipt mx-auto bg-white px-[3mm] py-[4mm] text-black", wide ? "w-[80mm] text-[13px]" : "w-[58mm] text-[11.5px]")}
       style={{ fontFamily: "var(--font-geist-sans), var(--font-noto-sinhala), sans-serif", lineHeight: 1.35 }}
       data-testid="thermal-receipt"
       data-paper={paper}
     >
-      <p className={cn("text-center font-extrabold tracking-tight break-words uppercase", wide ? "text-[19px] leading-[1.15]" : "text-[15px] leading-[1.15]")} data-testid="receipt-business">
+      <p className={cn("text-center font-extrabold tracking-tight break-words uppercase", wide ? "text-[22px] leading-[1.15]" : "text-[18px] leading-[1.15]")} data-testid="receipt-business">
         {data.business.name}
       </p>
       <div className={cn(rule, "mt-[2.5mm]")} />
-      <p className={cn("my-[2mm] text-center font-bold", wide ? "text-[15px] tracking-[0.45em]" : "text-[12px] tracking-[0.35em]")}>INVOICE</p>
+      <p className={cn("my-[2mm] text-center font-bold", wide ? "text-[17px] tracking-[0.45em]" : "text-[14px] tracking-[0.35em]")}>INVOICE</p>
       {data.voided && <p className="mb-[1.5mm] border-2 border-black text-center font-bold tracking-widest">VOID</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-2 font-semibold">
         <dt>Invoice No:</dt>
@@ -36,7 +36,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
       </dl>
       <div className={cn(dashed, "my-[2mm]")} />
       <p>Invoice to:</p>
-      <p className={cn("font-bold break-words", wide ? "text-[14px]" : "text-[12px]")} data-testid="receipt-shop">
+      <p className={cn("font-bold break-words", wide ? "text-[16px]" : "text-[14px]")} data-testid="receipt-shop">
         {data.shop.name}
       </p>
       {data.shop.owner && <p className="break-words">{data.shop.owner}</p>}
@@ -45,13 +45,13 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
       <div className={cn(rule, "mt-[2.5mm]")} />
 
       {wide ? (
-        <table className="w-full table-fixed border-collapse text-[10px]" data-testid="receipt-items">
+        <table className="w-full table-fixed border-collapse text-[11.5px]" data-testid="receipt-items">
           <colgroup>
             <col />
-            <col className="w-[15%]" />
-            <col className="w-[16%]" />
-            <col className="w-[16%]" />
-            <col className="w-[19%]" />
+            <col className="w-[14%]" />
+            <col className="w-[17%]" />
+            <col className="w-[17%]" />
+            <col className="w-[21%]" />
           </colgroup>
           <thead>
             <tr className="border-b-[2px] border-black text-left font-bold">
@@ -71,9 +71,9 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
                 <td className="py-[1.2mm] pr-1">
                   {r.qty} {r.unit}
                 </td>
-                <td className="py-[1.2mm] pr-1 text-right tabular-nums">{r.unitPrice}</td>
-                <td className="py-[1.2mm] pr-1 text-right tabular-nums">{r.retailPrice}</td>
-                <td className="py-[1.2mm] text-right tabular-nums" data-testid="receipt-item-total">
+                <td className="py-[1.2mm] pr-1 text-right tabular-nums [overflow-wrap:anywhere]">{r.unitPrice}</td>
+                <td className="py-[1.2mm] pr-1 text-right tabular-nums [overflow-wrap:anywhere]">{r.retailPrice}</td>
+                <td className="py-[1.2mm] text-right tabular-nums [overflow-wrap:anywhere]" data-testid="receipt-item-total">
                   {r.total}
                 </td>
               </tr>
@@ -95,7 +95,9 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
                 <span>
                   {r.qty} {r.unit} × {r.unitPrice} ({r.retailPrice})
                 </span>
-                <span data-testid="receipt-item-total">{r.total}</span>
+                <span className="shrink-0" data-testid="receipt-item-total">
+                  {r.total}
+                </span>
               </p>
             </div>
           ))}
@@ -103,22 +105,22 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
       )}
 
       <div className={cn(rule, "mt-[2mm]")} />
-      <p className={cn("flex items-baseline justify-between py-[1.5mm] font-extrabold", wide ? "text-[16px]" : "text-[13px]")}>
+      <p className={cn("flex items-baseline justify-between gap-2 py-[1.5mm] font-extrabold", wide ? "text-[19px]" : "text-[16px]")}>
         <span>TOTAL</span>
-        <span className="tabular-nums" data-testid="receipt-total">
+        <span className="shrink-0 tabular-nums" data-testid="receipt-total">
           {data.total}
         </span>
       </p>
       <div className={rule} />
-      <p className="flex justify-between pt-[1.5mm] font-semibold">
+      <p className="flex justify-between gap-2 pt-[1.5mm] font-semibold">
         <span>Amount Paid</span>
-        <span className="font-normal tabular-nums" data-testid="receipt-paid">
+        <span className="shrink-0 font-normal tabular-nums" data-testid="receipt-paid">
           {data.paid}
         </span>
       </p>
-      <p className="flex justify-between py-[1.5mm] font-semibold">
+      <p className="flex justify-between gap-2 py-[1.5mm] font-semibold">
         <span>Outstanding Balance</span>
-        <span className="font-bold tabular-nums" data-testid="receipt-outstanding">
+        <span className="shrink-0 font-bold tabular-nums" data-testid="receipt-outstanding">
           {data.outstanding}
         </span>
       </p>
