@@ -69,7 +69,7 @@
     "@types/pg": "8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "dotenv": "17.2.3",
+    "dotenv": "18.0.10",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "prisma": "7.10.1",
