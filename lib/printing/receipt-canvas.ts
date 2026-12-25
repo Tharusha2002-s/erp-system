@@ -23,7 +23,8 @@ export async function loadReceiptFonts(): Promise<void> {
   await document.fonts.ready;
 }
 
-const graphemes = (text: string) => (typeof Intl !== "undefined" && "Segmenter" in Intl ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((s) => s.segment) : [...text]);
+const graphemes = (text: string) =>
+  typeof Intl !== "undefined" && "Segmenter" in Intl ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((s) => s.segment) : [...text];
 
 /** Word wrap (breaking inside long words by grapheme, so Sinhala vowel signs stay attached). */
 export function wrap(ctx: Pick<Ctx, "measureText">, text: string, width: number): string[] {
@@ -61,7 +62,11 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
   const pad = 6;
   const inner = W - pad * 2;
   const family = fontFamily();
-  const size = wide ? { base: 22, small: 20, title: 40, heading: 30, shop: 28, total: 32 } : { base: 19, small: 18, title: 32, heading: 24, shop: 23, total: 26 };
+  // Larger type (owner's request): each piece of text still fits the paper,
+  // a pair whose value would collide moves the value to its own line and a
+  // narrow column cell shrinks to fit rather than overlap its neighbour.
+  const size = wide ? { base: 27, small: 24, title: 46, heading: 34, shop: 32, total: 38 } : { base: 23, small: 22, title: 36, heading: 28, shop: 27, total: 32 };
+  const gapX = 12;
 
   const run = (ctx: Ctx, draw: boolean): number => {
     let y = pad;
@@ -70,6 +75,12 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
       if (!draw) return;
       ctx.textAlign = align;
       ctx.fillText(t, x, y);
+    };
+    /** Sets the font, shrinking it (not below 60%) so `t` fits `maxWidth`. */
+    const fit = (t: string, px: number, weight: number, maxWidth: number) => {
+      font(px, weight);
+      const width = ctx.measureText(t).width;
+      if (width > maxWidth) font(Math.max(Math.floor(px * 0.6), Math.floor((px * maxWidth) / width)), weight);
     };
     const line = (gap: number, thickness: number, dash: number[] = []) => {
       y += gap;
@@ -91,11 +102,16 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
         text(l, x ?? (align === "center" ? W / 2 : align === "right" ? W - pad : pad), align);
       }
     };
+    /** Label on the left, value on the right; the value drops to the next line when both don't fit. */
     const pair = (label: string, value: string, px: number, labelWeight: number, valueWeight: number) => {
-      y += px * 1.3;
-      font(px, labelWeight);
-      text(label, pad);
       font(px, valueWeight);
+      const valueWidth = ctx.measureText(value).width;
+      font(px, labelWeight);
+      const labelWidth = ctx.measureText(label).width;
+      y += px * 1.3;
+      text(label, pad);
+      if (labelWidth + gapX + valueWidth > inner) y += px * 1.25;
+      fit(value, px, valueWeight, inner);
       text(value, W - pad, "right");
     };
 
@@ -122,43 +138,63 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     line(8, 4);
 
     // Items
-    font(size.small, 700);
     if (wide) {
-      const cols = [0.34, 0.15, 0.16, 0.16, 0.19].map((f) => f * inner);
+      const cols = [0.3, 0.14, 0.17, 0.17, 0.22].map((f) => f * inner);
       const xs = cols.reduce<number[]>((acc, w, i) => [...acc, i === 0 ? pad : acc[i - 1] + cols[i - 1]], []);
-      y += size.small * 1.3;
-      text("Item", xs[0]);
-      text("Qty/Unit", xs[1]);
-      text("Unit Price", xs[2] + cols[2] - 4, "right");
-      text("Retail", xs[3] + cols[3] - 4, "right");
-      text("Total", W - pad, "right");
+      const cell = (t: string, i: number, weight: number) => {
+        const right = i >= 2;
+        fit(t, size.small, weight, cols[i] - 8);
+        text(t, right ? (i === 4 ? W - pad : xs[i] + cols[i] - 8) : xs[i], right ? "right" : "left");
+      };
+      const headers = [
+        ["Item", ""],
+        ["Qty/", "Unit"],
+        ["Unit", "Price"],
+        ["Retail", "Price"],
+        ["Total", ""],
+      ];
+      for (const row of [0, 1]) {
+        y += size.small * 1.2;
+        headers.forEach((h, i) => h[row] && cell(h[row], i, 700));
+      }
       line(8, 3);
       for (const r of data.rows) {
         font(size.small, 400);
-        const nameLines = wrap(ctx, r.name, cols[0] - 6);
+        const nameLines = wrap(ctx, r.name, cols[0] - 8);
         const top = y;
         nameLines.forEach((l, i) => {
           y = top + size.small * 1.3 * (i + 1);
           text(l, xs[0]);
         });
         y = top + size.small * 1.3;
-        text(`${r.qty} ${r.unit}`, xs[1]);
-        text(r.unitPrice, xs[2] + cols[2] - 4, "right");
-        text(r.retailPrice, xs[3] + cols[3] - 4, "right");
-        text(r.total, W - pad, "right");
+        cell(`${r.qty} ${r.unit}`, 1, 400);
+        cell(r.unitPrice, 2, 400);
+        cell(r.retailPrice, 3, 400);
+        cell(r.total, 4, 400);
         y = top + size.small * 1.3 * Math.max(1, nameLines.length);
         line(6, 1, [2, 4]);
       }
     } else {
+      font(size.small, 700);
+      const totalWidth = ctx.measureText("Total").width;
       y += size.small * 1.3;
-      text("Item / Qty x Price (Retail)", pad);
       text("Total", W - pad, "right");
+      fit("Item / Qty x Price (Retail)", size.small, 700, inner - totalWidth - gapX);
+      text("Item / Qty x Price (Retail)", pad);
       line(8, 3);
       for (const r of data.rows) {
         lines(r.name, size.small, 700);
-        y += size.small * 1.3;
+        const detail = `${r.qty} ${r.unit} x ${r.unitPrice} (${r.retailPrice})`;
         font(size.small, 400);
-        text(`${r.qty} ${r.unit} x ${r.unitPrice} (${r.retailPrice})`, pad);
+        const rowTotalWidth = ctx.measureText(r.total).width;
+        if (ctx.measureText(detail).width + gapX + rowTotalWidth <= inner) {
+          y += size.small * 1.3;
+          text(detail, pad);
+        } else {
+          lines(detail, size.small, 400);
+          y += size.small * 1.3;
+        }
+        font(size.small, 400);
         text(r.total, W - pad, "right");
         line(6, 1, [2, 4]);
       }
