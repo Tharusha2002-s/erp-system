@@ -22,6 +22,7 @@
 | 13A+ | Branding: business logo upload, A4 report / invoice / GRN layout from the owner's template, favicon and app icons | **Done** |
 | 13A+ | Login page redesign: split screen with an interactive, code-generated distribution-network artwork (`components/auth/network-canvas.tsx`: pointer reacts, tap sends deliveries, "Generate" draws a new network, still frame with reduced motion); banner layout on phones and in the Android app | **Done** |
 | 13A+ | Bluetooth printing fix for the owner's HPRT HM-A200U (58 mm, ESC/POS, Bluetooth 4.0 LE): sends to the real print characteristic (known print UUIDs first, never notify / settings channels), 20-byte writes in the Android browser and automatic fallback to 20 bytes when a printer refuses larger writes, paced at 8 KB/s, 64-row raster bands, receipt switches to 58 / 80 mm from the printer's Bluetooth name, plain-language errors | **Done** |
+| 13A+ | RawBT printing for the HPRT HM-A200U: "RawBT" button on the shop receipt sends the ESC/POS raster job to the RawBT Android app (`rawbt:base64,` link), which prints over Bluetooth Classic; unit-tested encoder, setup hint on the page | **Done** |
 | 13B+ | Deployment and production release APK, audit views, remaining settings | Not started ([plan](IMPLEMENTATION-PLAN.md)) |
 
 Reasoning behind technical choices: [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md).
@@ -170,7 +171,7 @@ Migration **`20261223230000_business_profile`** (additive, verified on a throwaw
 | `lib/printing/receipt-data.ts` | Shop-facing receipt model from the customer invoice (design fields only) |
 | `components/deliveries/thermal-receipt.tsx`, `receipt-printer.tsx` | HTML receipt (58/80 mm) and the print / Bluetooth / share controls |
 | `lib/printing/receipt-canvas.ts` | Draws the receipt at printer resolution with the page fonts (Sinhala shaped by the browser) |
-| `lib/printing/escpos.ts`, `bluetooth.ts` | ESC/POS raster encoder (pure, unit-tested) and Web Bluetooth sender |
+| `lib/printing/escpos.ts`, `bluetooth.ts`, `rawbt.ts` | ESC/POS raster encoder (pure, unit-tested), Web Bluetooth sender, RawBT link builder |
 | `lib/settings/*`, `components/settings/*`, `/settings` | Business profile |
 | `lib/export/xlsx.ts`, `report-export.ts`, `/api/export/report` | Excel writer (fflate zip) and report-to-workbook export |
 | Dependency | `fflate@0.8.4` (zip, no dependencies) |
