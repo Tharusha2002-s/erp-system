@@ -6,6 +6,7 @@ import { buildXlsx, columnName, excelDate, xlsxFileName } from "../../lib/export
 import { PRINT_DOTS, chunks, rasterJob, toMonochrome, trimBottom } from "../../lib/printing/escpos";
 import { RAWBT_PACKAGE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtUri } from "../../lib/printing/rawbt";
 import { businessContact, receiptDataOf, receiptProblem } from "../../lib/printing/receipt-data";
+import { webFontNames } from "../../lib/printing/receipt-canvas";
 import { receiptPdf } from "../../lib/printing/receipt-pdf";
 
 describe("ESC/POS raster", () => {
@@ -205,6 +206,13 @@ describe("thermal receipt data", () => {
     assert.equal(receiptProblem({ ...r, rows: [] }), "The invoice has no items to print.");
     assert.match(receiptProblem({ ...r, rows: [{ ...r.rows[0], name: " " }] })!, /missing its name/);
     assert.match(receiptProblem({ ...r, total: "" })!, /totals are missing/);
+  });
+});
+
+describe("receipt fonts", () => {
+  it("asks only for the site's web fonts, never next/font's local-Arial fallbacks (missing on Android)", () => {
+    assert.deepEqual(webFontNames(["'Geist', 'Geist Fallback'", "'Noto Sans Sinhala', 'Noto Sans Sinhala Fallback'"]), ["Geist", "Noto Sans Sinhala"]);
+    assert.deepEqual(webFontNames(["", '"Geist"']), ["Geist"]);
   });
 });
 
