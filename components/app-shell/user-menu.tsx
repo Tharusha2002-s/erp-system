@@ -1,8 +1,8 @@
 "use client";
 
-import { useTransition } from "react";
+import { useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
-import { KeyRound, LogOut } from "lucide-react";
+import { KeyRound, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,11 +10,16 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { logout } from "@/lib/auth/actions";
 import type { CurrentUser } from "@/lib/auth/dal";
+import { THEMES, readTheme, saveTheme, subscribeTheme, type Theme } from "@/lib/theme";
+
+const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -24,6 +29,7 @@ function initials(name: string): string {
 
 export function UserMenu({ user }: { user: CurrentUser }) {
   const [pending, startTransition] = useTransition();
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, () => "light" as Theme);
 
   return (
     <DropdownMenu>
@@ -45,6 +51,19 @@ export function UserMenu({ user }: { user: CurrentUser }) {
             {user.email}
           </span>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Appearance</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={theme} onValueChange={(value) => saveTheme(value as Theme)} aria-label="Appearance">
+          {THEMES.map(({ value, label }) => {
+            const Icon = THEME_ICON[value];
+            return (
+              <DropdownMenuRadioItem key={value} value={value} onSelect={(event) => event.preventDefault()} data-testid={`theme-${value}`}>
+                <Icon />
+                {label}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href="/account">

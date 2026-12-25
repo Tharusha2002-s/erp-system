@@ -12,7 +12,7 @@ import { formatCalendarDate, formatMoney } from "@/lib/format";
 function Shell({ testId, businessName, kind, number, date, voided, children }: { testId: string; businessName: string; kind: string; number: string; date: string; voided: boolean; children: ReactNode }) {
   return (
     <article
-      className="mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0"
+      className="paper mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] leading-relaxed text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0"
       data-testid={testId}
     >
       <style>{"@page { size: A4; margin: 12mm; }"}</style>

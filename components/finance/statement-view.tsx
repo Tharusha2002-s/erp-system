@@ -26,7 +26,7 @@ export function StatementView({ st, backHref, today }: { st: NonNullable<Awaited
           </div>
         </div>
       )}
-      <article className="mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0" data-testid="statement">
+      <article className="paper mx-auto w-full max-w-[210mm] rounded-xl border bg-white p-5 text-[13px] text-neutral-900 sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0" data-testid="statement">
         <style>{"@page { size: A4; margin: 12mm; }"}</style>
         <header className="flex flex-col gap-3 border-b border-neutral-300 pb-4 sm:flex-row sm:justify-between print:flex-row">
           <div>

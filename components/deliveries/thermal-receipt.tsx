@@ -17,7 +17,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
   const dashed = "border-t-[1.5px] border-dashed border-black";
   return (
     <div
-      className={cn("thermal-receipt mx-auto bg-white py-[4mm] text-black", wide ? "w-[80mm] px-[4mm] text-[14.5px]" : "w-[58mm] px-[5mm] text-[13px]")}
+      className={cn("thermal-receipt paper mx-auto bg-white py-[4mm] text-black", wide ? "w-[80mm] px-[4mm] text-[14.5px]" : "w-[58mm] px-[5mm] text-[13px]")}
       style={{ fontFamily: "var(--font-geist-sans), var(--font-noto-sinhala), sans-serif", lineHeight: 1.35 }}
       data-testid="thermal-receipt"
       data-paper={paper}
