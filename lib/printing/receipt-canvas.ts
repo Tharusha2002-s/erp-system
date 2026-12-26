@@ -228,6 +228,11 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     pair("Outstanding Balance", data.outstanding, size.base, 600, 700);
     pair("Payment Status", data.paymentStatus, size.base, 600, 700);
     line(8, 3);
+    if (data.balance) {
+      pair("Previous Balance", data.balance.previous, size.base, 600, 400);
+      pair("Total Outstanding", data.balance.totalDue, Math.round((size.base + size.total) / 2), 800, 800);
+      line(8, 3);
+    }
     if (data.shopMargin) {
       pair("Est. Shop Margin", data.shopMargin, size.base, 600, 700);
       lines("If every item is sold at the retail prices above. An estimate.", size.small - 2, 400);

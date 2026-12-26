@@ -4,9 +4,11 @@
  *
  *   npm run brand:icons                         # the app's own mark (white boxes on navy)
  *   npm run brand:icons -- --logo path/logo.png # the business logo (PNG, JPEG, WebP or SVG)
+ *   npm run brand:icons -- --web-only           # only the website's icons (no Android files)
  *
  * Writes:
  *   app/favicon.ico, app/icon.png, app/apple-icon.png   (browser tab, bookmarks, phone home screen)
+ *   public/icons/icon-192.png, icon-512.png             (installed web app, app/manifest.ts)
  *   mobile/assets/icon-only.png, icon-foreground.png, icon-background.png, splash.png
  * then generates every Android size with @capacitor/assets (launcher icons,
  * adaptive icons, splash screens). Rebuild the APK afterwards (npm run android:debug / android:release).
@@ -17,7 +19,7 @@
  * The logo printed on reports and invoices is set separately: Settings → Logo.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 
@@ -46,7 +48,7 @@ function args() {
   const logo = value("--logo");
   const background = value("--background");
   if (background && !/^#[0-9a-f]{6}$/i.test(background)) throw new Error(`--background must be a colour like #ffffff (got ${background}).`);
-  return { logo, background };
+  return { logo, background, webOnly: argv.includes("--web-only") };
 }
 
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml" };
@@ -96,21 +98,24 @@ function ico(pngs: { size: number; data: Buffer }[]): Buffer {
 }
 
 async function main() {
-  const { logo: logoFile, background: bgArg } = args();
+  const { logo: logoFile, background: bgArg, webOnly } = args();
   const logo = logoFile ? logoDataUrl(logoFile) : null;
   const bg = bgArg ?? (logo ? "#ffffff" : NAVY);
 
-  const images: { file: string; size: number; html: string; transparent?: boolean }[] = [
+  const images: { file: string; size: number; html: string; transparent?: boolean; android?: true }[] = [
     // Legacy launcher icon: full square (launchers round / mask it).
-    { file: "mobile/assets/icon-only.png", size: 1024, html: page(1024, art(logo, logo ? 720 : 560), bg) },
+    { file: "mobile/assets/icon-only.png", size: 1024, html: page(1024, art(logo, logo ? 720 : 560), bg), android: true },
     // Adaptive icon layers: the artwork stays inside the 66% safe zone.
-    { file: "mobile/assets/icon-foreground.png", size: 1024, html: page(1024, art(logo, logo ? 560 : 440), "transparent"), transparent: true },
-    { file: "mobile/assets/icon-background.png", size: 1024, html: page(1024, "", bg) },
+    { file: "mobile/assets/icon-foreground.png", size: 1024, html: page(1024, art(logo, logo ? 560 : 440), "transparent"), transparent: true, android: true },
+    { file: "mobile/assets/icon-background.png", size: 1024, html: page(1024, "", bg), android: true },
     // Splash: the logo tile centred on white (Android 12+ shows the icon on the background colour).
-    { file: "mobile/assets/splash.png", size: 2732, html: page(2732, tile(520, logo ? 420 : 320, logo, bg), "#ffffff") },
+    { file: "mobile/assets/splash.png", size: 2732, html: page(2732, tile(520, logo ? 420 : 320, logo, bg), "#ffffff"), android: true },
     // Website: home-screen / bookmark icons.
     { file: "app/icon.png", size: 512, html: page(512, tile(512, logo ? 420 : 300, logo, bg), "transparent"), transparent: true },
     { file: "app/apple-icon.png", size: 180, html: page(180, art(logo, logo ? 140 : 104), bg) },
+    // Installed web app (Chrome "Install app", app/manifest.ts): full squares with the artwork inside
+    // the centre 80% (maskable safe zone), so Android can crop them to any launcher shape.
+    ...([192, 512] as const).map((size) => ({ file: `public/icons/icon-${size}.png`, size, html: page(size, art(logo, Math.round(size * (logo ? 0.62 : 0.56))), bg) })),
   ];
   const faviconSizes = [16, 32, 48];
 
@@ -126,6 +131,8 @@ async function main() {
       return png;
     };
     for (const image of images) {
+      if (webOnly && image.android) continue;
+      mkdirSync(path.dirname(image.file), { recursive: true });
       writeFileSync(image.file, await shoot(image.size, image.html, image.transparent ?? false));
       console.log(`✔ ${image.file} (${image.size}×${image.size})`);
     }
@@ -138,6 +145,10 @@ async function main() {
     console.log(`✔ app/favicon.ico (${faviconSizes.join(", ")} px)`);
   } finally {
     await browser.close();
+  }
+  if (webOnly) {
+    console.log("\nDone (website icons only; the Android app's icons were left as they are).");
+    return;
   }
 
   console.log("\nGenerating the Android sizes (@capacitor/assets)…");

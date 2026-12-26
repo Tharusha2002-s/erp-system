@@ -71,9 +71,25 @@ export type OpenItem = {
   outstanding: string; // 2 dp, > 0
 };
 
+type ItemOrder = Pick<OpenItem, "day" | "createdAt" | "number">;
+const compareItems = (a: ItemOrder, b: ItemOrder) => a.day.localeCompare(b.day) || a.createdAt.localeCompare(b.createdAt) || a.number.localeCompare(b.number);
+
 /** Oldest first: by date, then creation time, then number. */
-export function sortItems<T extends Pick<OpenItem, "day" | "createdAt" | "number">>(items: T[]): T[] {
-  return [...items].sort((a, b) => a.day.localeCompare(b.day) || a.createdAt.localeCompare(b.createdAt) || a.number.localeCompare(b.number));
+export function sortItems<T extends ItemOrder>(items: T[]): T[] {
+  return [...items].sort(compareItems);
+}
+
+/**
+ * An invoice's "previous balance": what the shop still owes on its open items
+ * that come before the invoice (same oldest-first order as payments use).
+ * The invoice itself and anything after it don't count. 2 dp string.
+ */
+export function balanceBefore(items: (ItemOrder & Pick<OpenItem, "outstanding">)[], invoice: ItemOrder): string {
+  let sum = zero(2);
+  for (const item of items) {
+    if (compareItems(item, invoice) < 0) sum = add(sum, parseFixed(item.outstanding, 2) ?? zero(2));
+  }
+  return toPlainString(sum);
 }
 
 /**

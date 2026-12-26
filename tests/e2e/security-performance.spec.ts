@@ -58,6 +58,25 @@ test.describe("security hardening", () => {
     expect(headers["x-powered-by"]).toBeUndefined();
   });
 
+  test("the site can be installed from Chrome: a public manifest and icons, and nothing private in them", async ({ page }) => {
+    // Signed out, as Chrome fetches them: no login redirect.
+    await page.goto("/login");
+    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
+    const response = await page.request.get("/manifest.webmanifest", { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    const manifest = (await response.json()) as { name: string; start_url: string; display: string; icons: { src: string; sizes: string; purpose: string }[] };
+    expect(manifest).toMatchObject({ name: "Retail Distribution", start_url: "/dashboard", display: "standalone" });
+    expect(manifest.icons.map((i) => `${i.sizes} ${i.purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable"]);
+    for (const icon of manifest.icons) {
+      const image = await page.request.get(icon.src, { maxRedirects: 0 });
+      expect(image.status(), icon.src).toBe(200);
+      expect(image.headers()["content-type"]).toBe("image/png");
+      const png = await image.body();
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(icon.sizes); // the PNG really is that size
+    }
+    expect(JSON.stringify(manifest)).not.toMatch(/Rs\.|@|password|secret/i);
+  });
+
   test("unknown pages and records show a plain not-found page, never internals", async ({ page, browserErrors }) => {
     await login(page);
     const leaks = async (path: string, html: string) => {

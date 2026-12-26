@@ -418,6 +418,9 @@ function RawbtHelp() {
               GS v 0. Do RawBT&apos;s test print.
             </li>
             <li>
+              RawBT connection: <span className="font-medium text-foreground">wait before disconnect 10 seconds</span>, so the end of the receipt reaches the printer.
+            </li>
+            <li>
               Here, set <span className="font-medium text-foreground">Paper</span> to <span className="font-medium text-foreground">58 mm</span> (remembered on this phone).
             </li>
           </ol>
@@ -427,8 +430,12 @@ function RawbtHelp() {
           <ul className="mt-1 list-disc space-y-1 pl-5">
             <li>Nothing happened: tap Retry. RawBT shows its own connection error if the printer is off, out of range or busy.</li>
             <li>
-              <span className="font-medium text-foreground">Bottom of the receipt missing</span>: in RawBT raise the <span className="font-medium text-foreground">wait before disconnect</span> (e.g.
-              3–5 s) and use classic Bluetooth, not Bluetooth LE; then Retry.
+              <span className="font-medium text-foreground">Bottom of the receipt missing</span>: in RawBT set the <span className="font-medium text-foreground">wait before disconnect</span> to 10 s
+              and use classic Bluetooth, not Bluetooth LE; turn the printer off and on, then Retry.
+            </li>
+            <li>
+              <span className="font-medium text-foreground">Next print starts with strange lines or part of the last receipt</span>: the last one was cut off and the printer kept
+              the rest. Turn the printer off and on, then print again.
             </li>
             <li>Second copy didn&apos;t print: wait until the printer stops, then Print another copy and tap again to confirm.</li>
             <li>Only one app can be connected to the printer at a time: close other printer apps.</li>

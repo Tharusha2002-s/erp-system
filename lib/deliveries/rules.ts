@@ -150,6 +150,17 @@ export type CustomerLine = {
 export type CustomerRow = CustomerLine & { shopProfitPerUnit: string };
 
 /**
+ * Does the shop invoice / receipt show "Previous balance" and "Total
+ * outstanding"? Only when the shop still owed money from before this invoice,
+ * and never on a void invoice; otherwise the document stays as it was.
+ */
+export function hasPreviousBalance(invoice: { status: RecordStatus; previousBalance: string | null; balanceDue: string | null }): boolean {
+  if (invoice.status === "VOIDED" || invoice.previousBalance === null || invoice.balanceDue === null) return false;
+  const previous = parseFixed(invoice.previousBalance, 2);
+  return previous !== null && compare(previous, zero(2)) > 0;
+}
+
+/**
  * Rows printed on the shop invoice. Allocations of the same product at the
  * same selling and retail prices (e.g. two batches) are one row for the shop,
  * because batches are internal; different prices stay separate rows. Totals

@@ -148,6 +148,23 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
         </span>
       </p>
       <div className={rule} />
+      {data.balance && (
+        <div data-testid="receipt-balance">
+          <p className="flex justify-between gap-2 pt-[1.5mm] font-semibold">
+            <span>Previous Balance</span>
+            <span className="shrink-0 font-normal tabular-nums" data-testid="receipt-previous-balance">
+              {data.balance.previous}
+            </span>
+          </p>
+          <p className={cn("flex items-baseline justify-between gap-2 py-[1.5mm] font-extrabold", wide ? "text-[18px]" : "text-[16px]")}>
+            <span>Total Outstanding</span>
+            <span className="shrink-0 tabular-nums" data-testid="receipt-total-due">
+              {data.balance.totalDue}
+            </span>
+          </p>
+          <div className={rule} />
+        </div>
+      )}
       {data.shopMargin && (
         <div className="border-b border-dotted border-black py-[1.5mm]" data-testid="receipt-shop-margin">
           <p className="flex justify-between gap-2 font-semibold">
