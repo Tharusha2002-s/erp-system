@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, CopyPlus, FileText, Loader2, Printer } from "lucide-react";
+import { Ban, CopyPlus, FileText, Loader2, PencilLine, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Field } from "@/components/forms/field";
 import { FormAlert } from "@/components/forms/form-alert";
@@ -13,11 +13,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from "@/components/ui/textarea";
 import { voidDelivery } from "@/lib/deliveries/actions";
 
-/** Print the shop invoice, void (when allowed) or start a corrected copy. The server re-checks every rule. */
+/** Print the shop invoice, edit it (T121), void it (when allowed) or start a corrected copy. The server re-checks every rule. */
 export function DeliveryActions({
   id,
   number,
   voided,
+  canEdit,
   canVoid,
   voidBlockedReason,
   paidNow,
@@ -25,6 +26,7 @@ export function DeliveryActions({
   id: string;
   number: string;
   voided: boolean;
+  canEdit: boolean;
   canVoid: boolean;
   voidBlockedReason: string | null;
   paidNow: boolean;
@@ -49,6 +51,14 @@ export function DeliveryActions({
             <Link href={`/deliveries/new?from=${id}`}>
               <CopyPlus aria-hidden />
               Copy to new delivery
+            </Link>
+          </Button>
+        )}
+        {!voided && canEdit && (
+          <Button asChild variant="outline" className="h-9 px-3">
+            <Link href={`/deliveries/${id}/edit`}>
+              <PencilLine aria-hidden />
+              Edit invoice
             </Link>
           </Button>
         )}
@@ -93,7 +103,7 @@ function VoidDialog({ id, number, paidNow }: { id: string; number: string; paidN
           <DialogTitle>Void {number}?</DialogTitle>
           <DialogDescription>
             Every quantity goes back to the batch it came from{paidNow ? ", the payment taken with this delivery is voided and reversed in the cashbook," : ""} and the
-            invoice stays on record marked VOID. This can&apos;t be undone; use “Copy to new delivery” afterwards to issue a corrected invoice.
+            invoice stays on record marked VOID. This can&apos;t be undone. To correct the invoice instead, use “Edit invoice”.
           </DialogDescription>
         </DialogHeader>
         <FormAlert error={error ?? undefined} />

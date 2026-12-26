@@ -10,7 +10,8 @@ import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/que
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
-import { type CustomerLine, deliveryVoidBlock, priceDefaults } from "./rules";
+import { parseSignedFixed } from "@/lib/fixed-decimal";
+import { type CustomerLine, availableForEdit, deliveryVoidBlock, heldByBatch, priceDefaults } from "./rules";
 
 /**
  * Delivery / invoice queries. Every export verifies the session.
@@ -83,7 +84,7 @@ function deliveryWhere(params: DeliveryListParams): Prisma.DeliveryWhereInput {
     });
   }
   if (params.shop) and.push({ shopId: params.shop });
-  if (params.product) and.push({ lines: { some: { productId: params.product } } });
+  if (params.product) and.push({ lines: { some: { productId: params.product, replacedAt: null } } });
   if (params.status) and.push({ status: params.status });
   if (params.payment) and.push({ paymentStatus: params.payment, status: "POSTED" });
   if (params.from) and.push({ deliveryDate: { gte: toDbDate(params.from) } });
@@ -117,7 +118,7 @@ export async function listDeliveries(params: DeliveryListParams) {
     },
   });
   const lines = await prisma.deliveryLine.findMany({
-    where: { deliveryId: { in: deliveries.map((d) => d.id) } },
+    where: { deliveryId: { in: deliveries.map((d) => d.id) }, replacedAt: null },
     select: { deliveryId: true, productId: true, quantity: true },
   });
   const perDelivery = new Map<string, { products: Set<string>; quantity: Prisma.Decimal }>();
@@ -307,18 +308,32 @@ export type DeliveryBatch = SelectableBatch & { defaults: ReturnType<typeof pric
 /**
  * Batches with stock for one product, each with its default selling and
  * retail price: the batch's own, else the product's last delivery (posted).
+ * Editing an invoice (editingId): what that invoice holds of a batch counts as
+ * available (it goes back on saving), so even a batch it emptied is listed.
  */
-export async function listDeliveryBatches(productId: string): Promise<DeliveryBatch[]> {
+export async function listDeliveryBatches(productId: string, editingId?: string): Promise<DeliveryBatch[]> {
   await verifySession();
-  const batches = await listSelectableBatches(productId, "available");
+  const held = editingId && UUID_RE.test(editingId) ? await heldByInvoice(editingId) : new Map<string, string>();
+  const batches = (await listSelectableBatches(productId, held.size > 0 ? "received" : "available"))
+    .filter((b) => held.has(b.id) || (parseSignedFixed(b.available, 3)?.units ?? 0n) > 0n)
+    .map((b) => (held.has(b.id) ? { ...b, available: availableForEdit(b.available, held.get(b.id)) } : b));
   if (batches.length === 0) return [];
   const last = await prisma.deliveryLine.findFirst({
-    where: { productId, delivery: { status: "POSTED" } },
+    where: { productId, replacedAt: null, delivery: { status: "POSTED" } },
     orderBy: [{ delivery: { deliveryDate: "desc" } }, { delivery: { createdAt: "desc" } }, { lineNo: "desc" }],
     select: { distributorUnitPrice: true, shopRetailUnitPrice: true },
   });
   const lastPrices = last ? { distributorPrice: last.distributorUnitPrice.toFixed(2), retailPrice: last.shopRetailUnitPrice.toFixed(2) } : null;
   return batches.map((b) => ({ ...b, defaults: priceDefaults(b, lastPrices) }));
+}
+
+/** What a posted invoice's current lines hold, per batch (nothing for a voided invoice). */
+async function heldByInvoice(deliveryId: string): Promise<Map<string, string>> {
+  const lines = await prisma.deliveryLine.findMany({
+    where: { deliveryId, replacedAt: null, delivery: { status: "POSTED" } },
+    select: { batchId: true, quantity: true },
+  });
+  return heldByBatch(lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })));
 }
 
 export type DeliveryFormPrefill = {
@@ -352,7 +367,7 @@ export async function getDeliveryFormContext(input: { shopId: string; fromId: st
         status: true,
         shopId: true,
         invoiceNote: true,
-        lines: { orderBy: { lineNo: "asc" }, select: { productId: true, batchId: true, quantity: true, distributorUnitPrice: true, shopRetailUnitPrice: true } },
+        lines: { where: { replacedAt: null }, orderBy: { lineNo: "asc" }, select: { productId: true, batchId: true, quantity: true, distributorUnitPrice: true, shopRetailUnitPrice: true } },
       },
     });
     if (from && from.status === "VOIDED") {
@@ -396,10 +411,11 @@ export async function getDeliveryFormContext(input: { shopId: string; fromId: st
   return { today, currency, prefill };
 }
 
-async function productOptions(ids: string[]): Promise<Map<string, DeliveryProductOption>> {
+/** Product options for a pre-filled form; "any" also keeps inactive or sold-out products (an edited invoice's own). */
+async function productOptions(ids: string[], scope: "deliverable" | "any" = "deliverable"): Promise<Map<string, DeliveryProductOption>> {
   if (ids.length === 0) return new Map();
   const products = await prisma.product.findMany({
-    where: { id: { in: ids }, isActive: true, stockBatches: { some: { status: "ACTIVE", remainingQuantity: { gt: 0 } } } },
+    where: { id: { in: ids }, ...(scope === "deliverable" ? { isActive: true, stockBatches: { some: { status: "ACTIVE", remainingQuantity: { gt: 0 } } } } : {}) },
     select: { id: true, nameEn: true, nameSi: true, sku: true, imageUrl: true, unit: { select: { symbol: true, allowsDecimal: true } } },
   });
   const stock = await prisma.stockBatch.groupBy({
@@ -427,6 +443,107 @@ async function productOptions(ids: string[]): Promise<Map<string, DeliveryProduc
   );
 }
 
+// =================================================================== edit ===
+
+export type DeliveryEditInfo = {
+  id: string;
+  number: string;
+  revision: number;
+  date: string;
+  invoiceNote: string;
+  internalNotes: string;
+  total: string;
+  paid: string;
+  adjusted: string;
+  /** Payments or balance reductions in force: the shop can't change (they belong to it). */
+  shopLocked: boolean;
+};
+
+/**
+ * The edit form of a posted invoice (T121): its shop, its current lines with
+ * their own prices, every batch of those products that the invoice holds or
+ * that has stock (each counting the invoice's own quantity as available), and
+ * what is already paid. Null when there is no such invoice; voided -> "voided".
+ */
+export async function getDeliveryEditContext(id: string) {
+  await verifySession();
+  if (!UUID_RE.test(id)) return null;
+  const { timezone, currency } = await getBusinessContext();
+  const today = calendarDateIn(timezone);
+  const d = await prisma.delivery.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      status: true,
+      revision: true,
+      shopId: true,
+      deliveryDate: true,
+      invoiceNote: true,
+      internalNotes: true,
+      totalAmount: true,
+      paidAmount: true,
+      adjustedAmount: true,
+      lines: {
+        where: { replacedAt: null },
+        orderBy: { lineNo: "asc" },
+        select: { productId: true, batchId: true, quantity: true, distributorUnitPrice: true, shopRetailUnitPrice: true },
+      },
+      _count: {
+        select: {
+          allocations: { where: { payment: { status: "POSTED" } } },
+          adjustmentAllocations: { where: { adjustment: { reversedBy: { is: null } } } },
+        },
+      },
+    },
+  });
+  if (!d) return null;
+  if (d.status !== "POSTED") return { voided: true as const, number: d.invoiceNumber, id: d.id };
+
+  const productIds = [...new Set(d.lines.map((l) => l.productId))];
+  const options = await productOptions(productIds, "any");
+  const products: DeliveryFormPrefill["products"] = [];
+  for (const productId of productIds) {
+    const product = options.get(productId);
+    if (!product) continue;
+    const batches = await listDeliveryBatches(productId, d.id);
+    const allocations = d.lines
+      .filter((l) => l.productId === productId)
+      .map((l) => ({
+        batchId: l.batchId,
+        quantity: l.quantity.toString(),
+        distributorPrice: l.distributorUnitPrice.toFixed(2),
+        retailPrice: l.shopRetailUnitPrice.toFixed(2),
+        saveAsBatchPrices: false,
+      }));
+    // The product's stock as the form shows it: what is left plus what this invoice holds.
+    const available = batches.reduce((sum, b) => sum.plus(b.available), ZERO).toString();
+    products.push({ product: { ...product, available, batches: batches.length }, batches, allocations });
+  }
+
+  const shop = await prisma.shop.findUnique({ where: { id: d.shopId }, select: SHOP_SELECT });
+  const balance = (await outstandingByShop([d.shopId])).get(d.shopId) ?? { outstanding: "0.00", openInvoices: 0 };
+  const prefill: DeliveryFormPrefill = {
+    shop: shop ? { id: shop.id, name: shop.name, ownerName: shop.ownerName, phone: shop.phone, address: shop.address, city: shop.city, ...balance } : null,
+    products,
+    invoiceNote: d.invoiceNote ?? "",
+    fromNumber: null,
+  };
+  const invoice: DeliveryEditInfo = {
+    id: d.id,
+    number: d.invoiceNumber,
+    revision: d.revision,
+    date: fromDbDate(d.deliveryDate),
+    invoiceNote: d.invoiceNote ?? "",
+    internalNotes: d.internalNotes ?? "",
+    total: d.totalAmount.toFixed(2),
+    paid: d.paidAmount.toFixed(2),
+    adjusted: d.adjustedAmount.toFixed(2),
+    shopLocked: d._count.allocations > 0 || d._count.adjustmentAllocations > 0,
+  };
+  return { voided: false as const, today, currency, prefill, invoice };
+}
+
 // ======================================================= internal detail ===
 
 /** The OWNER's view of a delivery: every batch allocation with its cost and profit. */
@@ -439,6 +556,8 @@ export async function getDelivery(id: string) {
       shop: { select: { id: true, name: true, isActive: true } },
       createdBy: { select: { name: true } },
       voidedBy: { select: { name: true } },
+      editedBy: { select: { name: true } },
+      // Every revision's lines: the current ones are shown, all of them carry the stock history.
       lines: {
         orderBy: { lineNo: "asc" },
         include: {
@@ -470,6 +589,14 @@ export async function getDelivery(id: string) {
   });
   if (!delivery) return null;
   const business = await getBusinessContext();
+  const currentLines = delivery.lines.filter((l) => l.replacedAt === null);
+  // Edit history (T121): one audit entry per edit, newest first.
+  const edits = await prisma.auditLog.findMany({
+    where: { entityType: "delivery", entityId: delivery.id, action: "delivery.edit" },
+    orderBy: { occurredAt: "desc" },
+    select: { id: true, occurredAt: true, reason: true, before: true, after: true, actor: { select: { name: true } } },
+  });
+  const field = (json: unknown, key: string) => (json && typeof json === "object" && key in json ? String((json as Record<string, unknown>)[key] ?? "") : "");
 
   const sharedPayments = delivery.allocations.filter((a) => a.payment.status === "POSTED" && a.payment._count.allocations > 1).map((a) => a.payment.receiptNumber);
   const voidBlock = deliveryVoidBlock({ status: delivery.status, sharedPayments, adjustments: delivery._count.adjustmentAllocations });
@@ -519,10 +646,10 @@ export async function getDelivery(id: string) {
       paid: delivery.paidAmount.toFixed(2),
       adjusted: delivery.adjustedAmount.toFixed(2),
       outstanding: delivery.status === "VOIDED" ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
-      quantity: delivery.lines.reduce((sum, l) => sum.plus(l.quantity), ZERO).toString(),
+      quantity: currentLines.reduce((sum, l) => sum.plus(l.quantity), ZERO).toString(),
     },
     paymentStatus: delivery.paymentStatus,
-    lines: delivery.lines.map((l) => ({
+    lines: currentLines.map((l) => ({
       id: l.id,
       lineNo: l.lineNo,
       productId: l.productId,
@@ -553,6 +680,23 @@ export async function getDelivery(id: string) {
       status: a.payment.status,
     })),
     movements,
+    revision: delivery.revision,
+    edited: delivery.editedAt ? { at: delivery.editedAt.toISOString(), by: delivery.editedBy?.name ?? "" } : null,
+    history: edits.map((e) => ({
+      id: e.id,
+      at: e.occurredAt.toISOString(),
+      by: e.actor?.name ?? "",
+      reason: e.reason ?? "",
+      fromRevision: field(e.before, "revision"),
+      toRevision: field(e.after, "revision"),
+      totalBefore: field(e.before, "total"),
+      totalAfter: field(e.after, "total"),
+      shopBefore: field(e.before, "shop"),
+      shopAfter: field(e.after, "shop"),
+      dateBefore: field(e.before, "date"),
+      dateAfter: field(e.after, "date"),
+    })),
+    canEdit: delivery.status === "POSTED",
     canVoid: voidBlock === null,
     voidBlock: delivery.status === "VOIDED" ? null : voidBlock,
     currency: business.currency,
@@ -631,6 +775,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
         paymentStatus: true,
         invoiceNote: true,
         lines: {
+          where: { replacedAt: null }, // the current revision only
           orderBy: { lineNo: "asc" },
           select: {
             productId: true,
@@ -740,7 +885,11 @@ export async function getShopDeliveryHistory(shopId: string, take = 10) {
         adjustedAmount: true,
         paymentStatus: true,
         status: true,
-        lines: { orderBy: { lineNo: "asc" }, select: { productId: true, productNameEnSnapshot: true, quantity: true, product: { select: { unit: { select: { symbol: true } } } } } },
+        lines: {
+          where: { replacedAt: null },
+          orderBy: { lineNo: "asc" },
+          select: { productId: true, productNameEnSnapshot: true, quantity: true, product: { select: { unit: { select: { symbol: true } } } } },
+        },
       },
     }),
     prisma.delivery.count({ where: { shopId } }),
@@ -770,7 +919,7 @@ export async function getShopDeliveryHistory(shopId: string, take = 10) {
 export async function listDeliveredProductOptions() {
   await verifySession();
   return prisma.product.findMany({
-    where: { deliveryLines: { some: {} } },
+    where: { deliveryLines: { some: { replacedAt: null } } },
     orderBy: { nameEn: "asc" },
     take: 500,
     select: { id: true, nameEn: true, sku: true },

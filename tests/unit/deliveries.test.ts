@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import {
   type CustomerLine,
   allocationFigures,
+  availableForEdit,
   customerInvoiceRows,
+  deliveryEditBlock,
   deliveryTotals,
   deliveryVoidBlock,
+  heldByBatch,
+  sameInvoiceContent,
   invoiceDisplayName,
   marginPercent,
   priceWarnings,
@@ -255,5 +259,70 @@ describe("void rule", () => {
     assert.match(deliveryVoidBlock({ status: "VOIDED", sharedPayments: [], adjustments: 0 })!, /already been voided/);
     assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: ["RCPT-2026-000004"], adjustments: 0 })!, /RCPT-2026-000004 also covers other invoices/);
     assert.match(deliveryVoidBlock({ status: "POSTED", sharedPayments: [], adjustments: 1 })!, /balance reduction/);
+  });
+});
+
+describe("editing a posted invoice (T121)", () => {
+  it("an edit may use what the invoice already holds of a batch", () => {
+    const held = heldByBatch([
+      { batchId: B1, quantity: "10.000" },
+      { batchId: B2, quantity: "2.5" },
+    ]);
+    assert.equal(held.get(B1), "10.000");
+    assert.equal(availableForEdit("0", held.get(B1)), "10.000"); // the invoice emptied the batch: its 10 are still usable
+    assert.equal(availableForEdit("3.500", held.get(B2)), "6.000");
+    assert.equal(availableForEdit("7", undefined), "7.000"); // a batch it doesn't hold: only what is left
+  });
+
+  it("refuses a voided invoice, a total below what is settled, and a new shop when money is on the invoice", () => {
+    const base = { status: "POSTED" as const, shopChanged: false, postedPayments: 0, reductions: 0, newTotal: "1500.00", paid: "0.00", adjusted: "0.00" };
+    assert.equal(deliveryEditBlock(base), null);
+    assert.match(deliveryEditBlock({ ...base, status: "VOIDED" })!, /voided/);
+    // Partially paid: any total that still covers the 1,000 paid is fine (it stays partially paid or becomes paid).
+    assert.equal(deliveryEditBlock({ ...base, paid: "1000.00", postedPayments: 1, newTotal: "1000.00" }), null);
+    assert.match(deliveryEditBlock({ ...base, paid: "1000.00", postedPayments: 1, newTotal: "999.99" })!, /less than what is already paid or reduced on this invoice \(Rs\. 1,000\.00\)/);
+    // Reductions count as settled too.
+    assert.ok(deliveryEditBlock({ ...base, paid: "600.00", adjusted: "500.00", postedPayments: 1, reductions: 1, newTotal: "1000.00" }));
+    // The shop may change on an unpaid invoice, never while its payments or reductions are in force.
+    assert.equal(deliveryEditBlock({ ...base, shopChanged: true }), null);
+    assert.match(deliveryEditBlock({ ...base, shopChanged: true, postedPayments: 1, paid: "100.00" })!, /shop can't be changed/);
+    assert.match(deliveryEditBlock({ ...base, shopChanged: true, reductions: 1, adjusted: "50.00" })!, /shop can't be changed/);
+  });
+
+  it("recognises an unchanged invoice whatever the number formatting or line order", () => {
+    const a = { shopId: SHOP, deliveryDate: TODAY, invoiceNote: null, internalNotes: "x", lines: [line(B1, "10"), line(B2, "2.5", "150.00", "175")] };
+    const b = { ...a, lines: [line(B2, "2.500", "150", "175.00"), line(B1, "10.000", "150.00", "175.00")] };
+    assert.equal(sameInvoiceContent(a, b), true);
+    assert.equal(sameInvoiceContent(a, { ...b, invoiceNote: "" }), true); // empty note = no note
+    assert.equal(sameInvoiceContent(a, { ...b, lines: [line(B1, "11"), line(B2, "2.5")] }), false); // quantity
+    assert.equal(sameInvoiceContent(a, { ...b, lines: [line(B1, "10", "151"), line(B2, "2.5")] }), false); // selling price
+    assert.equal(sameInvoiceContent(a, { ...b, lines: [line(B1, "10")] }), false); // a line removed
+    assert.equal(sameInvoiceContent(a, { ...b, deliveryDate: "2026-12-22" }), false);
+    assert.equal(sameInvoiceContent(a, { ...b, shopId: B3 }), false);
+  });
+
+  it("validates an edit without payment fields, with a reason, keeping the invoice's own shop and batches", () => {
+    const edit = { held: new Set([B1]), shopUnchanged: true };
+    // No request id and no payment needed; a reason is.
+    const missing = deliver([line(B1, "5")], { requestId: "", amountReceived: "999", paymentMethod: "" }, { edit });
+    assert.equal(missing.ok, false);
+    assert.deepEqual(Object.keys(!missing.ok ? missing.errors : {}), ["editReason"]);
+    const ok = deliver([line(B1, "5")], { requestId: "", amountReceived: "999", editReason: "Wrong quantity" }, { edit });
+    assert.ok(ok.ok);
+    assert.equal(ok.ok && ok.value.reason, "Wrong quantity");
+    assert.deepEqual(ok.ok && ok.value.payment, { amount: "0.00", method: null, reference: null }); // an edit never takes money
+    // The invoice's own shop may have been deactivated since; another inactive shop is refused.
+    assert.ok(deliver([line(B1, "5")], { editReason: "Fix" }, { edit, shop: { isActive: false } }).ok);
+    assert.equal(deliver([line(B1, "5")], { editReason: "Fix" }, { edit: { ...edit, shopUnchanged: false }, shop: { isActive: false } }).ok, false);
+    // A batch it holds stays usable if its product was deactivated; a new one isn't.
+    const inactive = new Map(BATCHES);
+    inactive.set(B1, batch(B1, { product: { nameEn: "Sunlight Soap", isActive: false, allowsDecimal: false } }));
+    inactive.set(B2, batch(B2, { product: { nameEn: "Sunlight Soap", isActive: false, allowsDecimal: false } }));
+    assert.ok(deliver([line(B1, "5")], { editReason: "Fix" }, { edit, batches: inactive }).ok);
+    assert.equal(deliver([line(B2, "5")], { editReason: "Fix" }, { edit, batches: inactive }).ok, false);
+    // Still never more than the batch can give (its available quantity already includes what the invoice holds).
+    const more = deliver([line(B1, "51")], { editReason: "Fix" }, { edit });
+    assert.equal(more.ok, false);
+    assert.match(!more.ok ? more.errors["lines.0.quantity"][0] : "", /Only 50 available/);
   });
 });

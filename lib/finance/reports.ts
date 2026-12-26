@@ -509,12 +509,12 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
       const rows = byShop
         ? await prisma.$queryRaw<{ id: string; name: string; sku: string | null; qty: unknown; sales: unknown; cost: unknown; lines: number }[]>`
             SELECT d.shop_id AS id, MIN(d.shop_name_snapshot) AS name, NULL AS sku, SUM(l.quantity) AS qty, SUM(l.line_total) AS sales, SUM(l.line_cost) AS cost, COUNT(DISTINCT d.id)::int AS lines
-            FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id
+            FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id AND l.replaced_at IS NULL
             WHERE d.status = 'POSTED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
             GROUP BY d.shop_id ORDER BY SUM(l.line_total) - SUM(l.line_cost) DESC`
         : await prisma.$queryRaw<{ id: string; name: string; sku: string | null; qty: unknown; sales: unknown; cost: unknown; lines: number }[]>`
             SELECT l.product_id AS id, MIN(l.product_name_en_snapshot) AS name, MIN(l.sku_snapshot) AS sku, SUM(l.quantity) AS qty, SUM(l.line_total) AS sales, SUM(l.line_cost) AS cost, COUNT(*)::int AS lines
-            FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id
+            FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id AND l.replaced_at IS NULL
             WHERE d.status = 'POSTED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
             GROUP BY l.product_id ORDER BY SUM(l.line_total) - SUM(l.line_cost) DESC`;
       const sales = rows.reduce((t, r) => t.plus(dec(r.sales)), ZERO);

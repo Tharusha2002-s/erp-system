@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type ReactNode, useRef, useState, useTransition } from "react";
-import { AlertTriangle, Info, Loader2, MapPin, PackagePlus, Phone, Store, Trash2, User } from "lucide-react";
+import { AlertTriangle, Info, Loader2, Lock, MapPin, PackagePlus, PencilLine, Phone, Store, Trash2, User } from "lucide-react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { Field, FormSection, controlProps } from "@/components/forms/field";
@@ -25,9 +25,9 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { type DeliveryFormState, fetchDeliveryBatches, searchDeliveryProducts, searchDeliveryShops } from "@/lib/deliveries/actions";
-import type { DeliveryBatch, DeliveryFormPrefill, DeliveryProductOption, DeliveryShopOption } from "@/lib/deliveries/queries";
+import type { DeliveryBatch, DeliveryEditInfo, DeliveryFormPrefill, DeliveryProductOption, DeliveryShopOption } from "@/lib/deliveries/queries";
 import { type AllocationFigures, PRICE_WARNING_TEXT, allocationFigures, deliveryTotals, marginPercent, priceWarnings } from "@/lib/deliveries/rules";
-import { type Fixed, compare, parseFixed, subtract, toPlainString } from "@/lib/fixed-decimal";
+import { type Fixed, add, compare, parseFixed, subtract, toPlainString } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
 
@@ -60,12 +60,15 @@ function DeliveryFormInner({
   today,
   currency,
   prefill,
+  edit,
 }: {
   action: (state: DeliveryFormState, formData: FormData) => Promise<DeliveryFormState>;
   requestId: string;
   today: string;
   currency: string;
   prefill: DeliveryFormPrefill;
+  /** Editing a posted invoice (T121): same number, new revision; no payment fields, a reason instead. */
+  edit?: DeliveryEditInfo;
 }) {
   const { state, pending, onSubmit } = useFormAction(action, {} as DeliveryFormState);
   const fid = useFieldIds();
@@ -81,7 +84,9 @@ function DeliveryFormInner({
   const [amountReceived, setAmountReceived] = useState("0");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
   const [, startLoading] = useTransition();
+  const editing = edit ?? null;
 
   const updateGroup = (key: string, change: (group: Group) => Group) => setGroups((all) => all.map((g) => (g.key === key ? change(g) : g)));
   const addProduct = (product: DeliveryProductOption) => {
@@ -89,7 +94,7 @@ function DeliveryFormInner({
     setGroups((all) => [...all, { key, product, batches: null, loadError: null, allocations: [] }]);
     startLoading(async () => {
       try {
-        const batches = await fetchDeliveryBatches(product.id);
+        const batches = await fetchDeliveryBatches(product.id, editing?.id);
         updateGroup(key, (g) => ({ ...g, batches }));
       } catch {
         updateGroup(key, (g) => ({ ...g, batches: [], loadError: "The batches couldn't be loaded. Remove the product and add it again." }));
@@ -139,8 +144,11 @@ function DeliveryFormInner({
   const totals = deliveryTotals(complete);
   const incomplete = checks.length - complete.length;
   const margin = marginPercent(totals.profit, totals.total);
-  const received = parseFixed(amountReceived || "0", 2, 12);
+  const received = editing ? null : parseFixed(amountReceived || "0", 2, 12);
   const outstandingAfter = received && compare(received, totals.total) <= 0 ? subtract(totals.total, received) : null;
+  // Editing: payments and reductions already on the invoice stay; the new total must cover them.
+  const settled = editing ? add(parseFixed(editing.paid, 2, 12)!, parseFixed(editing.adjusted, 2, 12)!) : null;
+  const outstandingAfterEdit = settled ? subtract(totals.total, settled) : null;
   const productCount = groups.filter((g) => g.allocations.length > 0).length;
   const warningCount = checks.reduce((n, c) => n + c.warnings.length, 0);
 
@@ -156,8 +164,14 @@ function DeliveryFormInner({
           : `${group.product.nameEn}, batch ${batch?.number ?? ""}: enter the quantity, your selling price and the shop's retail price.`,
       );
     }
-    if (!received) return setLocalError("Enter the amount received now (0 if nothing was paid).");
-    if (compare(received, totals.total) > 0) return setLocalError("The amount received can't be more than the invoice total.");
+    if (editing) {
+      if (settled && compare(totals.total, settled) < 0)
+        return setLocalError(`The new total (${money(totals.total)}) is less than what is already paid or reduced on this invoice (${money(settled)}). Void or reduce the payment in Payments first.`);
+      if (reason.trim().length < 3) return setLocalError("Say why the invoice is being changed (at least 3 characters).");
+    } else {
+      if (!received) return setLocalError("Enter the amount received now (0 if nothing was paid).");
+      if (compare(received, totals.total) > 0) return setLocalError("The amount received can't be more than the invoice total.");
+    }
     setLocalError(null);
     setConfirmOpen(true);
   };
@@ -167,9 +181,24 @@ function DeliveryFormInner({
       <input type="hidden" name="requestId" value={requestId} />
       <input type="hidden" name="shopId" value={shop?.id ?? ""} />
       <input type="hidden" name="lines" value={linesPayload} />
+      {editing && (
+        <>
+          <input type="hidden" name="deliveryId" value={editing.id} />
+          <input type="hidden" name="revision" value={editing.revision} />
+        </>
+      )}
 
       <div className="flex min-w-0 flex-col gap-6">
         <FormAlert error={localError ?? state.error ?? err("form")} fieldErrorCount={Object.keys(errors).filter((k) => k !== "form").length} />
+        {editing && (
+          <p className="flex items-start gap-2 rounded-lg border border-foreground/30 bg-muted/40 px-3 py-2 text-sm" data-testid="editing-banner">
+            <PencilLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              Editing invoice <span className="font-medium">{editing.number}</span>. Saving keeps its number: the old lines&apos; stock goes back to their batches, the lines
+              below take theirs, and the totals, the shop&apos;s balance and the reports follow. Every change is kept in the invoice&apos;s edit history.
+            </span>
+          </p>
+        )}
         {prefill.fromNumber && (
           <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="copied-from">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -183,7 +212,7 @@ function DeliveryFormInner({
             <h2 id={fid("shop-title")} className="text-sm font-semibold">
               Shop
             </h2>
-            {!shop && (
+            {!shop && !editing && (
               <Link href="/shops/new?then=delivery" className="text-sm font-medium text-muted-foreground hover:text-foreground hover:underline">
                 + New shop
               </Link>
@@ -216,16 +245,23 @@ function DeliveryFormInner({
                 )}
               </div>
               <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                <span className="text-xs text-muted-foreground">Outstanding before this delivery</span>
+                <span className="text-xs text-muted-foreground">{editing ? "Shop's outstanding now (includes this invoice)" : "Outstanding before this delivery"}</span>
                 <span className="text-lg font-semibold tabular-nums" data-testid="delivery-shop-outstanding">
                   {formatMoney(shop.outstanding, currency)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {shop.openInvoices === 0 ? "No unpaid invoices" : `${shop.openInvoices} unpaid invoice${shop.openInvoices === 1 ? "" : "s"}`}
                 </span>
-                <Button type="button" variant="outline" size="sm" onClick={() => setShop(null)}>
-                  Change shop
-                </Button>
+                {editing?.shopLocked ? (
+                  <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground sm:text-right" data-testid="shop-locked">
+                    <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    Payments are recorded on this invoice for this shop, so the shop can&apos;t be changed.
+                  </span>
+                ) : (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setShop(null)}>
+                    Change shop
+                  </Button>
+                )}
               </div>
             </div>
           ) : (
@@ -327,18 +363,35 @@ function DeliveryFormInner({
 
         {/* --------------------------------------------------------- details --- */}
         <div className="flex flex-col gap-6 rounded-xl border bg-card p-4">
-          <FormSection title="Invoice" description="The invoice number is created when you confirm.">
+          <FormSection title="Invoice" description={editing ? `The invoice keeps its number ${editing.number}.` : "The invoice number is created when you confirm."}>
             <Field id={fid("deliveryDate")} label="Delivery date" required error={err("deliveryDate")}>
-              <Input {...controlProps(fid("deliveryDate"), err("deliveryDate"), false, "deliveryDate")} type="date" defaultValue={today} max={today} />
+              <Input {...controlProps(fid("deliveryDate"), err("deliveryDate"), false, "deliveryDate")} type="date" defaultValue={editing?.date ?? today} max={today} />
             </Field>
             <div className="hidden sm:block" />
             <Field id={fid("invoiceNote")} label="Note on the invoice" error={err("invoiceNote")} hint="Printed on the shop's invoice.">
               <Textarea {...controlProps(fid("invoiceNote"), err("invoiceNote"), true, "invoiceNote")} defaultValue={prefill.invoiceNote} maxLength={500} rows={2} />
             </Field>
             <Field id={fid("internalNotes")} label="Internal note" error={err("internalNotes")} hint="Owner only. Never printed.">
-              <Textarea {...controlProps(fid("internalNotes"), err("internalNotes"), true, "internalNotes")} maxLength={1000} rows={2} />
+              <Textarea {...controlProps(fid("internalNotes"), err("internalNotes"), true, "internalNotes")} defaultValue={editing?.internalNotes} maxLength={1000} rows={2} />
             </Field>
           </FormSection>
+          {editing ? (
+            <FormSection title="Change" description="Payments stay on the invoice exactly as they are. To take more money use Collect payment; to correct a payment, void it in Payments.">
+              <Field id={fid("editReason")} label="Reason for the change" required error={err("editReason")} hint="Kept in the invoice's edit history." className="sm:col-span-2">
+                <Textarea {...controlProps(fid("editReason"), err("editReason"), true, "editReason")} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} />
+              </Field>
+              <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-sm sm:col-span-2" data-testid="edit-payments">
+                <dt className="text-muted-foreground">Already paid</dt>
+                <dd className="text-right tabular-nums">{money(editing.paid)}</dd>
+                {settled && compare(settled, parseFixed(editing.paid, 2, 12)!) !== 0 && (
+                  <>
+                    <dt className="text-muted-foreground">Balance reductions</dt>
+                    <dd className="text-right tabular-nums">{money(editing.adjusted)}</dd>
+                  </>
+                )}
+              </dl>
+            </FormSection>
+          ) : (
           <FormSection title="Payment now" description="Leave 0 if the shop pays later; the balance stays outstanding on the invoice.">
             <Field id={fid("amountReceived")} label="Amount received now" error={err("amountReceived")}>
               <Input
@@ -363,6 +416,7 @@ function DeliveryFormInner({
               <Input {...controlProps(fid("paymentReference"), err("paymentReference"), true, "paymentReference")} maxLength={100} autoComplete="off" />
             </Field>
           </FormSection>
+          )}
         </div>
       </div>
 
@@ -386,12 +440,29 @@ function DeliveryFormInner({
           <dd className="border-t pt-1.5 text-right text-base font-semibold tabular-nums" data-testid="delivery-total">
             {money(totals.total)}
           </dd>
-          <dt className="text-muted-foreground">Received now</dt>
-          <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
-          <dt className="text-muted-foreground">Outstanding on this invoice</dt>
-          <dd className="text-right font-medium tabular-nums" data-testid="delivery-outstanding">
-            {outstandingAfter ? money(outstandingAfter) : "—"}
-          </dd>
+          {editing ? (
+            <>
+              <dt className="text-muted-foreground">Total before this edit</dt>
+              <dd className="text-right tabular-nums" data-testid="edit-total-before">
+                {money(editing.total)}
+              </dd>
+              <dt className="text-muted-foreground">Already paid or reduced</dt>
+              <dd className="text-right tabular-nums">{settled ? money(settled) : "—"}</dd>
+              <dt className="text-muted-foreground">Outstanding after this edit</dt>
+              <dd className={cn("text-right font-medium tabular-nums", outstandingAfterEdit && outstandingAfterEdit.units < 0n && "text-destructive")} data-testid="delivery-outstanding">
+                {outstandingAfterEdit ? money(outstandingAfterEdit) : "—"}
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-muted-foreground">Received now</dt>
+              <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
+              <dt className="text-muted-foreground">Outstanding on this invoice</dt>
+              <dd className="text-right font-medium tabular-nums" data-testid="delivery-outstanding">
+                {outstandingAfter ? money(outstandingAfter) : "—"}
+              </dd>
+            </>
+          )}
         </dl>
         <div className="flex flex-col gap-1.5 rounded-lg border border-dashed p-3 text-sm" data-testid="delivery-internal">
           <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Owner only, not on the invoice</p>
@@ -428,10 +499,10 @@ function DeliveryFormInner({
         <div className="flex flex-col gap-2">
           <Button type="button" className="h-10" onClick={review} disabled={pending}>
             {pending && <Loader2 className="animate-spin" aria-hidden />}
-            {pending ? "Saving delivery…" : "Review delivery"}
+            {pending ? (editing ? "Saving changes…" : "Saving delivery…") : editing ? "Review changes" : "Review delivery"}
           </Button>
           <Button asChild variant="outline" className="h-9">
-            <Link href="/deliveries">Cancel</Link>
+            <Link href={editing ? `/deliveries/${editing.id}` : "/deliveries"}>Cancel</Link>
           </Button>
         </div>
       </aside>
@@ -439,8 +510,12 @@ function DeliveryFormInner({
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent className="sm:max-w-2xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm delivery to {shop?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>Stock is taken out of exactly these batches and the invoice is created. To change it later you would void it.</AlertDialogDescription>
+            <AlertDialogTitle>{editing ? `Save changes to ${editing.number}?` : `Confirm delivery to ${shop?.name}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {editing
+                ? "The old lines' stock goes back to their batches and these lines take theirs from exactly these batches. The invoice keeps its number; its payments stay as they are."
+                : "Stock is taken out of exactly these batches and the invoice is created. You can edit it later; every change is kept in its history."}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-[50vh] overflow-auto rounded-lg border" data-testid="delivery-review">
             <table className="w-full text-sm">
@@ -480,8 +555,21 @@ function DeliveryFormInner({
             <dd className="text-right font-semibold tabular-nums" data-testid="review-total">
               {money(totals.total)}
             </dd>
-            <dt className="text-muted-foreground">Received now</dt>
-            <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
+            {editing ? (
+              <>
+                <dt className="text-muted-foreground">Total before</dt>
+                <dd className="text-right tabular-nums" data-testid="review-total-before">
+                  {money(editing.total)}
+                </dd>
+                <dt className="text-muted-foreground">Outstanding after</dt>
+                <dd className="text-right tabular-nums">{outstandingAfterEdit ? money(outstandingAfterEdit) : "—"}</dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-muted-foreground">Received now</dt>
+                <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
+              </>
+            )}
             <dt className="text-muted-foreground">Gross profit (owner only)</dt>
             <dd className="text-right tabular-nums">{money(totals.profit)}</dd>
           </dl>
@@ -494,7 +582,7 @@ function DeliveryFormInner({
                 formRef.current?.requestSubmit();
               }}
             >
-              Confirm delivery
+              {editing ? "Save changes" : "Confirm delivery"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -348,7 +348,7 @@ export async function getRecentDeliveries(limit = 5): Promise<RecentDelivery[]> 
       deliveryDate: true,
       status: true,
       createdAt: true,
-      _count: { select: { lines: true } },
+      _count: { select: { lines: { where: { replacedAt: null } } } }, // the current revision's lines
     },
   });
   return rows.map((row) => ({

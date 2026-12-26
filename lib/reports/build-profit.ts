@@ -107,7 +107,7 @@ export async function profitBy(f: ReportFilters, by: "product" | "shop" | "batch
     SELECT ${key}::text AS id,
            ${by === "shop" ? Prisma.sql`MIN(sh.name)` : Prisma.sql`MIN(pr.product_name_en)`} AS name, MIN(pr.sku) AS sku, MIN(b.batch_number) AS batch, MIN(s.name) AS supplier,
            MIN(u.symbol) AS unit, MIN(l.unit_cost_snapshot) AS cost, SUM(l.quantity) AS qty, COUNT(*)::int AS lines, SUM(l.line_total) AS sales, SUM(l.line_cost) AS cogs
-    FROM ${T("deliveries")} d JOIN ${T("delivery_lines")} l ON l.delivery_id = d.id JOIN ${T("products")} pr ON pr.id = l.product_id
+    FROM ${T("deliveries")} d JOIN ${T("delivery_lines")} l ON l.delivery_id = d.id AND l.replaced_at IS NULL JOIN ${T("products")} pr ON pr.id = l.product_id
          JOIN ${T("units")} u ON u.id = pr.unit_id JOIN ${T("stock_batches")} b ON b.id = l.batch_id JOIN ${T("suppliers")} s ON s.id = b.supplier_id JOIN ${T("shops")} sh ON sh.id = d.shop_id
     WHERE ${Prisma.join(c, " AND ")} GROUP BY ${key} ORDER BY SUM(l.line_total) - SUM(l.line_cost) DESC`);
   const totalSales = sum(rows.map((r) => r.sales));

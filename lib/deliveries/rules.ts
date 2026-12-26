@@ -1,4 +1,5 @@
 import { type Fixed, add, compare, multiply, parseFixed, parseSignedFixed, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
+import { formatMoney } from "@/lib/format";
 import type { RecordStatus } from "@/lib/generated/prisma/enums";
 
 /**
@@ -205,3 +206,83 @@ export function deliveryVoidBlock(input: { status: RecordStatus; sharedPayments:
   if (input.adjustments > 0) return "A balance reduction (discount, write-off or correction) is applied to this invoice. Reverse it in Payments first.";
   return null;
 }
+
+// ================================================================ editing ===
+// Editing a posted invoice (T121): the invoice keeps its id and number and
+// gets a new revision. The current lines' stock goes back to their own
+// batches, the new lines take theirs; payments stay where they are.
+
+/** What this invoice already holds of each batch (its current lines), so an edit can reuse it. */
+export function heldByBatch(lines: { batchId: string; quantity: string }[]): Map<string, string> {
+  const held = new Map<string, Fixed>();
+  for (const line of lines) {
+    const quantity = parseFixed(line.quantity, 3, 11);
+    if (!quantity) continue;
+    held.set(line.batchId, add(held.get(line.batchId) ?? zero(3), quantity));
+  }
+  return new Map([...held].map(([batchId, quantity]) => [batchId, toPlainString(quantity)]));
+}
+
+/** A batch's quantity available to an edit: what it has left plus what this invoice holds of it. */
+export function availableForEdit(remaining: string, held: string | undefined): string {
+  const left = parseSignedFixed(remaining, 3) ?? zero(3);
+  return toPlainString(held ? add(left, parseFixed(held, 3, 11) ?? zero(3)) : left);
+}
+
+export type InvoiceContent = {
+  shopId: string;
+  deliveryDate: string;
+  invoiceNote: string | null;
+  internalNotes: string | null;
+  lines: { batchId: string; quantity: string; distributorPrice: string; retailPrice: string }[];
+};
+
+/** Would saving change nothing (same shop, date, notes and the same batches, quantities and prices)? */
+export function sameInvoiceContent(a: InvoiceContent, b: InvoiceContent): boolean {
+  const num = (value: string, scale: number) => {
+    const n = parseFixed(value, scale, 12);
+    return n ? toPlainString(n) : value;
+  };
+  const lines = (c: InvoiceContent) =>
+    c.lines
+      .map((l) => `${l.batchId}|${num(l.quantity, 3)}|${num(l.distributorPrice, 2)}|${num(l.retailPrice, 2)}`)
+      .sort()
+      .join(";");
+  return (
+    a.shopId === b.shopId &&
+    a.deliveryDate === b.deliveryDate &&
+    (a.invoiceNote ?? "") === (b.invoiceNote ?? "") &&
+    (a.internalNotes ?? "") === (b.internalNotes ?? "") &&
+    lines(a) === lines(b)
+  );
+}
+
+/**
+ * Why these changes can't be saved, or null:
+ *  - a voided invoice is never edited;
+ *  - its payments and balance reductions belong to its shop, so with any of
+ *    them in force the shop can't change;
+ *  - the new total can't be below what is already paid and reduced (the
+ *    money is never silently dropped: void or reduce the payment first).
+ */
+export function deliveryEditBlock(input: {
+  status: RecordStatus;
+  shopChanged: boolean;
+  postedPayments: number;
+  reductions: number;
+  newTotal: string;
+  paid: string;
+  adjusted: string;
+}): string | null {
+  if (input.status === "VOIDED") return "This invoice has been voided, so it can't be edited.";
+  if (input.shopChanged && (input.postedPayments > 0 || input.reductions > 0)) {
+    return "Payments or balance reductions are recorded on this invoice for its shop, so the shop can't be changed. Keep the shop, or void them in Payments first.";
+  }
+  const settled = add(parseFixed(input.paid, 2, 12) ?? zero(2), parseFixed(input.adjusted, 2, 12) ?? zero(2));
+  const total = parseFixed(input.newTotal, 2, 12) ?? zero(2);
+  if (compare(total, settled) < 0) {
+    return `The new total (${formatMoney(toPlainString(total))}) is less than what is already paid or reduced on this invoice (${formatMoney(toPlainString(settled))}). Void or reduce the payment in Payments first, then edit.`;
+  }
+  return null;
+}
+

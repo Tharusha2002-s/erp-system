@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Ban } from "lucide-react";
+import { Ban, PencilLine } from "lucide-react";
 import { DeliveryActions } from "@/components/deliveries/delivery-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
@@ -53,9 +53,15 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
               {d.shop.name}
             </Link>{" "}
             · delivered {formatCalendarDate(d.date)} · recorded {formatDateTime(d.createdAt, d.timezone)} by {d.createdBy}
+            {d.edited && (
+              <span data-testid="delivery-edited">
+                {" "}
+                · edited {formatDateTime(d.edited.at, d.timezone)} by {d.edited.by} (revision {d.revision})
+              </span>
+            )}
           </p>
         }
-        actions={<DeliveryActions id={d.id} number={d.number} voided={voided} canVoid={d.canVoid} voidBlockedReason={d.voidBlock} paidNow={paidNow} />}
+        actions={<DeliveryActions id={d.id} number={d.number} voided={voided} canEdit={d.canEdit} canVoid={d.canVoid} voidBlockedReason={d.voidBlock} paidNow={paidNow} />}
       />
 
       {d.voided && (
@@ -286,7 +292,7 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <CardTitle>
               <h3>Stock movements</h3>
             </CardTitle>
-            <CardDescription>Taken out of (and, if voided, returned to) the chosen batches</CardDescription>
+            <CardDescription>Taken out of the chosen batches, and returned to the same batches when the invoice is edited or voided</CardDescription>
           </CardHeader>
           <CardContent>
             <ul className="divide-y" data-testid="delivery-movements">
@@ -311,6 +317,43 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
           </CardContent>
         </Card>
       </div>
+
+      {d.history.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h3>Edit history</h3>
+            </CardTitle>
+            <CardDescription>Every change to this invoice: same number, a new revision each time. The stock movements above show what moved.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ol className="divide-y" data-testid="delivery-history">
+              {d.history.map((h) => (
+                <li key={h.id} className="flex flex-col gap-1 py-2 text-sm first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-4" data-testid="delivery-history-entry">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <PencilLine className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <div className="flex min-w-0 flex-col">
+                      <span className="font-medium">
+                        Revision {h.fromRevision} → {h.toRevision} · {formatDateTime(h.at, d.timezone)} by {h.by}
+                      </span>
+                      <span className="text-muted-foreground">Reason: {h.reason}</span>
+                      {(h.shopBefore !== h.shopAfter || h.dateBefore !== h.dateAfter) && (
+                        <span className="text-xs text-muted-foreground">
+                          {h.shopBefore !== h.shopAfter && <>Shop {h.shopBefore} → {h.shopAfter}. </>}
+                          {h.dateBefore !== h.dateAfter && h.dateBefore && h.dateAfter && <>Date {formatCalendarDate(h.dateBefore)} → {formatCalendarDate(h.dateAfter)}.</>}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="shrink-0 tabular-nums sm:text-right" data-testid="delivery-history-total">
+                    {h.totalBefore ? money(h.totalBefore) : "—"} → {h.totalAfter ? money(h.totalAfter) : "—"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </CardContent>
+        </Card>
+      )}
 
       {(d.invoiceNote || d.internalNotes) && (
         <Card>

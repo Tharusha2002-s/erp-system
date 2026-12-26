@@ -35,7 +35,7 @@ function salesWhere(f: ReportFilters, opts: { lines: boolean } = { lines: true }
   return Prisma.join(c, " AND ");
 }
 
-const SALES_FROM = Prisma.sql`${T("deliveries")} d JOIN ${T("delivery_lines")} l ON l.delivery_id = d.id JOIN ${T("products")} pr ON pr.id = l.product_id`;
+const SALES_FROM = Prisma.sql`${T("deliveries")} d JOIN ${T("delivery_lines")} l ON l.delivery_id = d.id AND l.replaced_at IS NULL JOIN ${T("products")} pr ON pr.id = l.product_id`;
 
 export async function salesTrend(f: ReportFilters): Promise<ReportTable> {
   const grain = f.grain || autoGrain(f.period);
@@ -171,7 +171,7 @@ export async function invoices(f: ReportFilters, voidedOnly = false): Promise<Re
   const rows = await q<Raw>(Prisma.sql`
     SELECT d.id, d.invoice_number, d.delivery_date, d.shop_name_snapshot AS shop, d.status::text AS status, d.payment_status::text AS payment,
            d.total_amount, d.paid_amount, d.adjusted_amount, d.total_amount - d.paid_amount - d.adjusted_amount AS outstanding,
-           d.voided_at, d.void_reason, u.name AS voided_by, (SELECT COUNT(*)::int FROM ${T("delivery_lines")} l WHERE l.delivery_id = d.id) AS lines
+           d.voided_at, d.void_reason, u.name AS voided_by, (SELECT COUNT(*)::int FROM ${T("delivery_lines")} l WHERE l.delivery_id = d.id AND l.replaced_at IS NULL) AS lines
     FROM ${T("deliveries")} d LEFT JOIN ${T("users")} u ON u.id = d.voided_by_id
     WHERE ${where} ORDER BY d.delivery_date DESC, d.invoice_number DESC LIMIT ${ROW_CAP + 1}`);
   const shown = rows.slice(0, ROW_CAP);
