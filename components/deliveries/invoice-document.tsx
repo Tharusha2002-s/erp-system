@@ -161,7 +161,7 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
           </div>
           <div className="border-t border-neutral-400 pt-1.5 text-xs text-neutral-600">Received by (shop)</div>
         </div>
-        {invoice.business.footerNote && <p className="text-center text-xs text-neutral-500">{invoice.business.footerNote}</p>}
+        {invoice.business.footerNote && <p className="text-center text-xs whitespace-pre-line text-neutral-500">{invoice.business.footerNote}</p>}
       </footer>
     </article>
   );

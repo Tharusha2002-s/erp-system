@@ -56,7 +56,15 @@ function Inner({ profile, action }: { profile: Profile; action: (state: ProfileF
       <FormSection title="Receipts" description="The shop receipt (thermal printer) and invoice footer.">
         {text("signatoryName", "Signed by (name)", { max: 100, hint: "Printed under the signature line, e.g. the warehouse manager." })}
         {text("signatoryTitle", "Signed by (title)", { max: 100, hint: "e.g. Warehouse Manager" })}
-        {text("invoiceFooterNote", "Footer note", { max: 200, hint: "e.g. Thank you!", wide: true })}
+        <Field
+          id={fid("invoiceFooterNote")}
+          label="Footer note"
+          error={err("invoiceFooterNote")}
+          hint="Printed at the bottom of every receipt and invoice, e.g. Thank you! Press Enter for a new line, e.g. a phone number."
+          className="sm:col-span-2"
+        >
+          <Textarea {...controlProps(fid("invoiceFooterNote"), err("invoiceFooterNote"), true, "invoiceFooterNote")} defaultValue={profile.invoiceFooterNote} maxLength={200} rows={2} />
+        </Field>
         <Field id={fid("receiptPaperMm")} label="Receipt paper width" required error={err("receiptPaperMm")} hint="The roll in your portable printer.">
           <NativeSelect {...controlProps(fid("receiptPaperMm"), err("receiptPaperMm"), true, "receiptPaperMm")} defaultValue={String(profile.receiptPaperMm)}>
             <option value="80">80 mm</option>

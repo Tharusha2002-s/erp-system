@@ -189,12 +189,13 @@ test.describe("business profile and shop receipt", () => {
     await v(page.getByLabel("Phone")).fill("077 123 9876");
     await v(page.getByLabel("Signed by (name)")).fill("Tharidu abeysekara");
     await v(page.getByLabel("Signed by (title)")).fill("Warehouse Manager");
-    await v(page.getByLabel("Footer note")).fill("Thank you!");
+    // Two lines: the owner puts a phone number under the thank-you (a made-up number here).
+    await v(page.getByLabel("Footer note")).fill("Thank you!\n077 000 1234");
     await v(page.getByLabel("Receipt paper width")).selectOption({ label: "80 mm" });
     await v(page.getByRole("button", { name: "Save business profile" })).click();
     await expect(toast(page, "Business profile saved.")).toBeVisible();
-    const row = await queryOne<Record<string, unknown>>("SELECT business_name, signatory_name, signatory_title, receipt_paper_mm FROM business_settings WHERE id = 1");
-    expect(row).toEqual({ business_name: "Abeysekara Distributors", signatory_name: "Tharidu abeysekara", signatory_title: "Warehouse Manager", receipt_paper_mm: 80 });
+    const row = await queryOne<Record<string, unknown>>("SELECT business_name, signatory_name, signatory_title, receipt_paper_mm, invoice_footer_note FROM business_settings WHERE id = 1");
+    expect(row).toEqual({ business_name: "Abeysekara Distributors", signatory_name: "Tharidu abeysekara", signatory_title: "Warehouse Manager", receipt_paper_mm: 80, invoice_footer_note: "Thank you!\n077 000 1234" });
   });
 
   test("the logo is uploaded from Settings and printed on the A4 invoice and reports", async ({ page }) => {
@@ -269,7 +270,9 @@ test.describe("business profile and shop receipt", () => {
     await expect(receipt.getByTestId("receipt-total")).toHaveText(formatMoney("6730"));
     await expect(receipt.getByTestId("receipt-paid")).toHaveText(formatMoney("0"));
     await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney("6730"));
-    await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you!");
+    // The footer prints as two lines: thank-you, then the number.
+    await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you! 077 000 1234");
+    expect(await receipt.getByTestId("receipt-footer").innerText()).toBe("Thank you!\n077 000 1234");
 
     const html = await (await page.request.get(`/deliveries/${ids.delivery}/receipt`)).text();
     for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "5983.13", "unitCost", "cogs", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
@@ -498,7 +501,7 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
       await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney(String(total)));
       await expect(receipt.getByTestId("receipt-payment-status")).toHaveText("Unpaid");
       await expect(receipt.getByTestId("receipt-shop-margin")).toContainText(formatMoney(String(20 * n)));
-      await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you!");
+      await expect(receipt.getByTestId("receipt-footer")).toHaveText("Thank you! 077 000 1234");
       // No internal figures in the page.
       const html = await (await page.request.get(`/deliveries/${ids[`long${n}`]}/receipt`)).text();
       for (const secret of ["B-RCPL-", "80.0000", "PUR-RCP", "cogs", "unitCost", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
