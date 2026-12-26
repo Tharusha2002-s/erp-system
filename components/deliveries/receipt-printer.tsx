@@ -159,31 +159,44 @@ export function ReceiptPrinter({ data }: { data: ReceiptData }) {
   const job = state.job && state.job.paper === paper ? state.job : null;
   const view = { ...state, job };
 
-  /** Accepts or ignores a tap; on "send" starts the hand-off bookkeeping. Returns whether to send. */
-  const accept = (intent: TapIntent, event: { timeStamp: number }): boolean => {
+  /** Should this tap send? Asks for a second tap before another copy. Returns the tap time when it sends. */
+  const accept = (intent: TapIntent, event: { timeStamp: number }): number | null => {
     setNote(null);
     const at = tapTime(event);
     const decision = decideTap(view, intent, at);
     if (decision === "confirm") dispatch({ type: "ask-copy" });
-    if (decision !== "send") return false;
+    return decision === "send" ? at : null;
+  };
+
+  /** The hand-off bookkeeping: the job is used up and a fresh one is prepared for any later tap. */
+  const recordSend = (at: number) => {
     dispatch({ type: "send", now: at });
-    dispatch({ type: "prepare" }); // a fresh job for any later tap
-    return true;
+    dispatch({ type: "prepare" });
   };
 
   const onDirect = (intent: TapIntent) => (event: MouseEvent<HTMLAnchorElement>) => {
-    if (!job || job.route !== "direct" || !accept(intent, event)) {
+    const at = job?.route === "direct" ? accept(intent, event) : null;
+    if (at === null) {
       event.preventDefault();
       return;
     }
-    // The link opens RawBT (default action). RawBT gives no answer, so after a
-    // moment the hand-off simply counts as done; it never blocks another print.
-    window.setTimeout(() => dispatch({ type: "settled", now: Date.now() }), SETTLE_MS);
+    // The link itself opens RawBT: the browser follows its href after this handler.
+    // React re-renders before that (a microtask), and the send clears the job, so
+    // recording the send here would turn the href into "#" first and RawBT would
+    // never open. Record it just after the browser has followed the link instead.
+    // RawBT gives no answer, so after a moment the hand-off counts as done; it
+    // never blocks another print.
+    window.setTimeout(() => {
+      recordSend(at);
+      window.setTimeout(() => dispatch({ type: "settled", now: Date.now() }), SETTLE_MS);
+    }, 0);
   };
 
   const sharePicture = (intent: TapIntent, event: { timeStamp: number }) => {
     const picture = job?.png;
-    if (!picture || !accept(intent, event)) return;
+    const at = picture ? accept(intent, event) : null;
+    if (!picture || at === null) return;
+    recordSend(at); // the share list is opened by code below, not by a link: nothing to wait for
     const shared = isNativeApp()
       ? shareFile(picture, picture.name, data.number)
       : navigator.canShare?.({ files: [picture] })
