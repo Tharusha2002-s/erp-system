@@ -52,15 +52,15 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "S4",
     area: "stock",
-    rule: "Each delivery line takes its quantity from its own batch; a voided delivery returns it to that same batch",
+    rule: "Each delivery line takes its quantity from its own batch; voiding the delivery, or an edit replacing the line, returns it to that same batch",
     sql: `SELECT * FROM (
-            SELECT d.invoice_number, l.line_no, d.status::text AS status, l.quantity,
+            SELECT d.invoice_number, l.line_no, d.status::text AS status, l.quantity, (l.replaced_at IS NOT NULL) AS replaced,
                    COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_OUT' AND m.batch_id = l.batch_id), 0) AS taken,
                    COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_REVERSAL' AND m.batch_id = l.batch_id), 0) AS returned,
                    COUNT(m.id) FILTER (WHERE m.batch_id <> l.batch_id) AS other_batch
             FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id LEFT JOIN stock_movements m ON m.delivery_line_id = l.id
-            GROUP BY d.invoice_number, l.line_no, d.status, l.quantity) x
-          WHERE other_batch > 0 OR taken <> -quantity OR returned <> (CASE WHEN status = 'VOIDED' THEN quantity ELSE 0 END)`,
+            GROUP BY d.invoice_number, l.line_no, d.status, l.quantity, l.replaced_at) x
+          WHERE other_batch > 0 OR taken <> -quantity OR returned <> (CASE WHEN status = 'VOIDED' OR replaced THEN quantity ELSE 0 END)`,
   },
   {
     id: "S5",
@@ -74,9 +74,9 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "D1",
     area: "sales",
-    rule: "Invoice total, cost of goods and shop margin equal the sum of their lines",
+    rule: "Invoice total, cost of goods and shop margin equal the sum of their current lines (an edited invoice: its latest revision)",
     sql: `SELECT d.invoice_number, d.total_amount::text AS total, SUM(l.line_total)::text AS lines_total, d.cogs_amount::text AS cogs, SUM(l.line_cost)::text AS lines_cost
-          FROM deliveries d JOIN delivery_lines l ON l.delivery_id = d.id GROUP BY d.id
+          FROM deliveries d JOIN delivery_lines l ON l.delivery_id = d.id AND l.replaced_at IS NULL GROUP BY d.id
           HAVING d.total_amount <> SUM(l.line_total) OR d.cogs_amount <> SUM(l.line_cost) OR d.shop_potential_profit <> SUM(l.shop_potential_profit)`,
   },
   {
@@ -92,6 +92,14 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
     area: "sales",
     rule: "A voided invoice carries no payments or reductions",
     sql: `SELECT invoice_number, paid_amount::text AS paid, adjusted_amount::text AS adjusted FROM deliveries WHERE status = 'VOIDED' AND (paid_amount <> 0 OR adjusted_amount <> 0)`,
+  },
+  {
+    id: "D4",
+    area: "sales",
+    rule: "An invoice's current lines are exactly those of its latest revision; every earlier revision's line is marked replaced",
+    sql: `SELECT d.invoice_number, l.line_no, l.revision, d.revision AS invoice_revision, (l.replaced_at IS NOT NULL) AS replaced
+          FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id
+          WHERE (l.replaced_at IS NULL) <> (l.revision = d.revision) OR l.revision > d.revision`,
   },
   // ------------------------------------------------------------ receivables
   {

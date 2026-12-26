@@ -212,6 +212,7 @@ model User {
   grnsVoided                 GoodsReceivedNote[]     @relation("GrnVoidedBy")
   deliveriesCreated          Delivery[]              @relation("DeliveryCreatedBy")
   deliveriesVoided           Delivery[]              @relation("DeliveryVoidedBy")
+  deliveriesEdited           Delivery[]              @relation("DeliveryEditedBy")
   customerPaymentsCreated    CustomerPayment[]       @relation("CustomerPaymentCreatedBy")
   customerPaymentsVoided     CustomerPayment[]       @relation("CustomerPaymentVoidedBy")
   invoiceAdjustmentsCreated  InvoiceAdjustment[]     @relation("InvoiceAdjustmentCreatedBy")
@@ -709,9 +710,16 @@ model Delivery {
   voidedById  String?   @map("voided_by_id") @db.Uuid
   voidReason  String?   @map("void_reason")
 
+  /// Editing (T121): 1 when posted, +1 on every edit. The invoice keeps its id and number; the lines
+  /// of the current revision are those with replaced_at NULL (earlier ones stay as history).
+  revision   Int       @default(1)
+  editedAt   DateTime? @map("edited_at") @db.Timestamptz(6)
+  editedById String?   @map("edited_by_id") @db.Uuid
+
   shop                  Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
   createdBy             User                        @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   voidedBy              User?                       @relation("DeliveryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  editedBy              User?                       @relation("DeliveryEditedBy", fields: [editedById], references: [id], onDelete: Restrict)
   lines                 DeliveryLine[]
   allocations           CustomerPaymentAllocation[]
   adjustments           InvoiceAdjustment[] /// superseded by shop balance adjustments (Stage 9); not written
@@ -756,13 +764,19 @@ model DeliveryLine {
   lineCost            Decimal @map("line_cost") @db.Decimal(14, 2) /// OWNER ONLY
   shopPotentialProfit Decimal @map("shop_potential_profit") @db.Decimal(14, 2)
 
+  /// The invoice revision this line belongs to (T121). Set once; replaced_at is set when an edit
+  /// replaces the line (its stock went back to its batch). Current lines: replaced_at IS NULL.
+  revision   Int       @default(1)
+  replacedAt DateTime? @map("replaced_at") @db.Timestamptz(6)
+
   delivery       Delivery        @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
   product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
   batch          StockBatch      @relation(fields: [batchId], references: [id], onDelete: Restrict)
   stockMovements StockMovement[]
 
   @@unique([deliveryId, lineNo])
-  @@unique([deliveryId, batchId])
+  @@unique([deliveryId, revision, batchId])
+  @@index([deliveryId, replacedAt])
   @@index([productId])
   @@index([batchId])
   @@map("delivery_lines")

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight, FileText, Printer, Truck, X } from "lucide-react";
+import { ChevronRight, FileText, PencilLine, Printer, Truck, X } from "lucide-react";
 import { ClearFilters, DateFilter, FilterSelect, SearchInput } from "@/components/list/list-controls";
 import { ListCard, ListEmpty, Pagination } from "@/components/list/list-parts";
 import { DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
@@ -113,7 +113,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                   )}
                   <TableHead>Payment</TableHead>
                   <TableHead>Delivery</TableHead>
-                  <TableHead className="w-20">
+                  <TableHead className="w-28">
                     <span className="sr-only">Actions</span>
                   </TableHead>
                 </TableRow>
@@ -157,6 +157,16 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end">
+                        {row.status === "POSTED" && (
+                          <Link
+                            href={`/deliveries/${row.id}/edit`}
+                            className="flex size-8 items-center justify-center rounded-lg hover:bg-muted"
+                            aria-label={`Edit ${row.number}`}
+                            title="Edit invoice"
+                          >
+                            <PencilLine className="size-4" aria-hidden />
+                          </Link>
+                        )}
                         <Link
                           href={`/deliveries/${row.id}/receipt`}
                           className="flex size-8 items-center justify-center rounded-lg hover:bg-muted"

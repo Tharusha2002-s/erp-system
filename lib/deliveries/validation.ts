@@ -46,8 +46,17 @@ export type ValidDeliveryLine = {
   shopProfit: string;
 };
 
+/**
+ * Editing a posted invoice (T121): the batches the invoice already holds (their
+ * available quantity already includes what it holds) and whether the shop stays
+ * the same. An edit has no payment fields and needs a reason.
+ */
+export type EditContext = { held: ReadonlySet<string>; shopUnchanged: boolean };
+
 export type ValidDelivery = {
   requestId: string;
+  /** Why the invoice was edited (edits only). */
+  reason: string | null;
   shopId: string;
   deliveryDate: string;
   invoiceNote: string | null;
@@ -92,20 +101,24 @@ export function submittedBatchIds(formData: FormData): string[] {
 
 export function validateDelivery(
   formData: FormData,
-  context: { today: string; shop: { isActive: boolean } | null; batches: Map<string, DeliveryBatchInfo> },
+  context: { today: string; shop: { isActive: boolean } | null; batches: Map<string, DeliveryBatchInfo>; edit?: EditContext },
 ): { ok: true; value: ValidDelivery } | { ok: false; errors: Errors } {
   const errors: Errors = {};
   const fail = (key: string, message: string) => {
     (errors[key] ??= []).push(message);
   };
 
+  const edit = context.edit ?? null;
   const requestId = text(formData.get("requestId"));
-  if (!UUID_RE.test(requestId)) fail("form", "This form has expired. Reload the page and try again.");
+  if (!edit && !UUID_RE.test(requestId)) fail("form", "This form has expired. Reload the page and try again.");
+  const reason = text(formData.get("editReason"));
+  if (edit && reason.length < 3) fail("editReason", "Say why the invoice is being changed (at least 3 characters).");
+  else if (edit && reason.length > 500) fail("editReason", "Use 500 characters or fewer.");
 
   const shopId = text(formData.get("shopId"));
   if (!shopId) fail("shopId", "Choose the shop you're delivering to.");
   else if (!UUID_RE.test(shopId) || !context.shop) fail("shopId", "Choose a valid shop.");
-  else if (!context.shop.isActive) fail("shopId", "This shop is inactive. Reactivate it before delivering.");
+  else if (!context.shop.isActive && !edit?.shopUnchanged) fail("shopId", "This shop is inactive. Reactivate it before delivering.");
 
   const deliveryDate = text(formData.get("deliveryDate"));
   const validDate = isCalendarDay(deliveryDate);
@@ -140,7 +153,8 @@ export function validateDelivery(
         return;
       }
       seen.add(batch.id);
-      if (!batch.product.isActive) {
+      // An edit may keep a batch the invoice already holds even if the product was deactivated since.
+      if (!batch.product.isActive && !edit?.held.has(batch.id)) {
         fail(key("batchId"), `${batch.product.nameEn} is inactive and can't be delivered.`);
         return;
       }
@@ -192,14 +206,15 @@ export function validateDelivery(
   if (compare(totals.total, MAX_MONEY) > 0) fail("lines", "The invoice total is too large.");
 
   // Amount received now (SRS 7.4 step 10, FR-PAY-01): full, partial or nothing.
-  const amountRaw = text(formData.get("amountReceived")) || "0";
+  // An edit never takes money: payments are separate records (Collect payment).
+  const amountRaw = edit ? "0" : text(formData.get("amountReceived")) || "0";
   const amount = parseFixed(amountRaw, 2, 12);
   if (!amount) fail("amountReceived", "Enter an amount of 0 or more (up to 2 decimals).");
   else if (compare(amount, totals.total) > 0 && Object.keys(errors).length === 0) fail("amountReceived", "The amount received can't be more than the invoice total.");
-  const methodRaw = text(formData.get("paymentMethod"));
+  const methodRaw = edit ? "" : text(formData.get("paymentMethod"));
   const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
   if (amount && amount.units > 0n && !method) fail("paymentMethod", "Choose how the shop paid.");
-  const reference = text(formData.get("paymentReference"));
+  const reference = edit ? "" : text(formData.get("paymentReference"));
   if (reference.length > 100) fail("paymentReference", "Use 100 characters or fewer.");
 
   if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
@@ -207,6 +222,7 @@ export function validateDelivery(
     ok: true,
     value: {
       requestId,
+      reason: edit ? reason : null,
       shopId,
       deliveryDate,
       invoiceNote: invoiceNote || null,

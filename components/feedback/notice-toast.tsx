@@ -30,6 +30,7 @@ const NOTICES: Record<string, string> = {
   "expense-recorded": "Expense recorded, with one money-out cashbook entry.",
   "cash-entry-recorded": "Cashbook entry recorded.",
   "delivery-created": "Delivery confirmed. Stock was taken from the chosen batches and the invoice is ready to print.",
+  "delivery-updated": "Invoice updated. Stock, totals and the shop's balance follow the new lines; the change is in the edit history.",
   "grn-created-uncredited":
     "GRN confirmed. Part of the deduction for damaged/rejected or short goods exceeds what is still owed to the supplier; settle it with them (Payments stage).",
 };
