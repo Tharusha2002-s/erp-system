@@ -10,7 +10,12 @@ import { prisma } from "@/lib/prisma";
 
 export type ProfileFormState = FormState<string>;
 
-const text = (formData: FormData, key: string) => String(formData.get(key) ?? "").normalize("NFC").trim();
+// Line breaks from text areas (address, footer note) are kept, as "\n".
+const text = (formData: FormData, key: string) =>
+  String(formData.get(key) ?? "")
+    .normalize("NFC")
+    .replace(/\r\n?/g, "\n")
+    .trim();
 
 /**
  * Business profile printed on invoices and receipts (SRS 6 "Business

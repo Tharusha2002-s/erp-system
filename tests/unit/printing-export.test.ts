@@ -6,7 +6,7 @@ import { buildXlsx, columnName, excelDate, xlsxFileName } from "../../lib/export
 import { PRINT_DOTS, chunks, rasterJob, toMonochrome, trimBottom } from "../../lib/printing/escpos";
 import { RAWBT_PACKAGE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtUri } from "../../lib/printing/rawbt";
 import { businessContact, receiptDataOf, receiptProblem } from "../../lib/printing/receipt-data";
-import { webFontNames } from "../../lib/printing/receipt-canvas";
+import { webFontNames, wrap } from "../../lib/printing/receipt-canvas";
 import { receiptPdf } from "../../lib/printing/receipt-pdf";
 
 describe("ESC/POS raster", () => {
@@ -218,6 +218,16 @@ describe("thermal receipt data", () => {
     assert.equal(receiptProblem({ ...r, rows: [] }), "The invoice has no items to print.");
     assert.match(receiptProblem({ ...r, rows: [{ ...r.rows[0], name: " " }] })!, /missing its name/);
     assert.match(receiptProblem({ ...r, total: "" })!, /totals are missing/);
+  });
+});
+
+describe("receipt text lines", () => {
+  const ctx = { measureText: (t: string) => ({ width: t.length * 10 }) } as unknown as Parameters<typeof wrap>[0]; // 10 px per character
+  it("keeps the footer's own line breaks (e.g. a phone number under the thank-you)", () => {
+    assert.deepEqual(wrap(ctx, "Thank you!\n077 000 1234", 300), ["Thank you!", "077 000 1234"]);
+  });
+  it("still wraps a long line at the paper width", () => {
+    assert.deepEqual(wrap(ctx, "Thank you for your business", 120), ["Thank you", "for your", "business"]);
   });
 });
 

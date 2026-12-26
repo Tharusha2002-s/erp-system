@@ -183,7 +183,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
         {data.business.signatoryTitle && <p className="font-bold uppercase">{data.business.signatoryTitle}</p>}
       </div>
       <div className={cn(dashed, "mt-[3mm]")} />
-      <p className="mt-[2mm] text-center font-bold" data-testid="receipt-footer">
+      <p className="mt-[2mm] text-center font-bold whitespace-pre-line" data-testid="receipt-footer">
         {data.business.footer}
       </p>
     </div>
