@@ -382,13 +382,27 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     await expect(page.getByTestId("receipt-status")).toHaveCount(0); // ready, no error although every font load failed
     if (process.env.E2E_SCREENSHOTS) writeFileSync(`${process.env.E2E_SCREENSHOTS}/receipt-58mm-printer.png`, rasterPng(job));
 
-    // Taps are recorded but never leave the page here (no RawBT in the test browser).
-    await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest("a[data-testid^=receipt-rawbt]") && e.preventDefault(), true));
+    // Which address does a tap really open? A click listener on window runs last, after the page
+    // has handled the tap (and re-rendered), right before the browser follows the link: it
+    // records the link's href at that moment, then keeps the test browser here (no RawBT).
+    // (Before this check a tap followed "#": the page cleared the link while handling the tap.)
+    await page.evaluate(() => {
+      const followed: (string | null)[] = [];
+      Object.assign(window, { followed });
+      window.addEventListener("click", (e) => {
+        const a = (e.target as Element).closest("a[data-testid^=receipt-rawbt]");
+        if (!a) return;
+        if (!e.defaultPrevented) followed.push(a.getAttribute("href"));
+        e.preventDefault();
+      });
+    });
+    const followed = () => page.evaluate(() => (window as unknown as { followed: (string | null)[] }).followed);
     const firstJob = await toolbar.getAttribute("data-job-id");
 
-    // An accidental double tap sends once.
+    // An accidental double tap sends once, and the tap opens exactly the prepared RawBT link.
     await link.click();
     await link.click();
+    expect(await followed()).toEqual([href]);
     await expect(v(page.getByTestId("receipt-status"))).toHaveText("Opening RawBT…");
     await expect(toolbar).toHaveAttribute("data-print-copies", "1", { timeout: 10_000 });
     await expect(toolbar).toHaveAttribute("data-print-phase", "sent");
@@ -403,8 +417,11 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     await expect(toolbar).not.toHaveAttribute("data-job-id", "");
     const secondJob = await toolbar.getAttribute("data-job-id");
 
-    // Retry sends at once, no question.
+    // Retry sends at once, no question, with its own freshly prepared link.
+    const retryHref = (await retry.getAttribute("href"))!;
+    expect(retryHref).toMatch(/^intent:base64,/);
     await retry.click();
+    expect(await followed()).toEqual([href, retryHref]);
     await expect(toolbar).toHaveAttribute("data-print-copies", "2", { timeout: 10_000 });
     await expect(toolbar).not.toHaveAttribute("data-job-id", secondJob!, { timeout: 30_000 });
     await expect(toolbar).not.toHaveAttribute("data-job-id", "");
@@ -415,7 +432,11 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
     await expect(copy).toHaveText("Tap again to print");
     await expect(v(page.getByTestId("receipt-status"))).toContainText("Print another copy? Tap “Tap again to print” to confirm. The printer may still be busy");
     await expect(toolbar).toHaveAttribute("data-print-copies", "2");
+    expect(await followed()).toHaveLength(2); // the first tap only asked
+    const copyHref = (await copy.getAttribute("href"))!;
+    expect(copyHref).toMatch(/^intent:base64,/);
     await copy.click();
+    expect(await followed()).toEqual([href, retryHref, copyHref]);
     await expect(toolbar).toHaveAttribute("data-print-copies", "3", { timeout: 10_000 });
     expect(dialogs).toEqual([]);
 

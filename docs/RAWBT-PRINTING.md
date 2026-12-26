@@ -88,6 +88,7 @@ A double tap sends only once. Each Retry and each copy prepares the receipt agai
 | "RawBT didn't open" although RawBT is installed | The page called it a failure when the browser wasn't left within 3 s. RawBT can take the job without fully covering the browser, or open slowly. | No failure is reported from timing any more. The page says "Sent to RawBT", with Retry. A "not installed" message appears only when Chrome actually reports RawBT missing (its fallback page). |
 | Long receipts failed to open RawBT | The whole job went inside the link. Up to 700,000 characters (about 1.4 MB inside Android's hand-off message) were allowed, above what Android passes between apps. | Links are limited to 150,000 characters (about 300 KB). Longer receipts go as a picture file through the share list. |
 | Second copy sometimes didn't print | The "Print another copy?" pop-up ran inside the tap; a dialog there can stop Android opening another app. The same job was reused, and there was no double-tap guard. | A state machine (`lib/printing/print-job.ts`): the second tap confirms instead of a pop-up, every send uses a freshly prepared job, double taps are ignored, and the page is never left blocked. |
+| **Print with RawBT did nothing (app and Chrome), yet the page said "Sent to RawBT"** (26 Dec) | The tap handler marked the job as used, which cleared the link. React redraws the page right after the handler, before the browser follows the link, so the browser followed `#` instead of the RawBT link. The old tests blocked the link and never saw where a tap went. | The send is recorded just after the browser has followed the link. The e2e test now records the address a real tap opens (`intent:base64,…`, the same prepared job); it fails on the old code with `#`. The Android app loads the site, so it gets the fix without a new APK. |
 | Bottom part missing | The picture and the ESC/POS data were checked and are complete: every row exactly once, in order, for 1-item to 30-item invoices and up to 6,000 rows. Most likely causes are outside the page: RawBT closing the Bluetooth connection before the printer received the end, or data lost over Bluetooth LE. A too-short final feed could also leave the footer under the tear bar. | The feed is now 6 lines. Long receipts no longer go inside the link. Setup now recommends classic Bluetooth and a wait before disconnect of 3–5 s. Physical test still needed. |
 
 ## Tests
@@ -116,6 +117,7 @@ A double tap sends only once. Each Retry and each copy prepares the receipt agai
   - on an Android browser:
     - the RawBT link carries the exact ESC/POS raster;
     - the receipt is still prepared when every font load fails;
+    - a real tap opens exactly the prepared RawBT link (also Retry and another copy), not `#`;
     - a double tap sends once;
     - the result is "Sent to RawBT", never "printed" or a timing-based failure;
     - each send gets a fresh job;
