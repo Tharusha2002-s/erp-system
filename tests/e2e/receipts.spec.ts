@@ -56,6 +56,7 @@ function rasterPng(job: Buffer): Buffer {
 const v = <T extends { filter(o: { visible: boolean }): T }>(locator: T) => locator.filter({ visible: true });
 const toast = (page: Page, text: string | RegExp) => page.locator("[data-sonner-toast]").filter({ hasText: text });
 const ids: Record<string, string> = {};
+const ANDROID_CHROME = "Mozilla/5.0 (Linux; Android 14; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const TODAY = calendarDateIn("Asia/Colombo");
 const [Y, M, D] = TODAY.split("-");
 
@@ -143,6 +144,36 @@ test.beforeAll(async () => {
         [longPurchase, offset, milk, n, supplier, ids[`long${n}`]],
       );
       offset += n;
+    }
+
+    // A shop that still owes on an older invoice, for the previous balance on its newer invoice:
+    // INV-RCPB-01 (2 days ago, 2 x 500 = 1,000.00) and INV-RCPB-02 (today, 1 x 500 = 500.00), both
+    // unpaid, from one batch of 3 (bought 3, delivered 3, remaining 0).
+    const owingPurchase = await one(
+      "INSERT INTO purchases (id, purchase_number, supplier_id, purchase_date, total_amount, status, payment_status, created_by_id, updated_at) VALUES (gen_random_uuid(), 'PUR-RCPB-0001', $1, CURRENT_DATE - 3, 1200, 'RECEIVED', 'UNPAID', $2, now()) RETURNING id",
+      [supplier, owner],
+    );
+    const owingLine = await one(
+      "INSERT INTO purchase_lines (id, purchase_id, line_no, product_id, quantity, received_quantity, unit_cost, recommended_unit_price, line_total, product_name_en_snapshot, unit_name_snapshot) VALUES (gen_random_uuid(), $1, 1, $2, 3, 3, 400, 0, 1200, 'Coconut Oil', 'x') RETURNING id",
+      [owingPurchase, oil],
+    );
+    const owingBatch = await one(
+      "INSERT INTO stock_batches (id, batch_number, purchase_line_id, product_id, supplier_id, unit_cost, recommended_unit_price, initial_quantity, remaining_quantity, status, first_received_at, updated_at) VALUES (gen_random_uuid(), 'B-RCPB-001', $1, $2, $3, 400, 0, 3, 0, 'ACTIVE', now(), now()) RETURNING id",
+      [owingLine, oil, supplier],
+    );
+    ids.owingShop = await one(
+      "INSERT INTO shops (id, name, owner_name, phone, address, city, updated_at) VALUES (gen_random_uuid(), 'Kamal Traders', 'Kamal Silva', '071 222 3344', '8 Station Road', 'Matara', now()) RETURNING id",
+    );
+    const twoDaysAgo = new Date(Date.UTC(Number(Y), Number(M) - 1, Number(D) - 2)).toISOString().slice(0, 10);
+    for (const [key, number, day, qty] of [
+      ["owingOld", "INV-RCPB-01", twoDaysAgo, 2],
+      ["owingNew", "INV-RCPB-02", TODAY, 1],
+    ] as const) {
+      ids[key] = await one(
+        "INSERT INTO deliveries (id, invoice_number, shop_id, delivery_date, shop_name_snapshot, shop_owner_name_snapshot, shop_phone_snapshot, shop_address_snapshot, total_amount, shop_potential_profit, cogs_amount, created_by_id, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, 'Kamal Traders', 'Kamal Silva', '071 222 3344', '8 Station Road, Matara', $4, $5, $6, $7, now()) RETURNING id",
+        [number, ids.owingShop, day, 500 * qty, 60 * qty, 400 * qty, owner],
+      );
+      await line(1, oil, owingBatch, String(qty), "Coconut Oil", "පොල් තෙල්", "Piece", "400.0000", "500.00", "560.00", (500 * qty).toFixed(2), (400 * qty).toFixed(2), (60 * qty).toFixed(2), ids[key]);
     }
   });
 });
@@ -289,7 +320,6 @@ test.describe("business profile and shop receipt", () => {
 });
 
 test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
-  const ANDROID_CHROME = "Mozilla/5.0 (Linux; Android 14; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
   test("the 58 mm receipt fits the 48 mm print width, prints as one receipt-sized page and has the shop's details", async ({ browser }) => {
     const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
@@ -511,6 +541,62 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
       await context.close();
     });
   }
+});
+
+test.describe("previous balance on the shop's invoice and receipt", () => {
+  test("a newer invoice shows what the shop still owes from before and the total outstanding; it follows payments", async ({ browser }) => {
+    const context = await browser.newContext({ userAgent: ANDROID_CHROME, viewport: { width: 400, height: 860 } });
+    const page = await context.newPage();
+    await login(page);
+
+    // The newer invoice: this invoice 500.00 + still owed from INV-RCPB-01 1,000.00 = 1,500.00.
+    await page.goto(`/deliveries/${ids.owingNew}/invoice`);
+    const doc = v(page.getByTestId("invoice-document"));
+    await expect(doc.getByTestId("invoice-outstanding")).toHaveText(formatMoney("500"));
+    await expect(doc.getByTestId("invoice-previous-balance")).toHaveText(formatMoney("1000"));
+    await expect(doc.getByTestId("invoice-balance-due")).toHaveText(formatMoney("1500"));
+    await expect(doc).toContainText("Previous balance");
+    await expect(doc).toContainText("Total outstanding");
+
+    const jobRows = async (delivery: string) => {
+      await page.goto(`/deliveries/${delivery}/receipt`);
+      await v(page.getByRole("radio", { name: "58 mm" })).click();
+      const toolbar = page.getByTestId("receipt-toolbar");
+      await expect(toolbar).not.toHaveAttribute("data-job-rows", "", { timeout: 30_000 });
+      return Number(await toolbar.getAttribute("data-job-rows"));
+    };
+    const newRows = await jobRows(ids.owingNew);
+    const receipt = v(page.getByTestId("thermal-receipt"));
+    await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney("500"));
+    await expect(receipt.getByTestId("receipt-previous-balance")).toHaveText(formatMoney("1000"));
+    await expect(receipt.getByTestId("receipt-total-due")).toHaveText(formatMoney("1500"));
+    await expect(receipt.getByTestId("receipt-balance")).toContainText("Previous Balance");
+    await expect(receipt.getByTestId("receipt-balance")).toContainText("Total Outstanding");
+
+    // The older invoice: nothing was owed before it (a later invoice never counts), so no extra lines.
+    const oldRows = await jobRows(ids.owingOld);
+    await expect(v(page.getByTestId("thermal-receipt")).getByTestId("receipt-outstanding")).toHaveText(formatMoney("1000"));
+    await expect(page.getByTestId("receipt-balance")).toHaveCount(0);
+    // Same single item on both: the printer image of the newer receipt is taller by the two balance lines.
+    expect(newRows).toBeGreaterThan(oldRows + 40);
+    await page.goto(`/deliveries/${ids.owingOld}/invoice`);
+    await expect(v(page.getByTestId("invoice-document")).getByTestId("invoice-outstanding")).toHaveText(formatMoney("1000"));
+    await expect(page.getByTestId("invoice-previous-balance")).toHaveCount(0);
+
+    // The shop pays 400.00 on the older invoice: the newer receipt shows what is owed now.
+    await page.goto(`/payments/collect?shop=${ids.owingShop}`);
+    await v(page.getByRole("checkbox", { name: "Pay INV-RCPB-01" })).check();
+    await v(page.getByLabel("Amount for INV-RCPB-01")).fill("400");
+    await v(page.getByLabel("Payment amount")).fill("400");
+    await v(page.getByRole("button", { name: "Review payment" })).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm payment" }).click();
+    await expect(page).toHaveURL(/\/payments\/received\/[0-9a-f-]{36}/, { timeout: 30_000 });
+    await page.goto(`/deliveries/${ids.owingNew}/receipt`);
+    await expect(v(page.getByTestId("receipt-previous-balance"))).toHaveText(formatMoney("600"));
+    await expect(v(page.getByTestId("receipt-total-due"))).toHaveText(formatMoney("1100"));
+    await expect(v(page.getByTestId("receipt-outstanding"))).toHaveText(formatMoney("500"));
+    await context.close();
+  });
 });
 
 test.describe("Excel export", () => {

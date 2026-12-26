@@ -1,4 +1,4 @@
-import { customerInvoiceRows } from "@/lib/deliveries/rules";
+import { customerInvoiceRows, hasPreviousBalance } from "@/lib/deliveries/rules";
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
 import { DocumentPageStyle, DocumentTitle, LetterheadBlock, MetaGrid } from "@/components/reports/report-document";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
@@ -17,6 +17,7 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
   const rows = customerInvoiceRows(invoice.lines);
   const showMargin = invoice.showShopProfit;
   const adjusted = Number(invoice.adjusted) > 0;
+  const balance = hasPreviousBalance(invoice);
 
   return (
     <article
@@ -132,6 +133,18 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
           <dd className="text-right font-semibold tabular-nums" data-testid="invoice-outstanding">
             {money(invoice.outstanding)}
           </dd>
+          {balance && (
+            <>
+              <dt className="mt-1 border-t border-neutral-300 pt-1 text-neutral-600">Previous balance</dt>
+              <dd className="mt-1 border-t border-neutral-300 pt-1 text-right tabular-nums" data-testid="invoice-previous-balance">
+                {money(invoice.previousBalance!)}
+              </dd>
+              <dt className="border-t border-neutral-900 pt-1 font-semibold">Total outstanding</dt>
+              <dd className="border-t border-neutral-900 pt-1 text-right text-base font-semibold tabular-nums" data-testid="invoice-balance-due">
+                {money(invoice.balanceDue!)}
+              </dd>
+            </>
+          )}
         </dl>
       </section>
 

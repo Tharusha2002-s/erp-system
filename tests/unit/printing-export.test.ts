@@ -163,10 +163,21 @@ describe("thermal receipt data", () => {
     paid: "1000.00",
     adjusted: "0.00",
     outstanding: "2833.33",
+    previousBalance: "0.00",
+    balanceDue: "2833.33",
     paymentStatus: "PARTIALLY_PAID",
     note: null,
     currency: "LKR",
   };
+  it("adds the previous balance and the total outstanding only when the shop owed money before", () => {
+    assert.equal(receiptDataOf(invoice).balance, null); // nothing owed before: the receipt stays as it was
+    const owing = receiptDataOf({ ...invoice, previousBalance: "5000.00", balanceDue: "7833.33" });
+    assert.deepEqual(owing.balance, { previous: "Rs. 5,000.00", totalDue: "Rs. 7,833.33" });
+    assert.equal(owing.outstanding, "Rs. 2,833.33"); // this invoice's own outstanding is unchanged
+    // A void invoice never shows a balance.
+    assert.equal(receiptDataOf({ ...invoice, status: "VOIDED", previousBalance: null, balanceDue: null }).balance, null);
+    assert.equal(receiptDataOf({ ...invoice, status: "VOIDED", previousBalance: "5000.00", balanceDue: "5000.00" }).balance, null);
+  });
   it("follows the design: dd/mm/yyyy, merged rows, totals, signature block, default footer", () => {
     const r = receiptDataOf(invoice);
     assert.equal(r.date, "10/05/2026");
@@ -198,7 +209,8 @@ describe("thermal receipt data", () => {
     const json = JSON.stringify(r);
     for (const word of ["cost", "batch", "cogs", "gross", "supplier", "buying"]) assert.doesNotMatch(json, new RegExp(word, "i"));
     // The only profit-like figure is the shop's own estimated margin, exactly the invoice's shopProfit.
-    assert.deepEqual(Object.keys(r).sort(), ["business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "rows", "shop", "shopMargin", "time", "total", "voided"]);
+    // "balance" is the shop's own previous balance and total outstanding: shop-facing, not internal.
+    assert.deepEqual(Object.keys(r).sort(), ["balance", "business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "rows", "shop", "shopMargin", "time", "total", "voided"]);
   });
   it("refuses an empty or broken receipt", () => {
     const r = receiptDataOf(invoice);

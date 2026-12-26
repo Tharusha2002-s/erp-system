@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type OpenItem, adjustmentClass, allocateOldestFirst, buildStatement, paymentStatusOf, profitAndLoss, sortItems } from "../../lib/finance/rules";
+import { type OpenItem, adjustmentClass, allocateOldestFirst, balanceBefore, buildStatement, paymentStatusOf, profitAndLoss, sortItems } from "../../lib/finance/rules";
 import { type PayableItem, validateCashEntry, validateExpense, validatePayment, validateShopAdjustment } from "../../lib/finance/validation";
 import { parseFixed } from "../../lib/fixed-decimal";
 
@@ -55,6 +55,24 @@ describe("reductions are applied oldest first", () => {
   it("refuses more than is outstanding", () => {
     assert.equal(allocateOldestFirst(items, "4000.01"), null);
     assert.equal(allocateOldestFirst(items, "4000.00")!.length, 3);
+  });
+});
+
+describe("previous balance on an invoice", () => {
+  const items = [item("INV-2", "2026-12-10", "2000.00"), item("INV-1", "2026-12-01", "1500.00"), item("SBA-1", "2026-12-05", "500.50", "increase")];
+  const invoice = (number: string, day: string) => ({ number, day, createdAt: `${day}T08:00:00.000Z` });
+  it("adds what is still owed on items before the invoice (invoices and balance increases)", () => {
+    assert.equal(balanceBefore(items, invoice("INV-3", "2026-12-20")), "4000.50");
+    assert.equal(balanceBefore(items, invoice("INV-2", "2026-12-10")), "2000.50"); // the invoice itself doesn't count
+    assert.equal(balanceBefore(items, invoice("INV-1", "2026-12-01")), "0.00"); // nothing before the first invoice
+  });
+  it("ignores later items, and orders same-day items by creation time", () => {
+    assert.equal(balanceBefore(items, invoice("INV-0", "2026-11-30")), "0.00");
+    const sameDay = [{ ...item("INV-5", "2026-12-12", "700.00"), createdAt: "2026-12-12T05:00:00.000Z" }, { ...item("INV-6", "2026-12-12", "300.00"), createdAt: "2026-12-12T09:00:00.000Z" }];
+    assert.equal(balanceBefore(sameDay, { number: "INV-7", day: "2026-12-12", createdAt: "2026-12-12T07:00:00.000Z" }), "700.00");
+  });
+  it("is zero for a shop that owes nothing", () => {
+    assert.equal(balanceBefore([], invoice("INV-1", "2026-12-01")), "0.00");
   });
 });
 

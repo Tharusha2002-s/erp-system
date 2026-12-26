@@ -1,4 +1,4 @@
-import { customerInvoiceRows } from "@/lib/deliveries/rules";
+import { customerInvoiceRows, hasPreviousBalance } from "@/lib/deliveries/rules";
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 
@@ -6,7 +6,8 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
  * What the shop's thermal receipt prints (owner's design, Stage 9): business
  * name and contact, INVOICE, number, date and time, the shop, item / qty /
  * unit price / retail price / total, TOTAL, amount paid, outstanding balance,
- * payment status, the shop's estimated margin (when Settings allow it, as on
+ * payment status, previous balance and total outstanding (when the shop owed
+ * money from before), the shop's estimated margin (when Settings allow it, as on
  * the A4 invoice), signature block, footer.
  *
  * Built ONLY from the shop-facing CustomerInvoice (getCustomerInvoice selects
@@ -25,6 +26,12 @@ export type ReceiptData = {
   total: string;
   paid: string;
   outstanding: string;
+  /**
+   * When the shop still owed money from before this invoice: that previous
+   * balance and the total it owes with this invoice. Null when nothing was
+   * owed before (or the invoice is void), so the receipt stays as it was.
+   */
+  balance: { previous: string; totalDue: string } | null;
   /** The shop's own estimated margin at its retail prices; null when Settings hide it. */
   shopMargin: string | null;
   note: string | null;
@@ -72,6 +79,7 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
     total: money(invoice.total),
     paid: money(invoice.paid),
     outstanding: money(invoice.outstanding),
+    balance: hasPreviousBalance(invoice) ? { previous: money(invoice.previousBalance!), totalDue: money(invoice.balanceDue!) } : null,
     shopMargin: invoice.showShopProfit && !voided ? money(invoice.shopProfit) : null,
     note: invoice.note,
     paper: invoice.business.receiptPaperMm,

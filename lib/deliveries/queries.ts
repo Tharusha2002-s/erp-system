@@ -4,7 +4,8 @@ import { verifySession } from "@/lib/auth/dal";
 import { getBusinessContext } from "@/lib/business-context";
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
-import { shopBalances } from "@/lib/finance/queries";
+import { openShopItems, shopBalances } from "@/lib/finance/queries";
+import { balanceBefore } from "@/lib/finance/rules";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
@@ -590,6 +591,13 @@ export type CustomerInvoice = {
   paid: string;
   adjusted: string;
   outstanding: string;
+  /**
+   * What the shop still owes on its earlier open items (invoices and balance
+   * increases that come before this invoice, as they stand now), and that
+   * plus this invoice's outstanding. Null for a voided invoice.
+   */
+  previousBalance: string | null;
+  balanceDue: string | null;
   paymentStatus: PaymentStatus;
   note: string | null;
   currency: string;
@@ -607,6 +615,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
     prisma.delivery.findUnique({
       where: { id },
       select: {
+        shopId: true,
         invoiceNumber: true,
         deliveryDate: true,
         createdAt: true,
@@ -657,6 +666,15 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
     getBusinessContext(),
   ]);
   if (!delivery) return null;
+  const voided = delivery.status === "VOIDED";
+  const outstanding = voided ? new Prisma.Decimal(0) : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount);
+  const previousBalance = voided
+    ? null
+    : balanceBefore(await openShopItems(delivery.shopId), {
+        day: fromDbDate(delivery.deliveryDate),
+        createdAt: delivery.createdAt.toISOString(),
+        number: delivery.invoiceNumber,
+      });
   return {
     number: delivery.invoiceNumber,
     date: fromDbDate(delivery.deliveryDate),
@@ -693,7 +711,9 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
     shopProfit: delivery.shopPotentialProfit.toFixed(2),
     paid: delivery.paidAmount.toFixed(2),
     adjusted: delivery.adjustedAmount.toFixed(2),
-    outstanding: delivery.status === "VOIDED" ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
+    outstanding: outstanding.toFixed(2),
+    previousBalance,
+    balanceDue: previousBalance === null ? null : outstanding.plus(previousBalance).toFixed(2),
     paymentStatus: delivery.paymentStatus,
     note: delivery.invoiceNote,
     currency,
