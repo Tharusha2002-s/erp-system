@@ -4,6 +4,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Geist, Geist_Mono, Noto_Sans_Sinhala } from "next/font/google";
 import { NativeApp } from "@/components/native/native-app";
 import { ThemeSync } from "@/components/theme/theme-sync";
+import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -45,6 +46,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         {/* Light / dark before the first paint, so a dark page never flashes white. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        {/* Expanded or collapsed sidebar before the first paint, so the page never shifts. */}
+        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />
       </head>
       <body className="min-h-full bg-background text-foreground">
         {children}

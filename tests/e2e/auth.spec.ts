@@ -119,8 +119,29 @@ test.describe("signed in", () => {
   test("sidebar reaches every module placeholder", async ({ page }) => {
     await login(page);
     const sidebar = page.getByRole("complementary");
+    // The sidebar groups pages (T126): the module's group, then its link.
+    const menu: Record<string, [string | null, string]> = {
+      "/dashboard": [null, "Dashboard"],
+      "/products": ["Products", "All products"],
+      "/suppliers": ["Purchasing", "Suppliers"],
+      "/shops": ["Shops", "All shops"],
+      "/purchases": ["Purchasing", "Purchases"],
+      "/grn": ["Purchasing", "Goods received (GRN)"],
+      "/inventory": ["Inventory", "Stock overview"],
+      "/deliveries": ["Sales", "Deliveries"],
+      "/invoices": ["Sales", "Invoices"],
+      "/payments": ["Payments", "Payments overview"],
+      "/expenses": ["Expenses", "All expenses"],
+      "/reports": ["Reports", "Reports overview"],
+      "/settings": [null, "Settings"],
+    };
     for (const [path, label] of MODULES) {
-      await sidebar.getByRole("link", { name: label, exact: true }).click();
+      const [group, link] = menu[path];
+      if (group) {
+        const trigger = sidebar.getByRole("button", { name: group, exact: true });
+        if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+      }
+      await sidebar.getByRole("link", { name: link, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(pageHeading(page, label)).toBeVisible();
       // The page body (not just the header) rendered for this module.
@@ -140,7 +161,7 @@ test.describe("signed in", () => {
         "/settings": "Save business profile",
       };
       await expect(page.getByRole("main").getByText(bodyText[path] ?? `${label} module coming in a later stage`).first()).toBeVisible();
-      await expect(sidebar.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(sidebar.getByRole("link", { name: link, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });
 
@@ -173,6 +194,7 @@ test.describe("mobile layout", () => {
     await page.getByRole("button", { name: "Open navigation menu" }).click();
     const sheet = page.getByRole("dialog");
     await expect(sheet).toBeVisible();
+    await sheet.getByRole("button", { name: "Purchasing", exact: true }).click(); // its group (T126)
     await sheet.getByRole("link", { name: "Suppliers" }).click();
     await expect(page).toHaveURL(/\/suppliers$/);
     await expect(sheet).toBeHidden();
