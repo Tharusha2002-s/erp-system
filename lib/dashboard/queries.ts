@@ -6,7 +6,7 @@ import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
-import { shopBalances } from "@/lib/finance/queries";
+import { shopBalances, supplierBalances } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
 import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
 import { calendarDateIn, fromDbDate, monthStartOf, toDbDate, trailingMonthKeys } from "@/lib/time";
@@ -57,7 +57,10 @@ export type DashboardSummary = {
   sales: { month: string; today: string; monthInvoices: number; monthCogs: string; monthGrossProfit: string };
   purchases: { month: string; today: string; monthCount: number };
   receivables: { outstanding: string; shops: number; invoices: number };
+  /** Opening balances (T124) included: `purchases` counts unpaid purchases and unpaid opening balances. */
   payables: { outstanding: string; suppliers: number; purchases: number };
+  /** Receivables - payables (T124): positive when shops owe more than we owe suppliers. */
+  netPosition: string;
   cash: { collectionsMonth: string; supplierPaymentsMonth: string; expensesMonth: string; balance: string };
   counts: { activeShops: number; activeSuppliers: number; lowStockProducts: number };
   hasTransactions: boolean;
@@ -82,7 +85,6 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     purchasesToday,
     receivables,
     payables,
-    payableSuppliers,
     collections,
     supplierPayments,
     expenses,
@@ -120,7 +122,6 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
       _count: true,
     }),
-    prisma.purchase.groupBy({ by: ["supplierId"], where: unsettledPurchase }),
     prisma.customerPayment.aggregate({ where: { status: posted, paymentDate: monthRange }, _sum: { amount: true } }),
     prisma.supplierPayment.aggregate({ where: { status: posted, paymentDate: monthRange }, _sum: { amount: true } }),
     prisma.expense.aggregate({ where: { status: posted, expenseDate: monthRange }, _sum: { amount: true } }),
@@ -138,14 +139,18 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     ]),
   ]);
 
-  const balances = [...(await shopBalances()).values()];
+  const [balances, supplierOwed] = await Promise.all([shopBalances().then((m) => [...m.values()]), supplierBalances().then((m) => [...m.values()])]);
   const shopOwing = {
     total: balances.reduce((sum, b) => sum.plus(b.outstanding), new Prisma.Decimal(0)),
     shops: balances.filter((b) => new Prisma.Decimal(b.outstanding).greaterThan(0)).length,
     openIncreases: balances.reduce((n, b) => n + b.openItems, 0) - receivables._count,
   };
-  const outstanding = (sum: { totalAmount: DecimalValue | null; paidAmount: DecimalValue | null; adjustedAmount: DecimalValue | null }) =>
-    dec(sum.totalAmount).minus(dec(sum.paidAmount)).minus(dec(sum.adjustedAmount));
+  // Supplier payables include opening balances (T124): the same figures as the payables page.
+  const supplierOwing = {
+    total: supplierOwed.reduce((sum, b) => sum.plus(b.outstanding), new Prisma.Decimal(0)),
+    suppliers: supplierOwed.filter((b) => new Prisma.Decimal(b.outstanding).greaterThan(0)).length,
+    openOpenings: supplierOwed.filter((b) => new Prisma.Decimal(b.openingOutstanding).greaterThan(0)).length,
+  };
 
   const cashIn = dec(cashByDirection.find((row) => row.direction === "IN")?._sum.amount);
   const cashOut = dec(cashByDirection.find((row) => row.direction === "OUT")?._sum.amount);
@@ -170,7 +175,8 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
     },
     // Shop balances include manual balance increases (Stage 9); unpaid invoices are counted as before.
     receivables: { outstanding: money(shopOwing.total), shops: shopOwing.shops, invoices: receivables._count + shopOwing.openIncreases },
-    payables: { outstanding: money(outstanding(payables._sum)), suppliers: payableSuppliers.length, purchases: payables._count },
+    payables: { outstanding: money(supplierOwing.total), suppliers: supplierOwing.suppliers, purchases: payables._count + supplierOwing.openOpenings },
+    netPosition: money(shopOwing.total.minus(supplierOwing.total)),
     cash: {
       collectionsMonth: money(dec(collections._sum.amount)),
       supplierPaymentsMonth: money(dec(supplierPayments._sum.amount)),

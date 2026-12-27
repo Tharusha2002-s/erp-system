@@ -146,6 +146,15 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
           FROM shop_balance_adjustments a LEFT JOIN shop_adjustment_allocations x ON x.adjustment_id = a.id
           WHERE a.id IN (${ACTIVE_REDUCTIONS}) GROUP BY a.id HAVING a.amount <> COALESCE(SUM(x.amount), 0)`,
   },
+  {
+    id: "R6",
+    area: "receivables",
+    rule: "A shop has at most one opening balance in force (T124: a wrong one is reversed before another is entered)",
+    sql: `SELECT s.name AS shop, COUNT(*)::int AS openings
+          FROM shop_balance_adjustments a JOIN shops s ON s.id = a.shop_id
+          WHERE a.type = 'OPENING_BALANCE' AND NOT EXISTS (SELECT 1 FROM shop_balance_adjustments r WHERE r.reversal_of_id = a.id)
+          GROUP BY s.id, s.name HAVING COUNT(*) > 1`,
+  },
   // -------------------------------------------------------------- purchases
   {
     id: "P1",
@@ -168,7 +177,7 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "P3",
     area: "purchases",
-    rule: "A posted supplier payment is fully allocated to purchases",
+    rule: "A posted supplier payment is fully allocated to purchases or opening balances",
     sql: `SELECT s.payment_number, s.amount::text AS amount, COALESCE(SUM(a.amount), 0)::text AS allocated
           FROM supplier_payments s LEFT JOIN supplier_payment_allocations a ON a.supplier_payment_id = s.id
           WHERE s.status = 'POSTED' GROUP BY s.id HAVING s.amount <> COALESCE(SUM(a.amount), 0)`,
@@ -180,6 +189,26 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
     sql: `SELECT p.purchase_number, l.line_no, l.received_quantity::text AS received, COALESCE(SUM(gl.quantity_received) FILTER (WHERE g.status = 'CONFIRMED'), 0)::text AS grn_received
           FROM purchase_lines l JOIN purchases p ON p.id = l.purchase_id LEFT JOIN grn_lines gl ON gl.purchase_line_id = l.id LEFT JOIN goods_received_notes g ON g.id = gl.grn_id
           GROUP BY p.purchase_number, l.id HAVING l.received_quantity <> COALESCE(SUM(gl.quantity_received) FILTER (WHERE g.status = 'CONFIRMED'), 0)`,
+  },
+  {
+    id: "P5",
+    area: "purchases",
+    rule: "A supplier opening balance's paid amount equals its posted supplier payment allocations; a voided one carries none (T124)",
+    sql: `SELECT o.balance_number, o.status::text AS status, o.paid_amount::text AS paid,
+                 COALESCE(SUM(a.amount) FILTER (WHERE s.status = 'POSTED'), 0)::text AS allocated
+          FROM supplier_opening_balances o LEFT JOIN supplier_payment_allocations a ON a.opening_balance_id = o.id
+               LEFT JOIN supplier_payments s ON s.id = a.supplier_payment_id
+          GROUP BY o.id
+          HAVING o.paid_amount <> COALESCE(SUM(a.amount) FILTER (WHERE s.status = 'POSTED'), 0)
+              OR (o.status = 'VOIDED' AND COALESCE(SUM(a.amount) FILTER (WHERE s.status = 'POSTED'), 0) <> 0)`,
+  },
+  {
+    id: "P6",
+    area: "purchases",
+    rule: "A supplier has at most one posted opening balance (T124: a wrong one is voided before another is entered)",
+    sql: `SELECT s.name AS supplier, COUNT(*)::int AS openings
+          FROM supplier_opening_balances o JOIN suppliers s ON s.id = o.supplier_id
+          WHERE o.status = 'POSTED' GROUP BY s.id, s.name HAVING COUNT(*) > 1`,
   },
   // ------------------------------------------------------------------- cash
   {

@@ -38,7 +38,12 @@ async function PaySupplier({ searchParams }: { searchParams: PageProps<"/payment
           description="Suppliers you owe money, highest balance first."
           query={q}
           action="/payments/pay-supplier"
-          rows={suppliers.map((s) => ({ id: s.id, name: s.name, detail: `${s.openPurchases} open purchase${s.openPurchases === 1 ? "" : "s"}`, outstanding: s.outstanding }))}
+          rows={suppliers.map((s) => ({
+            id: s.id,
+            name: s.name,
+            detail: `${s.openPurchases} open purchase${s.openPurchases === 1 ? "" : "s"}${Number(s.openingOutstanding) > 0 ? " · opening balance" : ""}`,
+            outstanding: s.outstanding,
+          }))}
           hrefFor={(id) => `/payments/pay-supplier?supplier=${id}`}
           emptyText={q ? "No supplier with a balance matches." : "You don't owe any supplier right now."}
           currency={currency}
@@ -49,6 +54,14 @@ async function PaySupplier({ searchParams }: { searchParams: PageProps<"/payment
   const account = await getSupplierAccount(supplierId);
   if (!account) notFound();
   const open = account.purchases.filter((p) => Number(p.outstanding) > 0);
+  // What was owed before the ERP (T124) is listed first: it is the oldest debt.
+  const opening = account.opening.current && Number(account.opening.current.outstanding) > 0 ? account.opening.current : null;
+  const items = [
+    ...(opening
+      ? [{ key: `opening:${opening.id}`, number: opening.number, label: "Opening balance", day: opening.date, amount: opening.amount, outstanding: opening.outstanding, href: `/suppliers/${account.supplier.id}` }]
+      : []),
+    ...open.map((p) => ({ key: p.id, number: p.number, label: "Purchase", day: p.date, amount: p.total, outstanding: p.outstanding, href: `/purchases/${p.id}` })),
+  ];
   return (
     <div className="flex flex-col gap-5">
       <PageIntro back={{ href: `/payments/suppliers/${account.supplier.id}`, label: account.supplier.name }} />
@@ -58,13 +71,13 @@ async function PaySupplier({ searchParams }: { searchParams: PageProps<"/payment
       </p>
       <Card>
         <CardContent>
-          {open.length === 0 ? (
+          {items.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing is owed to this supplier.</p>
           ) : (
             <PaymentForm
               mode="supplier"
               party={{ id: account.supplier.id, name: account.supplier.name, outstanding: account.balance.outstanding }}
-              items={open.map((p) => ({ key: p.id, number: p.number, label: "Purchase", day: p.date, amount: p.total, outstanding: p.outstanding, href: `/purchases/${p.id}` }))}
+              items={items}
               requestId={randomUUID()}
               today={today}
               currency={currency}

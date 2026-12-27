@@ -50,7 +50,10 @@ export type ShopBalance = {
   isActive: boolean;
   invoiced: string;
   paid: string;
+  /** Balance increases, the opening balance included. */
   increases: string;
+  /** The opening balance in force (T124), part of increases. */
+  opening: string;
   reductions: string;
   outstanding: string;
   openItems: number;
@@ -66,6 +69,7 @@ type BalanceRow = {
   invoiced: unknown;
   paid: unknown;
   increases: unknown;
+  opening: unknown;
   reductions: unknown;
   outstanding: unknown;
   open_items: number;
@@ -87,6 +91,7 @@ function balanceSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
     adj AS (
       SELECT a.shop_id,
              SUM(a.amount) FILTER (WHERE a.direction = 'INCREASE') AS increases,
+             SUM(a.amount) FILTER (WHERE a.type = 'OPENING_BALANCE') AS opening,
              SUM(a.amount) FILTER (WHERE a.direction = 'REDUCTION') AS reductions,
              SUM(a.amount - a.paid_amount - a.adjusted_amount) FILTER (WHERE a.direction = 'INCREASE') AS outstanding,
              COUNT(*) FILTER (WHERE a.direction = 'INCREASE' AND a.payment_status <> 'PAID') AS open_items
@@ -97,7 +102,7 @@ function balanceSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
     b AS (
       SELECT s.id, s.name, s.city, s.is_active, s.owner_name, s.phone,
              COALESCE(inv.invoiced, 0) AS invoiced, COALESCE(pay.paid, 0) AS paid,
-             COALESCE(adj.increases, 0) AS increases, COALESCE(adj.reductions, 0) AS reductions,
+             COALESCE(adj.increases, 0) AS increases, COALESCE(adj.opening, 0) AS opening, COALESCE(adj.reductions, 0) AS reductions,
              COALESCE(inv.outstanding, 0) + COALESCE(adj.outstanding, 0) AS outstanding,
              (COALESCE(inv.open_items, 0) + COALESCE(adj.open_items, 0))::int AS open_items,
              COALESCE(inv.invoices, 0)::int AS invoices, pay.last_payment
@@ -114,6 +119,7 @@ const toBalance = (r: BalanceRow): ShopBalance => ({
   invoiced: m2(r.invoiced),
   paid: m2(r.paid),
   increases: m2(r.increases),
+  opening: m2(r.opening),
   reductions: m2(r.reductions),
   outstanding: m2(r.outstanding),
   openItems: r.open_items,
@@ -171,7 +177,7 @@ export async function openShopItems(shopId: string): Promise<OpenItem[]> {
     }),
     prisma.shopBalanceAdjustment.findMany({
       where: { shopId, direction: "INCREASE", type: { not: "REVERSAL" }, reversedBy: { is: null }, paymentStatus: { not: "PAID" } },
-      select: { id: true, adjustmentNumber: true, adjustmentDate: true, createdAt: true, amount: true, paidAmount: true, adjustedAmount: true },
+      select: { id: true, adjustmentNumber: true, adjustmentDate: true, createdAt: true, amount: true, paidAmount: true, adjustedAmount: true, type: true },
     }),
   ]);
   return sortItems([
@@ -192,9 +198,34 @@ export async function openShopItems(shopId: string): Promise<OpenItem[]> {
       createdAt: a.createdAt.toISOString(),
       amount: a.amount.toFixed(2),
       outstanding: a.amount.minus(a.paidAmount).minus(a.adjustedAmount).toFixed(2),
+      opening: a.type === "OPENING_BALANCE",
     })),
   ]);
 }
+
+/** A shop's opening balance in force (T124), with what has been paid or reduced against it. */
+export async function getShopOpening(shopId: string) {
+  await verifySession();
+  if (!UUID_RE.test(shopId)) return null;
+  const a = await prisma.shopBalanceAdjustment.findFirst({
+    where: { shopId, type: "OPENING_BALANCE", reversedBy: { is: null } },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, adjustmentNumber: true, adjustmentDate: true, amount: true, paidAmount: true, adjustedAmount: true, paymentStatus: true, notes: true },
+  });
+  if (!a) return null;
+  return {
+    id: a.id,
+    number: a.adjustmentNumber,
+    date: fromDbDate(a.adjustmentDate),
+    amount: a.amount.toFixed(2),
+    paid: a.paidAmount.toFixed(2),
+    reduced: a.adjustedAmount.toFixed(2),
+    outstanding: a.amount.minus(a.paidAmount).minus(a.adjustedAmount).toFixed(2),
+    paymentStatus: a.paymentStatus,
+    note: a.notes,
+  };
+}
+export type ShopOpening = NonNullable<Awaited<ReturnType<typeof getShopOpening>>>;
 
 const SHOP_INFO = { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } as const;
 
@@ -303,7 +334,10 @@ export async function getShopStatement(shopId: string, from: string, to: string)
       at: a.createdAt.toISOString(),
       kind: a.direction === "INCREASE" ? ("INCREASE" as const) : ("REDUCTION" as const),
       reference: a.adjustmentNumber,
-      description: `${ADJUSTMENT_TYPE_LABEL[a.type]} (${a.direction === "INCREASE" ? "balance increase" : "balance reduction"}): ${a.reason}`,
+      description:
+        a.type === "OPENING_BALANCE"
+          ? "Opening balance owed before the ERP"
+          : `${ADJUSTMENT_TYPE_LABEL[a.type]} (${a.direction === "INCREASE" ? "balance increase" : "balance reduction"}): ${a.reason}`,
       href: `/payments/adjustments/${a.id}`,
       change: (a.direction === "INCREASE" ? a.amount : a.amount.negated()).toFixed(2),
     })),
@@ -419,7 +453,7 @@ export async function getShopPayment(id: string) {
         select: {
           amount: true,
           delivery: { select: { id: true, invoiceNumber: true, deliveryDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, status: true } },
-          balanceAdjustment: { select: { id: true, adjustmentNumber: true, adjustmentDate: true, amount: true, paidAmount: true, adjustedAmount: true } },
+          balanceAdjustment: { select: { id: true, adjustmentNumber: true, adjustmentDate: true, amount: true, paidAmount: true, adjustedAmount: true, type: true } },
         },
       },
     },
@@ -450,6 +484,7 @@ export async function getShopPayment(id: string) {
             total: a.delivery.totalAmount.toFixed(2),
             applied: a.amount.toFixed(2),
             outstanding: a.delivery.status === "VOIDED" ? "0.00" : a.delivery.totalAmount.minus(a.delivery.paidAmount).minus(a.delivery.adjustedAmount).toFixed(2),
+            opening: false,
           }
         : {
             kind: "increase" as const,
@@ -459,6 +494,7 @@ export async function getShopPayment(id: string) {
             total: a.balanceAdjustment!.amount.toFixed(2),
             applied: a.amount.toFixed(2),
             outstanding: a.balanceAdjustment!.amount.minus(a.balanceAdjustment!.paidAmount).minus(a.balanceAdjustment!.adjustedAmount).toFixed(2),
+            opening: a.balanceAdjustment!.type === "OPENING_BALANCE",
           },
     ),
     cashbook: p.cashbookEntry ? { id: p.cashbookEntry.id, reversed: Boolean(p.cashbookEntry.reversedBy) } : null,
@@ -470,7 +506,7 @@ export async function getShopPayment(id: string) {
 
 export type AdjustmentListParams = { q: string; shop: string; type: ShopAdjustmentType | ""; direction: BalanceDirection | ""; from: string; to: string; page: number };
 
-const ADJ_TYPES: ShopAdjustmentType[] = ["DISCOUNT", "BAD_DEBT_WRITE_OFF", "CORRECTION", "OTHER", "REVERSAL"];
+const ADJ_TYPES: ShopAdjustmentType[] = ["DISCOUNT", "BAD_DEBT_WRITE_OFF", "CORRECTION", "OTHER", "REVERSAL", "OPENING_BALANCE"];
 
 export function parseAdjustmentListParams(raw: RawSearchParams): AdjustmentListParams {
   const type = first(raw, "type") as ShopAdjustmentType;
@@ -614,8 +650,13 @@ export type SupplierBalance = {
   paidBefore: string;
   /** Supplier credits (GRN shortages, rejections...). */
   adjusted: string;
+  /** What was owed before the ERP (T124, posted opening balance) and what of it is still owed. */
+  opening: string;
+  openingOutstanding: string;
   outstanding: string;
   openPurchases: number;
+  /** Ordered or received purchases. */
+  purchaseCount: number;
   lastPayment: string | null;
 };
 
@@ -627,16 +668,21 @@ type SupplierRow = {
   paid: unknown;
   paid_before: unknown;
   adjusted: unknown;
+  opening: unknown;
+  opening_outstanding: unknown;
   outstanding: unknown;
   open_purchases: number;
+  purchase_count: number;
   last_payment: Date | null;
   total_count: number;
 };
 
 /**
- * Payable = purchase total - payments - supplier credits, over ordered or received purchases.
+ * Payable = purchase total - payments - supplier credits, over ordered or received purchases,
+ * plus what is still owed of the supplier's opening balance (T124, posted only).
  * "Already paid" before the ERP (T122) is stored as a settlement adjustment: it is shown under
- * Paid (not as a supplier credit); the payable is the same either way.
+ * Paid (not as a supplier credit); the payable is the same either way. Paid includes payments
+ * made against the opening balance.
  */
 function supplierSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
   return Prisma.sql`
@@ -645,19 +691,25 @@ function supplierSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
       FROM ${sqlTable("purchase_adjustments")} a JOIN ${sqlTable("purchases")} p ON p.id = a.purchase_id
       WHERE a.type = 'PAID_BEFORE_SYSTEM' AND a.status = 'POSTED' AND p.status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED')
       GROUP BY p.supplier_id),
+    ob AS (
+      SELECT supplier_id, SUM(amount) AS opening, SUM(paid_amount) AS opening_paid, SUM(amount - paid_amount) AS opening_outstanding
+      FROM ${sqlTable("supplier_opening_balances")} WHERE status = 'POSTED' GROUP BY supplier_id),
     pur AS (
       SELECT supplier_id, SUM(total_amount) AS purchased, SUM(paid_amount) AS paid, SUM(adjusted_amount) AS adjusted,
              SUM(total_amount - paid_amount - adjusted_amount) AS outstanding,
-             COUNT(*) FILTER (WHERE payment_status <> 'PAID') AS open_purchases
+             COUNT(*) FILTER (WHERE payment_status <> 'PAID') AS open_purchases, COUNT(*) AS purchase_count
       FROM ${sqlTable("purchases")} WHERE status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED') GROUP BY supplier_id),
     pay AS (SELECT supplier_id, MAX(payment_date) AS last_payment FROM ${sqlTable("supplier_payments")} WHERE status = 'POSTED' GROUP BY supplier_id),
     b AS (
       SELECT s.id, s.name, s.is_active, s.contact_person, s.phone,
              COALESCE(pur.purchased, 0) AS purchased,
-             COALESCE(pur.paid, 0) + COALESCE(pb.paid_before, 0) AS paid, COALESCE(pb.paid_before, 0) AS paid_before,
+             COALESCE(pur.paid, 0) + COALESCE(pb.paid_before, 0) + COALESCE(ob.opening_paid, 0) AS paid, COALESCE(pb.paid_before, 0) AS paid_before,
              COALESCE(pur.adjusted, 0) - COALESCE(pb.paid_before, 0) AS adjusted,
-             COALESCE(pur.outstanding, 0) AS outstanding, COALESCE(pur.open_purchases, 0)::int AS open_purchases, pay.last_payment
-      FROM ${sqlTable("suppliers")} s LEFT JOIN pur ON pur.supplier_id = s.id LEFT JOIN pay ON pay.supplier_id = s.id LEFT JOIN pb ON pb.supplier_id = s.id)
+             COALESCE(ob.opening, 0) AS opening, COALESCE(ob.opening_outstanding, 0) AS opening_outstanding,
+             COALESCE(pur.outstanding, 0) + COALESCE(ob.opening_outstanding, 0) AS outstanding,
+             COALESCE(pur.open_purchases, 0)::int AS open_purchases, COALESCE(pur.purchase_count, 0)::int AS purchase_count, pay.last_payment
+      FROM ${sqlTable("suppliers")} s LEFT JOIN pur ON pur.supplier_id = s.id LEFT JOIN pay ON pay.supplier_id = s.id LEFT JOIN pb ON pb.supplier_id = s.id
+      LEFT JOIN ob ON ob.supplier_id = s.id)
     SELECT *, (count(*) OVER ())::int AS total_count FROM b WHERE ${where} ORDER BY ${order} ${limit}`;
 }
 
@@ -669,8 +721,11 @@ const toSupplier = (r: SupplierRow): SupplierBalance => ({
   paid: m2(r.paid),
   paidBefore: m2(r.paid_before),
   adjusted: m2(r.adjusted),
+  opening: m2(r.opening),
+  openingOutstanding: m2(r.opening_outstanding),
   outstanding: m2(r.outstanding),
   openPurchases: r.open_purchases,
+  purchaseCount: r.purchase_count,
   lastPayment: r.last_payment ? fromDbDate(r.last_payment) : null,
 });
 
@@ -682,7 +737,7 @@ export async function supplierBalances(ids?: string[]) {
 
 export async function listPayables(params: ReceivablesParams) {
   await verifySession();
-  const conds: Prisma.Sql[] = [Prisma.sql`(purchased > 0 OR is_active)`];
+  const conds: Prisma.Sql[] = [Prisma.sql`(purchased > 0 OR opening > 0 OR is_active)`];
   if (params.q) {
     const like = `%${params.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     conds.push(Prisma.sql`(name ILIKE ${like} OR contact_person ILIKE ${like} OR phone ILIKE ${like})`);
@@ -703,7 +758,7 @@ export async function getSupplierAccount(supplierId: string) {
   if (!UUID_RE.test(supplierId)) return null;
   const supplier = await prisma.supplier.findUnique({ where: { id: supplierId }, select: { id: true, name: true, contactPerson: true, phone: true, address: true, isActive: true } });
   if (!supplier) return null;
-  const [balance, purchases, payments] = await Promise.all([
+  const [balance, purchases, payments, opening] = await Promise.all([
     supplierBalances([supplierId]),
     prisma.purchase.findMany({
       where: { supplierId, status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] } },
@@ -714,8 +769,18 @@ export async function getSupplierAccount(supplierId: string) {
       where: { supplierId },
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       take: 100,
-      select: { id: true, paymentNumber: true, paymentDate: true, amount: true, method: true, reference: true, status: true, allocations: { select: { amount: true, purchase: { select: { purchaseNumber: true } } } } },
+      select: {
+        id: true,
+        paymentNumber: true,
+        paymentDate: true,
+        amount: true,
+        method: true,
+        reference: true,
+        status: true,
+        allocations: { select: { amount: true, purchase: { select: { purchaseNumber: true } }, openingBalance: { select: { balanceNumber: true } } } },
+      },
     }),
+    getSupplierOpening(supplierId),
   ]);
   return {
     supplier,
@@ -740,10 +805,38 @@ export async function getSupplierAccount(supplierId: string) {
       method: p.method,
       reference: p.reference,
       status: p.status,
-      items: p.allocations.map((a) => `${a.purchase.purchaseNumber} (${a.amount.toFixed(2)})`),
+      items: p.allocations.map((a) => `${a.purchase?.purchaseNumber ?? `${a.openingBalance?.balanceNumber} opening balance`} (${a.amount.toFixed(2)})`),
     })),
+    opening,
   };
 }
+
+/** A supplier's opening balance in force (T124) and any voided ones, newest first. */
+export async function getSupplierOpening(supplierId: string) {
+  await verifySession();
+  if (!UUID_RE.test(supplierId)) return { current: null, voided: [] };
+  const rows = await prisma.supplierOpeningBalance.findMany({
+    where: { supplierId },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { id: true, balanceNumber: true, balanceDate: true, amount: true, paidAmount: true, paymentStatus: true, notes: true, status: true, voidedAt: true, voidReason: true, voidedBy: { select: { name: true } } },
+  });
+  const view = (o: (typeof rows)[number]) => ({
+    id: o.id,
+    number: o.balanceNumber,
+    date: fromDbDate(o.balanceDate),
+    amount: o.amount.toFixed(2),
+    paid: o.paidAmount.toFixed(2),
+    outstanding: o.status === "POSTED" ? o.amount.minus(o.paidAmount).toFixed(2) : "0.00",
+    paymentStatus: o.paymentStatus,
+    note: o.notes,
+    status: o.status,
+    voided: o.voidedAt ? { at: o.voidedAt.toISOString(), by: o.voidedBy?.name ?? "", reason: o.voidReason ?? "" } : null,
+  });
+  const current = rows.find((o) => o.status === "POSTED");
+  return { current: current ? view(current) : null, voided: rows.filter((o) => o.status === "VOIDED").map(view) };
+}
+export type SupplierOpening = NonNullable<Awaited<ReturnType<typeof getSupplierOpening>>["current"]>;
 
 export async function chooseSuppliers(q: string) {
   const result = await listPayables({ q, status: "", sort: "outstanding", page: 1 });
@@ -791,7 +884,7 @@ export async function listSupplierPayments(params: PaymentListParams, take: numb
       notes: true,
       status: true,
       supplier: { select: { id: true, name: true } },
-      allocations: { select: { purchase: { select: { purchaseNumber: true } } } },
+      allocations: { select: { purchase: { select: { purchaseNumber: true } }, openingBalance: { select: { balanceNumber: true } } } },
     },
   });
   return {
@@ -806,7 +899,7 @@ export async function listSupplierPayments(params: PaymentListParams, take: numb
       notes: p.notes,
       status: p.status,
       supplier: p.supplier,
-      items: p.allocations.map((a) => a.purchase.purchaseNumber),
+      items: p.allocations.map((a) => a.purchase?.purchaseNumber ?? a.openingBalance?.balanceNumber ?? ""),
     })),
     total,
     pageCount,
@@ -835,7 +928,13 @@ export async function getSupplierPayment(id: string) {
       createdBy: { select: { name: true } },
       voidedBy: { select: { name: true } },
       supplier: { select: { id: true, name: true, contactPerson: true, phone: true, address: true } },
-      allocations: { select: { amount: true, purchase: { select: { id: true, purchaseNumber: true, purchaseDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, supplierInvoiceRef: true } } } },
+      allocations: {
+        select: {
+          amount: true,
+          purchase: { select: { id: true, purchaseNumber: true, purchaseDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, supplierInvoiceRef: true } },
+          openingBalance: { select: { id: true, balanceNumber: true, balanceDate: true, amount: true, paidAmount: true, status: true } },
+        },
+      },
     },
   });
   if (!p) return null;
@@ -853,15 +952,29 @@ export async function getSupplierPayment(id: string) {
     status: p.status,
     voided: p.voidedAt ? { at: p.voidedAt.toISOString(), by: p.voidedBy?.name ?? "", reason: p.voidReason ?? "" } : null,
     supplier: p.supplier,
-    items: p.allocations.map((a) => ({
-      id: a.purchase.id,
-      number: a.purchase.purchaseNumber,
-      supplierRef: a.purchase.supplierInvoiceRef,
-      date: fromDbDate(a.purchase.purchaseDate),
-      total: a.purchase.totalAmount.toFixed(2),
-      applied: a.amount.toFixed(2),
-      outstanding: a.purchase.totalAmount.minus(a.purchase.paidAmount).minus(a.purchase.adjustedAmount).toFixed(2),
-    })),
+    items: p.allocations.map((a) =>
+      a.purchase
+        ? {
+            kind: "purchase" as const,
+            id: a.purchase.id,
+            number: a.purchase.purchaseNumber,
+            supplierRef: a.purchase.supplierInvoiceRef,
+            date: fromDbDate(a.purchase.purchaseDate),
+            total: a.purchase.totalAmount.toFixed(2),
+            applied: a.amount.toFixed(2),
+            outstanding: a.purchase.totalAmount.minus(a.purchase.paidAmount).minus(a.purchase.adjustedAmount).toFixed(2),
+          }
+        : {
+            kind: "opening" as const,
+            id: a.openingBalance!.id,
+            number: a.openingBalance!.balanceNumber,
+            supplierRef: null,
+            date: fromDbDate(a.openingBalance!.balanceDate),
+            total: a.openingBalance!.amount.toFixed(2),
+            applied: a.amount.toFixed(2),
+            outstanding: a.openingBalance!.status === "POSTED" ? a.openingBalance!.amount.minus(a.openingBalance!.paidAmount).toFixed(2) : "0.00",
+          },
+    ),
     business,
   };
 }

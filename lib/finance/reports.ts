@@ -54,6 +54,7 @@ async function adjustmentTotals(range: Range) {
     const cls = adjustmentClass(r.type, r.reversalOf?.type);
     if (cls === "DISCOUNT") t.discounts = t.discounts.plus(amount);
     else if (cls === "BAD_DEBT") t.badDebts = t.badDebts.plus(amount);
+    else if (cls === "OPENING") continue; // debt from before the ERP (T124): never profit, nor a correction
     else if (originalDirection === "INCREASE") t.correctionsUp = t.correctionsUp.plus(amount);
     else t.correctionsDown = t.correctionsDown.plus(amount);
   }
@@ -249,7 +250,7 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
       const sum = (k: "invoiced" | "paid" | "increases" | "reductions" | "outstanding") => shops.reduce((t, s) => t.plus(s[k]), ZERO);
       return {
         title: "Shop outstanding",
-        description: "Current balance of every shop: invoices − payments + balance increases − balance reductions (voided invoices and payments excluded).",
+        description: "Current balance of every shop: invoices − payments + balance increases (opening balances included) − balance reductions (voided invoices and payments excluded).",
         columns: [
           { key: "shop", label: "Shop" },
           { key: "invoiced", label: "Invoiced", align: "right" },
@@ -344,14 +345,16 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
       };
     }
     case "payables": {
-      const suppliers = [...(await supplierBalances()).values()].filter((s) => (p.supplier ? s.id === p.supplier : dec(s.purchased).greaterThan(0)));
+      const suppliers = [...(await supplierBalances()).values()].filter((s) => (p.supplier ? s.id === p.supplier : dec(s.purchased).greaterThan(0) || dec(s.opening).greaterThan(0)));
       suppliers.sort((a, b) => Number(b.outstanding) - Number(a.outstanding) || a.name.localeCompare(b.name));
-      const sum = (k: "purchased" | "paid" | "adjusted" | "outstanding") => suppliers.reduce((t, s) => t.plus(s[k]), ZERO);
+      const sum = (k: "opening" | "purchased" | "paid" | "adjusted" | "outstanding") => suppliers.reduce((t, s) => t.plus(s[k]), ZERO);
       return {
         title: "Supplier outstanding",
-        description: "What is owed to each supplier: ordered or received purchases − payments − supplier credits (damaged, rejected or short goods).",
+        description:
+          "What is owed to each supplier: opening balance (owed before the ERP) + ordered or received purchases − payments − supplier credits (damaged, rejected or short goods).",
         columns: [
           { key: "supplier", label: "Supplier" },
+          { key: "opening", label: "Opening balance", align: "right" },
           { key: "purchased", label: "Purchases", align: "right" },
           { key: "paid", label: "Paid", align: "right" },
           { key: "adjusted", label: "Credits", align: "right" },
@@ -361,6 +364,7 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
         ],
         rows: suppliers.map((s) => ({
           supplier: c(s.name, `/payments/suppliers/${s.id}`),
+          opening: mc(s.opening),
           purchased: mc(s.purchased),
           paid: mc(s.paid),
           adjusted: mc(s.adjusted),
@@ -368,8 +372,8 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
           open: c(String(s.openPurchases)),
           last: dc(s.lastPayment),
         })),
-        totals: { supplier: c("Total"), purchased: mc(sum("purchased")), paid: mc(sum("paid")), adjusted: mc(sum("adjusted")), outstanding: mc(sum("outstanding"), "strong") },
-        empty: "No supplier has purchases yet.",
+        totals: { supplier: c("Total"), opening: mc(sum("opening")), purchased: mc(sum("purchased")), paid: mc(sum("paid")), adjusted: mc(sum("adjusted")), outstanding: mc(sum("outstanding"), "strong") },
+        empty: "No supplier has purchases or an opening balance yet.",
       };
     }
     case "supplier-payments": {

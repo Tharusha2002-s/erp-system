@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Boxes, Package, PiggyBank, ShoppingCart, Store, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { Boxes, Package, PiggyBank, Scale, ShoppingCart, Store, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { Card } from "@/components/ui/card";
 import { getDashboardPeriod, getDashboardSummary } from "@/lib/dashboard/queries";
@@ -110,6 +110,15 @@ export async function KpiCards() {
       detail: `${plural(s.payables.suppliers, "supplier")} · ${plural(s.payables.purchases, "unpaid purchase")}`,
       icon: Wallet,
       href: "/payments",
+    },
+    {
+      id: "net-position",
+      label: "Net Position",
+      value: formatMoney(s.netPosition, currency),
+      detail: "Shops owe us − we owe suppliers (opening balances included)",
+      icon: Scale,
+      href: "/payments",
+      negative: Number(s.netPosition) < 0,
     },
   ];
 

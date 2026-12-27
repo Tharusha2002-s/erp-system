@@ -12,6 +12,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, toDbDate } from "@/lib/time";
+import { changeSupplierOpeningPaid, openingKey, parseSupplierItemKey, supplierOpeningItems } from "./opening";
 import { FinanceRuleError, cashEntry, changePurchasePaid, lockSupplier, reverseCashEntry, supplierItems } from "./posting";
 import type { FinanceFormState } from "./shop-actions";
 import { MANUAL_CASH_LABEL, type PayableItem, SUGGESTED_EXPENSE_CATEGORIES, reasonOf, validateCashEntry, validateExpense, validatePayment } from "./validation";
@@ -35,11 +36,12 @@ function revalidateFinance(extra: string[] = []) {
 // ------------------------------------------------------ supplier payments ---
 
 /**
- * Pays a supplier later (SRS 7.7), split across chosen purchases. In ONE
- * transaction with the supplier locked: validate each part against the
- * purchase's payable, number it (SP), save payment + allocations, update the
- * purchases' paid amount and status, and write one money-out cashbook entry.
- * Purchases and GRNs never create payments by themselves.
+ * Pays a supplier later (SRS 7.7), split across chosen purchases and the
+ * supplier's opening balance (T124). In ONE transaction with the supplier
+ * locked: validate each part against the item's payable, number it (SP),
+ * save payment + allocations, update the items' paid amount and status, and
+ * write one money-out cashbook entry. Purchases and GRNs never create
+ * payments by themselves.
  */
 export async function createSupplierPayment(_prev: FinanceFormState, formData: FormData): Promise<FinanceFormState> {
   const { user } = await verifySession();
@@ -63,9 +65,12 @@ export async function createSupplierPayment(_prev: FinanceFormState, formData: F
           const already = await tx.supplierPayment.findUnique({ where: { requestId }, select: { id: true } });
           if (already) return already.id;
         }
-        const items = await supplierItems(tx, supplierId);
+        const items = [
+          ...(await supplierItems(tx, supplierId)).map((i) => ({ ...i, key: i.id })),
+          ...(await supplierOpeningItems(tx, supplierId)).map((i) => ({ ...i, key: openingKey(i.id) })),
+        ];
         const open = new Map<string, PayableItem>(
-          items.filter((i) => D(i.outstanding).greaterThan(0)).map((i) => [i.id, { key: i.id, number: i.number, day: i.day, outstanding: i.outstanding }]),
+          items.filter((i) => D(i.outstanding).greaterThan(0)).map((i) => [i.key, { key: i.key, number: i.number, day: i.day, outstanding: i.outstanding }]),
         );
         // A supplier can be paid even if it's inactive now: the debt is real.
         const parsed = validatePayment(formData, { today, partyField: "supplierId", party: supplier ? { isActive: true } : null, items: open, itemNoun: "purchase" });
@@ -77,8 +82,14 @@ export async function createSupplierPayment(_prev: FinanceFormState, formData: F
           select: { id: true },
         });
         for (const a of p.allocations) {
-          await tx.supplierPaymentAllocation.create({ data: { supplierPaymentId: payment.id, purchaseId: a.key, amount: a.amount } });
-          await changePurchasePaid(tx, a.key, D(a.amount));
+          const item = parseSupplierItemKey(a.key);
+          if (item.kind === "opening") {
+            await tx.supplierPaymentAllocation.create({ data: { supplierPaymentId: payment.id, openingBalanceId: item.id, amount: a.amount } });
+            await changeSupplierOpeningPaid(tx, item.id, D(a.amount));
+          } else {
+            await tx.supplierPaymentAllocation.create({ data: { supplierPaymentId: payment.id, purchaseId: item.id, amount: a.amount } });
+            await changePurchasePaid(tx, item.id, D(a.amount));
+          }
         }
         await cashEntry(tx, {
           day: p.date,
@@ -96,7 +107,7 @@ export async function createSupplierPayment(_prev: FinanceFormState, formData: F
             action: "payment.supplier.create",
             entityType: "supplier_payment",
             entityId: payment.id,
-            after: { paymentNumber, supplier: supplier!.name, amount: p.amount, method: p.method, date: p.date, allocations: p.allocations.map((a) => ({ purchase: open.get(a.key)!.number, amount: a.amount })) },
+            after: { paymentNumber, supplier: supplier!.name, amount: p.amount, method: p.method, date: p.date, allocations: p.allocations.map((a) => ({ item: open.get(a.key)!.number, amount: a.amount })) },
             ...meta,
           },
           tx,
@@ -126,6 +137,7 @@ export async function voidSupplierPayment(id: string, reasonInput: string): Prom
   if (!reason) return { ok: false, error: "Enter a reason (3 to 500 characters)." };
   let supplierId: string;
   let number: string;
+  let paidOpening = false;
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -138,13 +150,17 @@ export async function voidSupplierPayment(id: string, reasonInput: string): Prom
         await lockSupplier(tx, head.supplierId);
         const payment = await tx.supplierPayment.findUniqueOrThrow({
           where: { id },
-          select: { paymentNumber: true, status: true, allocations: { select: { purchaseId: true, amount: true } }, cashbookEntry: { select: { id: true } } },
+          select: { paymentNumber: true, status: true, allocations: { select: { purchaseId: true, openingBalanceId: true, amount: true } }, cashbookEntry: { select: { id: true } } },
         });
         if (payment.status === "VOIDED") throw new FinanceRuleError("This payment has already been voided.");
-        for (const a of payment.allocations) await changePurchasePaid(tx, a.purchaseId, a.amount.negated());
+        for (const a of payment.allocations) {
+          if (a.openingBalanceId) await changeSupplierOpeningPaid(tx, a.openingBalanceId, a.amount.negated());
+          else await changePurchasePaid(tx, a.purchaseId!, a.amount.negated());
+        }
         await tx.supplierPayment.update({ where: { id }, data: { status: "VOIDED", voidedAt: new Date(), voidedById: user.id, voidReason: reason } });
         if (payment.cashbookEntry) await reverseCashEntry(tx, payment.cashbookEntry.id, { day: today, description: `Reversal of ${payment.paymentNumber}: ${reason}`, userId: user.id });
         await writeAuditLog({ actorId: user.id, action: "payment.supplier.void", entityType: "supplier_payment", entityId: id, reason, after: { status: "VOIDED" }, ...meta }, tx);
+        paidOpening = payment.allocations.some((a) => a.openingBalanceId);
         return payment.paymentNumber;
       },
       { timeout: 30_000 },
@@ -155,7 +171,7 @@ export async function voidSupplierPayment(id: string, reasonInput: string): Prom
     return { ok: false, error: GENERIC_ERROR };
   }
   revalidateFinance(["/purchases", `/suppliers/${supplierId}`, "/suppliers"]);
-  return { ok: true, message: `${number} voided. The purchases it paid are payable again.` };
+  return { ok: true, message: `${number} voided. ${paidOpening ? "What it paid is" : "The purchases it paid are"} payable again.` };
 }
 
 // ---------------------------------------------------------------- expenses ---

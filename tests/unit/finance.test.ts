@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type OpenItem, adjustmentClass, allocateOldestFirst, balanceBefore, buildStatement, paymentStatusOf, profitAndLoss, sortItems } from "../../lib/finance/rules";
-import { type PayableItem, validateCashEntry, validateExpense, validatePayment, validateShopAdjustment } from "../../lib/finance/validation";
+import { type PayableItem, validateCashEntry, validateExpense, validateOpeningBalance, validatePayment, validateShopAdjustment } from "../../lib/finance/validation";
 import { parseFixed } from "../../lib/fixed-decimal";
 
 const REQUEST = "0190a000-0000-7000-8000-00000000f001";
@@ -118,6 +118,10 @@ describe("profit and loss", () => {
     assert.equal(adjustmentClass("OTHER"), "CORRECTION");
     assert.equal(adjustmentClass("REVERSAL", "DISCOUNT"), "DISCOUNT");
   });
+  it("an opening balance (T124) is never profit, nor a correction; nor is its reversal", () => {
+    assert.equal(adjustmentClass("OPENING_BALANCE"), "OPENING");
+    assert.equal(adjustmentClass("REVERSAL", "OPENING_BALANCE"), "OPENING");
+  });
 });
 
 describe("payment validation", () => {
@@ -215,5 +219,47 @@ describe("expense and cashbook validation", () => {
   it("manual cashbook entries are opening balance, owner contribution or drawing only", () => {
     assert.ok(validateCashEntry(form({ requestId: REQUEST, type: "OPENING_BALANCE", date: TODAY, amount: "50000", method: "CASH", description: "Cash in hand" }), { today: TODAY }).ok);
     assert.ok(!validateCashEntry(form({ requestId: REQUEST, type: "CUSTOMER_PAYMENT", date: TODAY, amount: "1", method: "CASH", description: "Sneaky" }), { today: TODAY }).ok);
+  });
+});
+
+describe("opening balance validation (T124)", () => {
+  const ok = (fields: Record<string, string>, required = false) => {
+    const r = validateOpeningBalance(form({ requestId: REQUEST, ...fields }), { required });
+    assert.ok(r.ok, JSON.stringify(!r.ok && r.errors));
+    return r.value;
+  };
+  const errors = (fields: Record<string, string>, required = false) => {
+    const r = validateOpeningBalance(form({ requestId: REQUEST, ...fields }), { required });
+    assert.ok(!r.ok);
+    return r.errors;
+  };
+  it("is optional on the create forms: empty or zero means no opening balance", () => {
+    assert.equal(ok({}).amount, null);
+    assert.equal(ok({ openingBalance: "" }).amount, null);
+    assert.equal(ok({ openingBalance: "0" }).amount, null);
+    assert.equal(ok({ openingBalance: "0.00" }).amount, null);
+  });
+  it("keeps the exact amount to the cent; thousands separators are accepted", () => {
+    assert.deepEqual(ok({ openingBalance: "25000", openingNote: "  Old credit book  " }), { amount: "25000.00", note: "Old credit book", requestId: REQUEST });
+    assert.equal(ok({ openingBalance: "40,000.50" }).amount, "40000.50");
+    assert.equal(ok({ openingBalance: "0.01" }).amount, "0.01");
+  });
+  it("refuses negatives, letters, more than 2 decimals and huge amounts", () => {
+    assert.ok(errors({ openingBalance: "-100" }).openingBalance);
+    assert.ok(errors({ openingBalance: "abc" }).openingBalance);
+    assert.ok(errors({ openingBalance: "10.555" }).openingBalance);
+    assert.ok(errors({ openingBalance: "1e5" }).openingBalance);
+    assert.ok(errors({ openingBalance: "9999999999999" }).openingBalance);
+  });
+  it("is required (> 0) when added later on the shop or supplier page", () => {
+    assert.ok(errors({ openingBalance: "" }, true).openingBalance);
+    assert.ok(errors({ openingBalance: "0" }, true).openingBalance);
+    assert.equal(ok({ openingBalance: "1500" }, true).amount, "1500.00");
+  });
+  it("needs the form's request id only when there is an amount to save", () => {
+    assert.ok(validateOpeningBalance(form({}), { required: false }).ok);
+    const r = validateOpeningBalance(form({ openingBalance: "100" }), { required: false });
+    assert.ok(!r.ok && r.errors.form);
+    assert.ok(errors({ openingBalance: "100", openingNote: "x".repeat(501) }).openingNote);
   });
 });

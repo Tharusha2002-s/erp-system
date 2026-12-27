@@ -51,8 +51,9 @@ async function Account({ params }: { params: PageProps<"/payments/suppliers/[id]
       />
       <Card>
         <CardContent>
-          <dl className="grid gap-4 text-sm sm:grid-cols-4" data-testid="supplier-summary">
+          <dl className="grid gap-4 text-sm sm:grid-cols-5" data-testid="supplier-summary">
             {[
+              ["Opening balance", balance.opening],
               ["Purchases", balance.purchased],
               ["Paid", balance.paid],
               ["Supplier credits", balance.adjusted],
@@ -84,11 +85,27 @@ async function Account({ params }: { params: PageProps<"/payments/suppliers/[id]
             <CardTitle>
               <h3>Purchases</h3>
             </CardTitle>
-            <CardDescription>Ordered or received purchases, oldest first</CardDescription>
+            <CardDescription>Ordered or received purchases, oldest first{account.opening.current ? ", after the opening balance" : ""}</CardDescription>
           </CardHeader>
           <CardContent>
+            {account.opening.current && (
+              <div className="flex items-center justify-between gap-3 border-b pb-2 text-sm" data-testid="supplier-opening-item">
+                <span className="flex flex-col">
+                  <span className="font-medium">
+                    {account.opening.current.number} · Opening balance
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    Owed before the ERP · {formatCalendarDate(account.opening.current.date)} · total <Money value={account.opening.current.amount} currency={currency} />
+                  </span>
+                </span>
+                <span className="flex flex-col items-end gap-1">
+                  <Money value={account.opening.current.outstanding} currency={currency} className="font-medium" testId="supplier-opening-outstanding" />
+                  <PaymentStatusBadge status={account.opening.current.paymentStatus} />
+                </span>
+              </div>
+            )}
             {account.purchases.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No purchases yet.</p>
+              <p className="pt-2 text-sm text-muted-foreground">No purchases yet.</p>
             ) : (
               <ul className="divide-y" data-testid="supplier-purchases-pay">
                 {account.purchases.map((p) => (

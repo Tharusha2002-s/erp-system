@@ -27,11 +27,18 @@ export const ADJUSTMENT_TYPE_LABEL: Record<ShopAdjustmentType, string> = {
   CORRECTION: "Balance correction",
   OTHER: "Other approved adjustment",
   REVERSAL: "Reversal",
+  OPENING_BALANCE: "Opening balance",
 };
+
+/** Shown wherever an opening balance (T124) is listed: what it is, in plain words. */
+export const OPENING_BALANCE_TEXT = "Owed before the ERP was used. Not a sale or purchase: no profit, stock or cash.";
 
 export const DIRECTION_LABEL: Record<BalanceDirection, string> = { INCREASE: "Increase", REDUCTION: "Reduction" };
 
-/** Which types the owner may choose for each direction (reversals are created by "Reverse"). */
+/**
+ * Which types the owner may choose for each direction (reversals are created
+ * by "Reverse"; an opening balance is entered with the shop, or on its page).
+ */
 export const ADJUSTMENT_TYPES: Record<BalanceDirection, Exclude<ShopAdjustmentType, "REVERSAL">[]> = {
   REDUCTION: ["DISCOUNT", "BAD_DEBT_WRITE_OFF", "CORRECTION", "OTHER"],
   INCREASE: ["CORRECTION", "OTHER"],
@@ -41,12 +48,15 @@ export const ADJUSTMENT_TYPES: Record<BalanceDirection, Exclude<ShopAdjustmentTy
  * How an adjustment counts in profit (decision T65): discounts reduce net
  * sales, write-offs are a bad-debt loss, corrections and other adjustments
  * fix balances and are kept out of profit. A reversal takes its original's class.
+ * An opening balance (T124) is debt from before the ERP: never profit, and not
+ * a correction either.
  */
-export type AdjustmentClass = "DISCOUNT" | "BAD_DEBT" | "CORRECTION";
+export type AdjustmentClass = "DISCOUNT" | "BAD_DEBT" | "CORRECTION" | "OPENING";
 export function adjustmentClass(type: ShopAdjustmentType, originalType?: ShopAdjustmentType | null): AdjustmentClass {
   const t = type === "REVERSAL" ? (originalType ?? "OTHER") : type;
   if (t === "DISCOUNT") return "DISCOUNT";
   if (t === "BAD_DEBT_WRITE_OFF") return "BAD_DEBT";
+  if (t === "OPENING_BALANCE") return "OPENING";
   return "CORRECTION";
 }
 
@@ -69,6 +79,8 @@ export type OpenItem = {
   createdAt: string; // ISO, tie-break
   amount: string; // 2 dp
   outstanding: string; // 2 dp, > 0
+  /** A balance increase that is the shop's opening balance (T124). */
+  opening?: boolean;
 };
 
 type ItemOrder = Pick<OpenItem, "day" | "createdAt" | "number">;

@@ -66,7 +66,7 @@ async function Collect({ searchParams }: { searchParams: PageProps<"/payments/co
               items={data.items.map((i) => ({
                 key: `${i.kind}:${i.id}`,
                 number: i.number,
-                label: i.kind === "invoice" ? "Invoice" : "Balance increase",
+                label: i.kind === "invoice" ? "Invoice" : i.opening ? "Opening balance" : "Balance increase",
                 day: i.day,
                 amount: i.amount,
                 outstanding: i.outstanding,

@@ -71,6 +71,8 @@ erDiagram
     suppliers ||--o{ supplier_payments : "paid by us"
     supplier_payments ||--|{ supplier_payment_allocations : "split over"
     purchases ||--o{ supplier_payment_allocations : "settled by"
+    suppliers ||--o{ supplier_opening_balances : "owed before the ERP"
+    supplier_opening_balances ||--o{ supplier_payment_allocations : "settled by"
     purchases ||--o{ purchase_adjustments : "reduced by"
     goods_received_notes |o--o{ purchase_adjustments : "shortage from"
 
@@ -133,7 +135,7 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 
 ### 3.5 Receivables (shops) and payables (suppliers)
 
-**Stage 9 additions:** `shop_balance_adjustments` (manual increase / reduction of a shop balance: SBA number, type, direction, amount, balance before/after, reason, reversal link; an increase is a receivable item with paid/adjusted caches) and `shop_adjustment_allocations` (how a reduction was applied to invoices or increases, append-only). `customer_payment_allocations` can now target an invoice **or** a balance increase (exactly one). `invoice_adjustments` is superseded and not written.
+**Stage 9 additions:** `shop_balance_adjustments` (manual increase / reduction of a shop balance: SBA number, type, direction, amount, balance before/after, reason, reversal link; an increase is a receivable item with paid/adjusted caches; type `OPENING_BALANCE` (T124) is what the shop owed before the ERP, an increase, at most one in force) and `shop_adjustment_allocations` (how a reduction was applied to invoices or increases, append-only). `customer_payment_allocations` can now target an invoice **or** a balance increase (exactly one). `invoice_adjustments` is superseded and not written.
 
 | Table | Purpose |
 |---|---|
@@ -141,7 +143,8 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 | `customer_payment_allocations` | Splits one payment over one or more invoices (`payment_id`, `delivery_id`) unique |
 | `invoice_adjustments` | The SRS's "approved adjustments": discount, bad-debt write-off, return credit |
 | `supplier_payments` | Money paid to a supplier (at purchase or later) |
-| `supplier_payment_allocations` | Splits one supplier payment over one or more purchases |
+| `supplier_payment_allocations` | Splits one supplier payment over one or more purchases or the supplier's opening balance (`purchase_id` or `opening_balance_id`, exactly one; T124) |
+| `supplier_opening_balances` | What was owed to a supplier before the ERP (T124): SOB number, amount, paid cache and status, note, POSTED / VOIDED with reason; at most one posted per supplier; a payable item, never a purchase, stock or cash |
 | `purchase_adjustments` | Reduces a payable without cash: GRN shortage/rejection, supplier discount, return, and **PAID_BEFORE_SYSTEM** ("Already paid", T122: the whole purchase was paid outside the ERP before it was recorded; shown as paid, never as a supplier credit) |
 
 ### 3.6 Expenses, cashbook and audit
@@ -167,6 +170,7 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 | Shop profit total = qty × (retail − distributor) | `delivery_lines.shop_potential_profit` | CHECK |
 | Invoice outstanding = total − valid payments − approved adjustments | `total_amount − paid_amount − adjusted_amount` | CHECK: `paid + adjusted ≤ total`; `payment_status` must match the amounts |
 | Supplier payable = purchase − payments allocated | `total_amount − paid_amount − adjusted_amount` | same CHECKs as invoices |
+| Opening balance still owed (T124) | shop: the `OPENING_BALANCE` increase's `amount − paid_amount − adjusted_amount`; supplier: posted `supplier_opening_balances.amount − paid_amount`; both added to the shop / supplier outstanding | CHECKs (`paid ≤ amount`, status matches); integrity R3, R6, P5, P6 |
 | Available stock = Σ remaining in active batches | `SUM(remaining_quantity) WHERE status = 'ACTIVE'` | `remaining_quantity ≥ 0` CHECK |
 | Inventory value = remaining × batch buying price | `SUM(remaining_quantity × unit_cost)` | derived |
 | Header totals = Σ lines | Computed on the server inside the posting transaction | application + reconciliation report (cross-row rules can't be CHECKs) |
