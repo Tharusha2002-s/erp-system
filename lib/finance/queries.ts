@@ -1088,13 +1088,16 @@ export async function listCashbook(params: CashbookParams, take: number | null =
       balance: balances.get(e.id)!,
     };
   });
+  // Money in / out count active entries only: a voided payment or expense and its reversal are listed
+  // (marked) but are neither money in nor money out. Opening and closing balances use every entry (same net).
+  const active = Prisma.sql`entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM ${E} r WHERE r.reversal_of_id = e.id)`;
   const sums = await prisma.$queryRaw<{ money_in: unknown; money_out: unknown; opening: unknown; closing: unknown; has_opening: boolean }[]>`
-    SELECT COALESCE(SUM(amount) FILTER (WHERE direction = 'IN' AND ${where}), 0) AS money_in,
-           COALESCE(SUM(amount) FILTER (WHERE direction = 'OUT' AND ${where}), 0) AS money_out,
+    SELECT COALESCE(SUM(amount) FILTER (WHERE direction = 'IN' AND ${active} AND ${where}), 0) AS money_in,
+           COALESCE(SUM(amount) FILTER (WHERE direction = 'OUT' AND ${active} AND ${where}), 0) AS money_out,
            COALESCE(SUM(CASE WHEN direction = 'IN' THEN amount ELSE -amount END) FILTER (WHERE ${params.from ? Prisma.sql`entry_date < ${params.from}::date` : Prisma.sql`FALSE`}), 0) AS opening,
            COALESCE(SUM(CASE WHEN direction = 'IN' THEN amount ELSE -amount END) FILTER (WHERE ${params.to ? Prisma.sql`entry_date <= ${params.to}::date` : Prisma.sql`TRUE`}), 0) AS closing,
            bool_or(entry_type = 'OPENING_BALANCE') AS has_opening
-    FROM ${E}`;
+    FROM ${E} e`;
   const total = page[0]?.total_count ?? 0;
   return {
     rows,

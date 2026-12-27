@@ -32,12 +32,12 @@ async function row<T extends Record<string, unknown>>(sql: string, params: unkno
 /** Everything money: cash in / out / balance, cashbook rows, supplier payments. */
 const money = () =>
   row<{ cash_in: string; cash_out: string; cash: string; cashbook_rows: number; supplier_payments: number }>(
-    `SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'IN'), 0)::text AS cash_in,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT'), 0)::text AS cash_out,
+    `SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'IN' AND entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)), 0)::text AS cash_in,
+            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT' AND entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)), 0)::text AS cash_out,
             COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::text AS cash,
             count(*)::int AS cashbook_rows,
             (SELECT count(*)::int FROM supplier_payments) AS supplier_payments
-     FROM cashbook_entries`,
+     FROM cashbook_entries e`,
   );
 /** The supplier's payable (what we owe) and the value of the stock in its batches. */
 const supplier = () =>

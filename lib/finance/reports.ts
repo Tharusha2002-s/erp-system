@@ -92,7 +92,9 @@ export async function getFinanceOverview(range: Range) {
       prisma.expenseCategory.findMany({ select: { id: true, name: true } }),
       salesTotals(range),
       prisma.purchase.aggregate({ where: { status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] }, purchaseDate: inRange }, _sum: { totalAmount: true }, _count: true }),
-      prisma.cashbookEntry.groupBy({ by: ["direction"], where: { entryDate: inRange }, _sum: { amount: true } }),
+      // Active entries only: a voided payment (or expense) and its reversal are neither money in nor money out,
+      // as on the Cashbook report. Net cash is the same either way.
+      prisma.cashbookEntry.groupBy({ by: ["direction"], where: { entryDate: inRange, entryType: { not: "REVERSAL" }, reversedBy: { is: null } }, _sum: { amount: true } }),
     ]);
   const receivable = [...shops.values()].reduce((sum, s) => sum.plus(s.outstanding), ZERO);
   const payable = [...suppliers.values()].reduce((sum, s) => sum.plus(s.outstanding), ZERO);

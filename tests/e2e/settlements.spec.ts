@@ -492,8 +492,9 @@ test.describe("expenses and cashbook", () => {
     await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
 
     const sql = await row<Record<string, string>>(
-      `SELECT (SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'IN'), 0)::text FROM cashbook_entries) AS money_in,
-              (SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'OUT'), 0)::text FROM cashbook_entries) AS money_out,
+      // Money in / out are active entries: a voided payment or expense and its reversal count as neither.
+      `SELECT (SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'IN'), 0)::text FROM cashbook_entries e WHERE entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)) AS money_in,
+              (SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'OUT'), 0)::text FROM cashbook_entries e WHERE entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)) AS money_out,
               (SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::text FROM cashbook_entries) AS balance,
               (SELECT count(*)::text FROM (SELECT customer_payment_id FROM cashbook_entries WHERE customer_payment_id IS NOT NULL GROUP BY 1 HAVING count(*) > 1) x) AS duplicates,
               ((SELECT count(*) FROM customer_payments) - (SELECT count(*) FROM cashbook_entries WHERE customer_payment_id IS NOT NULL))::text AS unbooked`,
