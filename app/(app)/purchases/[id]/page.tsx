@@ -13,7 +13,7 @@ import { getBusinessContext } from "@/lib/business-context";
 import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { isUuid } from "@/lib/master-data/validation";
 import { getPurchase } from "@/lib/purchases/queries";
-import { canCancel, canEditDetails, canEditLines, canPlaceOrder, canReceive } from "@/lib/purchases/rules";
+import { canCancel, canEditDetails, canEditLines, canMarkAlreadyPaid, canPlaceOrder, canReceive, canUndoAlreadyPaid } from "@/lib/purchases/rules";
 
 export const metadata: Metadata = { title: "Purchase" };
 
@@ -68,6 +68,10 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
             placeOrder={canPlaceOrder(purchase.facts)}
             cancel={canCancel(purchase.facts)}
             receive={canReceive(purchase.facts)}
+            markAlreadyPaid={canMarkAlreadyPaid({ status: purchase.status, outstanding: purchase.outstanding })}
+            undoAlreadyPaid={canUndoAlreadyPaid({ status: purchase.status, paidBefore: purchase.paidBefore })}
+            outstanding={purchase.outstanding}
+            paidBefore={purchase.paidBefore}
           />
         }
       />
