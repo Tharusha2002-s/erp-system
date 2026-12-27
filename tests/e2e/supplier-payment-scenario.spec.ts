@@ -1,0 +1,208 @@
+import type { Page } from "@playwright/test";
+import { formatMoney } from "../../lib/format";
+import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
+import { queryOne, withTestDb } from "./fixtures/db";
+import { expect, login, test } from "./helpers";
+
+/**
+ * The owner's test cases A-F for purchase payment options (T122), end to end:
+ * opening cash Rs. 500,000; A already paid 180,000; B pay now 100,000;
+ * C partially paid 40,000 of 100,000; D credit 50,000; E a cash sale of
+ * 150,000; F another already paid 50,000. Every purchase is received with the
+ * normal GRN. Cash, Money In / Out, the supplier's outstanding, stock value,
+ * COGS and gross profit are checked after each step.
+ *
+ * Other specs' records share the database, so cash and Money In / Out are
+ * measured from this spec's start: "cash" below = the cashbook balance minus
+ * what it was before the Rs. 500,000 opening entry.
+ */
+
+const v = <T extends { filter(o: { visible: boolean }): T }>(locator: T) => locator.filter({ visible: true });
+const toast = (page: Page, text: string | RegExp) => page.locator("[data-sonner-toast]").filter({ hasText: text });
+const rs = (value: string | number) => formatMoney(String(value));
+const ids: Record<string, string> = {};
+let base = { cash: 0, in: 0, out: 0 };
+
+async function row<T extends Record<string, unknown>>(sql: string, params: unknown[] = []) {
+  return (await queryOne<T>(sql, params))!;
+}
+const cashbook = () =>
+  row<{ cash: string; money_in: string; money_out: string }>(
+    `SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::text AS cash,
+            COALESCE(sum(amount) FILTER (WHERE direction = 'IN'), 0)::text AS money_in,
+            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT'), 0)::text AS money_out
+     FROM cashbook_entries`,
+  );
+/** Cash, Money In and Money Out since this spec started (whole rupees are exact in a JS number here). */
+const scenario = async () => {
+  const c = await cashbook();
+  return { cash: Number(c.cash) - base.cash, moneyIn: Number(c.money_in) - base.in, moneyOut: Number(c.money_out) - base.out };
+};
+const supplier = () =>
+  row<{ owed: string; stock_value: string; payments: number }>(
+    `SELECT (SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0) FROM purchases WHERE supplier_id = $1 AND status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'))::numeric(14,2)::text AS owed,
+            (SELECT COALESCE(sum(round(remaining_quantity * unit_cost, 2)), 0) FROM stock_batches WHERE supplier_id = $1 AND status = 'ACTIVE')::numeric(14,2)::text AS stock_value,
+            (SELECT count(*)::int FROM supplier_payments WHERE supplier_id = $1 AND status = 'POSTED') AS payments`,
+    [ids.supplier],
+  );
+const purchaseRow = (id: string) =>
+  row<{ payment: string; paid: string; adjusted: string; grns: number }>(
+    `SELECT p.payment_status::text AS payment, p.paid_amount::text AS paid, p.adjusted_amount::text AS adjusted,
+            (SELECT count(*)::int FROM goods_received_notes g WHERE g.purchase_id = p.id AND g.status = 'CONFIRMED') AS grns
+     FROM purchases p WHERE p.id = $1`,
+    [id],
+  );
+
+/** A purchase through the normal form with the chosen payment option, then received in full with the normal GRN. */
+async function buyAndReceive(page: Page, product: string, quantity: string, cost: string, option: RegExp, partialAmount?: string) {
+  await page.goto("/purchases/new");
+  await v(page.getByRole("combobox", { name: "Supplier", exact: true })).selectOption({ label: "Scenario Traders" });
+  await v(page.getByRole("combobox", { name: "Search products to add" })).fill(product);
+  await v(page.getByRole("option", { name: new RegExp(`^${product}`) })).click();
+  const line = v(page.getByTestId("purchase-line")).filter({ hasText: new RegExp(`\\d+\\. ${product}`) });
+  await line.getByLabel(/^Quantity/).fill(quantity);
+  await line.getByLabel("Buying price / unit").fill(cost);
+  await v(page.getByRole("radio", { name: option })).check();
+  if (partialAmount) await v(page.getByLabel("Amount paid now")).fill(partialAmount);
+  await page.getByRole("button", { name: "Place order" }).click();
+  await expect(toast(page, "Order placed.")).toBeVisible();
+  const id = page.url().match(/purchases\/([0-9a-f-]{36})/)![1];
+
+  await page.goto(`/grn/new?purchase=${id}`);
+  await v(page.getByTestId("grn-line")).filter({ hasText: new RegExp(`\\d+\\. ${product}`) }).getByLabel("Received now").fill(quantity);
+  await page.getByRole("button", { name: "Confirm GRN" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm GRN" }).click();
+  await expect(toast(page, "GRN confirmed.")).toBeVisible();
+  return id;
+}
+
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+
+test.beforeAll(async () => {
+  await withTestDb(async (client) => {
+    const one = async (sql: string, params: unknown[] = []) => (await client.query<{ id: string }>(sql, params)).rows[0].id;
+    const kg = await one("SELECT id FROM units WHERE symbol = 'kg'");
+    ids.supplier = await one("INSERT INTO suppliers (id, name, updated_at) VALUES (gen_random_uuid(), 'Scenario Traders', now()) RETURNING id");
+    ids.rice = await one("INSERT INTO products (id, product_name_en, sku, unit_id, updated_at) VALUES (gen_random_uuid(), 'Scenario Rice', 'SCN-RICE', $1, now()) RETURNING id", [kg]);
+    ids.sugar = await one("INSERT INTO products (id, product_name_en, sku, unit_id, updated_at) VALUES (gen_random_uuid(), 'Scenario Sugar', 'SCN-SUGAR', $1, now()) RETURNING id", [kg]);
+    await one("INSERT INTO shops (id, name, city, updated_at) VALUES (gen_random_uuid(), 'Scenario Shop', 'Kurunegala', now()) RETURNING id");
+  });
+});
+
+test.describe("purchase payment options: the owner's test cases A-F", () => {
+  test("starting cash Rs. 500,000; A: already paid Rs. 180,000 - stock in, fully paid, nothing owed, cash unchanged", async ({ page }) => {
+    await login(page);
+    const start = await cashbook();
+    base = { cash: Number(start.cash), in: Number(start.money_in), out: Number(start.money_out) };
+    await page.goto("/payments/cashbook/new");
+    await v(page.getByLabel("Kind of entry")).selectOption({ label: "Opening balance" });
+    await v(page.getByLabel("Amount")).fill("500000");
+    await v(page.getByLabel("Description")).fill("Starting cash (scenario A-F)");
+    await v(page.getByRole("button", { name: "Save entry" })).click();
+    await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
+    // The opening balance is cash in hand, not Money In from trading: measure from here.
+    const opened = await cashbook();
+    base = { cash: Number(opened.cash) - 500000, in: Number(opened.money_in), out: Number(opened.money_out) };
+    expect(await scenario()).toEqual({ cash: 500000, moneyIn: 0, moneyOut: 0 });
+
+    ids.a = await buyAndReceive(page, "Scenario Rice", "900", "200", /^Already paid \(Paid before ERP\)/);
+    expect(await purchaseRow(ids.a)).toEqual({ payment: "PAID", paid: "0.00", adjusted: "180000.00", grns: 1 });
+    expect(await supplier()).toEqual({ owed: "0.00", stock_value: "180000.00", payments: 0 });
+    expect(await scenario()).toEqual({ cash: 500000, moneyIn: 0, moneyOut: 0 });
+  });
+
+  test("B: pay now Rs. 100,000 - Money Out +100,000, cash Rs. 400,000", async ({ page }) => {
+    await login(page);
+    ids.b = await buyAndReceive(page, "Scenario Sugar", "500", "200", /^Pay now/);
+    expect(await purchaseRow(ids.b)).toEqual({ payment: "PAID", paid: "100000.00", adjusted: "0.00", grns: 1 });
+    expect(await supplier()).toEqual({ owed: "0.00", stock_value: "280000.00", payments: 1 });
+    expect(await scenario()).toEqual({ cash: 400000, moneyIn: 0, moneyOut: 100000 });
+  });
+
+  test("C: partially paid Rs. 40,000 of Rs. 100,000 - Money Out +40,000, cash Rs. 360,000, owed Rs. 60,000", async ({ page }) => {
+    await login(page);
+    ids.c = await buyAndReceive(page, "Scenario Rice", "500", "200", /^Partially paid/, "40000");
+    expect(await purchaseRow(ids.c)).toEqual({ payment: "PARTIALLY_PAID", paid: "40000.00", adjusted: "0.00", grns: 1 });
+    expect(await supplier()).toEqual({ owed: "60000.00", stock_value: "380000.00", payments: 2 });
+    expect(await scenario()).toEqual({ cash: 360000, moneyIn: 0, moneyOut: 140000 });
+  });
+
+  test("D: credit Rs. 50,000 - no Money Out, cash Rs. 360,000, owed +50,000", async ({ page }) => {
+    await login(page);
+    ids.d = await buyAndReceive(page, "Scenario Sugar", "250", "200", /^Credit \/ Unpaid/);
+    expect(await purchaseRow(ids.d)).toEqual({ payment: "UNPAID", paid: "0.00", adjusted: "0.00", grns: 1 });
+    expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "430000.00", payments: 2 });
+    expect(await scenario()).toEqual({ cash: 360000, moneyIn: 0, moneyOut: 140000 });
+  });
+
+  test("E: a cash sale of Rs. 150,000 from the already paid stock - Money In +150,000, cash Rs. 510,000, COGS and profit from its batch cost", async ({ page }) => {
+    await login(page);
+    const batch = await row<{ number: string }>("SELECT b.batch_number AS number FROM stock_batches b JOIN purchase_lines pl ON pl.id = b.purchase_line_id WHERE pl.purchase_id = $1", [ids.a]);
+    await page.goto("/deliveries/new");
+    await v(page.getByRole("combobox", { name: "Search shops" })).fill("Scenario Shop");
+    await v(page.getByRole("option", { name: /Scenario Shop/ })).first().click();
+    await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill("Scenario Rice");
+    await v(page.getByRole("option", { name: /Scenario Rice/ })).first().click();
+    const allocation = v(page.getByTestId("delivery-batch")).filter({ hasText: batch.number });
+    await allocation.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${batch.number}\\b`) }).check();
+    await allocation.getByLabel(/^Quantity/).fill("500");
+    await allocation.getByLabel("Your price / unit").fill("300");
+    await allocation.getByLabel("Shop retail price / unit").fill("340");
+    await v(page.getByLabel("Amount received now")).fill("150000");
+    await v(page.getByRole("button", { name: "Review delivery" })).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+    await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
+    ids.sale = page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
+
+    // 500 kg from the already paid batch (cost 200): COGS 100,000, gross profit 50,000; paid in full.
+    const sale = await row<Record<string, string>>(
+      "SELECT total_amount::text AS total, cogs_amount::text AS cogs, (total_amount - cogs_amount)::text AS profit, paid_amount::text AS paid, payment_status::text AS payment FROM deliveries WHERE id = $1",
+      [ids.sale],
+    );
+    expect(sale).toEqual({ total: "150000.00", cogs: "100000.00", profit: "50000.00", paid: "150000.00", payment: "PAID" });
+    await expect(v(page.getByTestId("detail-cogs"))).toHaveText(rs(100000));
+    await expect(v(page.getByTestId("detail-profit"))).toContainText(rs(50000));
+    expect(await remaining(batch.number)).toBe("400.000"); // 900 - 500
+    expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "330000.00", payments: 2 });
+    expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
+  });
+
+  test("F: another already paid Rs. 50,000 - stock in, cash Rs. 510,000, Money In / Out and the supplier's balance unchanged; every rule holds", async ({ page }) => {
+    await login(page);
+    ids.f = await buyAndReceive(page, "Scenario Rice", "250", "200", /^Already paid \(Paid before ERP\)/);
+    expect(await purchaseRow(ids.f)).toEqual({ payment: "PAID", paid: "0.00", adjusted: "50000.00", grns: 1 });
+    expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "380000.00", payments: 2 });
+    expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
+
+    // Purchase history tells the payment types apart.
+    await page.goto(`/purchases?supplier=${ids.supplier}&payment=already-paid`);
+    await expect(v(page.getByRole("row")).filter({ hasText: "Already paid (before ERP)" })).toHaveCount(2); // A and F
+    await page.goto(`/purchases?supplier=${ids.supplier}&payment=credit`);
+    await expect(v(page.getByRole("row")).filter({ hasText: "Unpaid" })).toHaveCount(1); // D
+    await page.goto(`/purchases?supplier=${ids.supplier}&payment=partial`);
+    await expect(v(page.getByRole("row")).filter({ hasText: "Partially paid" })).toHaveCount(1); // C
+    await page.goto(`/purchases?supplier=${ids.supplier}&payment=paid`);
+    await expect(v(page.getByRole("row")).filter({ hasText: /Paid/ })).toHaveCount(1); // B (paid now)
+
+    // Every integrity rule holds for this scenario's records.
+    const numbers = new Set(
+      (
+        await withTestDb(
+          async (c) =>
+            (
+              await c.query<{ n: string }>(
+                "SELECT purchase_number AS n FROM purchases WHERE supplier_id = $1 UNION ALL SELECT invoice_number FROM deliveries WHERE id = $2",
+                [ids.supplier, ids.sale],
+              )
+            ).rows,
+        )
+      ).map((r) => r.n),
+    );
+    const results = await withTestDb((client) => runIntegrityChecks((sql) => client.query(sql)));
+    expect(results).toHaveLength(INTEGRITY_CHECKS.length);
+    const broken = results.flatMap(({ check, violations }) => violations.filter((r) => Object.values(r).some((value) => numbers.has(String(value)))).map((r) => ({ id: check.id, r })));
+    expect(broken).toEqual([]);
+  });
+});
+
+const remaining = async (batch: string) => (await row<{ r: string }>("SELECT remaining_quantity::text AS r FROM stock_batches WHERE batch_number = $1", [batch])).r;

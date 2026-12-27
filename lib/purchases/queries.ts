@@ -21,12 +21,17 @@ export type PurchaseListParams = {
   q: string;
   supplier: string;
   status: PurchaseStatus | "";
+  /** How it was paid (committed purchases): credit, partial, paid (by payments) or already paid before the ERP (T122). */
+  payment: PurchasePaymentFilter;
   from: string;
   to: string;
   sort: PurchaseSort;
   dir: "asc" | "desc";
   page: number;
 };
+
+export const PURCHASE_PAYMENT_FILTERS = ["credit", "partial", "paid", "already-paid"] as const;
+export type PurchasePaymentFilter = (typeof PURCHASE_PAYMENT_FILTERS)[number] | "";
 
 export function parsePurchaseListParams(raw: RawSearchParams): PurchaseListParams {
   const status = first(raw, "status") as PurchaseStatus;
@@ -39,6 +44,7 @@ export function parsePurchaseListParams(raw: RawSearchParams): PurchaseListParam
     q: first(raw, "q").normalize("NFC").trim().slice(0, 100),
     supplier: UUID_RE.test(supplier) ? supplier : "",
     status: STATUSES.includes(status) ? status : "",
+    payment: (PURCHASE_PAYMENT_FILTERS as readonly string[]).includes(first(raw, "payment")) ? (first(raw, "payment") as PurchasePaymentFilter) : "",
     from: isCalendarDay(from) ? from : "",
     to: isCalendarDay(to) ? to : "",
     sort: SORTS.includes(sort) ? sort : "date",
@@ -58,6 +64,8 @@ export type PurchaseRow = {
   receivedQuantity: string;
   total: string;
   paymentStatus: PaymentStatus;
+  /** Settled (fully or the rest) as already paid before the ERP (T122). */
+  alreadyPaid: boolean;
   status: PurchaseStatus;
 };
 
@@ -75,6 +83,14 @@ export async function listPurchases(params: PurchaseListParams) {
   }
   if (params.supplier) and.push({ supplierId: params.supplier });
   if (params.status) and.push({ status: params.status });
+  if (params.payment) {
+    const paidBefore = { type: "PAID_BEFORE_SYSTEM" as const, status: "POSTED" as const };
+    and.push({ status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] } });
+    if (params.payment === "credit") and.push({ paymentStatus: "UNPAID" });
+    if (params.payment === "partial") and.push({ paymentStatus: "PARTIALLY_PAID" });
+    if (params.payment === "paid") and.push({ paymentStatus: "PAID", adjustments: { none: paidBefore } });
+    if (params.payment === "already-paid") and.push({ adjustments: { some: paidBefore } });
+  }
   if (params.from) and.push({ purchaseDate: { gte: toDbDate(params.from) } });
   if (params.to) and.push({ purchaseDate: { lte: toDbDate(params.to) } });
   const where: Prisma.PurchaseWhereInput = { AND: and };
@@ -103,6 +119,7 @@ export async function listPurchases(params: PurchaseListParams) {
       paymentStatus: true,
       status: true,
       supplier: { select: { name: true } },
+      _count: { select: { adjustments: { where: { type: "PAID_BEFORE_SYSTEM", status: "POSTED" } } } },
     },
   });
   const sums = await prisma.purchaseLine.groupBy({
@@ -125,6 +142,7 @@ export async function listPurchases(params: PurchaseListParams) {
       receivedQuantity: (s?._sum.receivedQuantity ?? new Prisma.Decimal(0)).toString(),
       total: p.totalAmount.toFixed(2),
       paymentStatus: p.paymentStatus,
+      alreadyPaid: p._count.adjustments > 0,
       status: p.status,
     };
   });
