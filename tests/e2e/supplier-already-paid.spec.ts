@@ -247,6 +247,7 @@ test.describe("already paid purchases", () => {
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();
     const id = purchaseIdFromUrl(page);
+    ids.partly = id;
     expect(await purchase(id)).toMatchObject({ payment: "PARTIALLY_PAID", total: "2000.00", paid: "1500.00", adjusted: "0.00", posted: "" });
     const after = await money();
     expect(after.supplier_payments).toBe(before.supplier_payments + 1);
@@ -259,6 +260,72 @@ test.describe("already paid purchases", () => {
     );
     const results = await withTestDb((client) => runIntegrityChecks((sql) => client.query(sql)));
     expect(results).toHaveLength(INTEGRITY_CHECKS.length);
+    const broken = results.flatMap(({ check, violations }) => violations.filter((r) => Object.values(r).some((value) => numbers.has(String(value)))).map((r) => ({ id: check.id, r })));
+    expect(broken).toEqual([]);
+  });
+
+  test("existing purchases (e.g. existing stock entered on credit) can be marked as already paid later, and undone; never any cash", async ({ page }) => {
+    await login(page);
+    // The credit purchase from the first test: its goods are received (existing stock), still unpaid.
+    await page.goto(`/grn/new?purchase=${ids.credit}`);
+    await v(page.getByTestId("grn-line")).filter({ hasText: /\d+\. Heritage Soap/ }).getByLabel("Received now").fill("10");
+    await page.getByRole("button", { name: "Confirm GRN" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm GRN" }).click();
+    await expect(toast(page, "GRN confirmed.")).toBeVisible();
+    const before = await money();
+    expect((await supplier()).owed).toBe("5500.00"); // 5,000 on credit + 500 left on the partly paid one
+
+    // Mark it as already paid.
+    await page.goto(`/purchases/${ids.credit}`);
+    await v(page.getByRole("button", { name: "Mark as already paid" })).click();
+    await expect(page.getByRole("dialog")).toContainText("Rs. 5000.00");
+    await page.getByRole("dialog").getByRole("button", { name: "Mark as already paid" }).click();
+    await expect(toast(page, /Marked as already paid: Rs\. 5000\.00 settled with no cash payment/)).toBeVisible();
+    expect(await purchase(ids.credit)).toMatchObject({ status: "RECEIVED", payment: "PAID", paid: "0.00", adjusted: "5000.00", posted: "5000.00" });
+    await page.goto(`/purchases/${ids.credit}`);
+    await expect(v(page.getByTestId("purchase-paid-before"))).toContainText(rs(5000));
+    await expect(v(page.getByTestId("purchase-outstanding"))).toHaveText(rs(0));
+    await expect(v(page.getByRole("button", { name: "Mark as already paid" }))).toHaveCount(0); // nothing left to mark
+    expect((await supplier()).owed).toBe("500.00");
+    expect(await money()).toEqual(before);
+
+    // Undo (a mistake): owed again, still no cash.
+    await v(page.getByRole("button", { name: "Undo already paid" })).click();
+    await page.getByRole("dialog").getByLabel("Reason").fill("Was actually bought on credit");
+    await page.getByRole("dialog").getByRole("button", { name: "Undo already paid" }).click();
+    await expect(toast(page, /Already paid removed: Rs\. 5000\.00 is owed to the supplier again/)).toBeVisible();
+    expect(await purchase(ids.credit)).toMatchObject({ payment: "UNPAID", adjusted: "0.00", posted: "", voided: "5000.00" });
+    expect((await supplier()).owed).toBe("5500.00");
+
+    // Marked again for good.
+    await page.goto(`/purchases/${ids.credit}`);
+    await v(page.getByRole("button", { name: "Mark as already paid" })).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Mark as already paid" }).click();
+    await expect(toast(page, /Marked as already paid/)).toBeVisible();
+    expect(await purchase(ids.credit)).toMatchObject({ payment: "PAID", adjusted: "5000.00", posted: "5000.00", voided: "5000.00" });
+
+    // A partly paid purchase: only the rest (500) is marked; the real 1,500 payment stays.
+    await page.goto(`/purchases/${ids.partly}`);
+    await v(page.getByRole("button", { name: "Mark as already paid" })).click();
+    await expect(page.getByRole("dialog")).toContainText("Rs. 500.00");
+    await page.getByRole("dialog").getByRole("button", { name: "Mark as already paid" }).click();
+    await expect(toast(page, /Marked as already paid: Rs\. 500\.00/)).toBeVisible();
+    expect(await purchase(ids.partly)).toMatchObject({ payment: "PAID", total: "2000.00", paid: "1500.00", adjusted: "500.00", posted: "500.00" });
+
+    // Edited (more soap): it stays fully paid; already paid covers the rest after the real payment (3,000 - 1,500).
+    await page.goto(`/purchases/${ids.partly}`);
+    await page.getByRole("link", { name: "Edit" }).click();
+    await line(page, "Heritage Soap").quantity.fill("6");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(toast(page, "Purchase saved.")).toBeVisible();
+    expect(await purchase(ids.partly)).toMatchObject({ payment: "PAID", total: "3000.00", paid: "1500.00", adjusted: "1500.00", posted: "1500.00", voided: "500.00" });
+
+    expect((await supplier()).owed).toBe("0.00");
+    expect(await money()).toEqual(before);
+    const numbers = new Set(
+      (await withTestDb(async (c) => (await c.query<{ n: string }>("SELECT purchase_number AS n FROM purchases WHERE supplier_id = $1", [ids.supplier])).rows)).map((r) => r.n),
+    );
+    const results = await withTestDb((client) => runIntegrityChecks((sql) => client.query(sql)));
     const broken = results.flatMap(({ check, violations }) => violations.filter((r) => Object.values(r).some((value) => numbers.has(String(value)))).map((r) => ({ id: check.id, r })));
     expect(broken).toEqual([]);
   });

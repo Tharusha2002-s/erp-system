@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, ClipboardCheck, Loader2, PackageOpen, Pencil, Printer } from "lucide-react";
+import { Ban, BadgeCheck, ClipboardCheck, Loader2, PackageOpen, Pencil, Printer, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Field, controlProps } from "@/components/forms/field";
 import { FormAlert } from "@/components/forms/form-alert";
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { Decision } from "@/lib/purchases/rules";
-import { type PurchaseFormState, cancelPurchase, placeOrder } from "@/lib/purchases/actions";
+import { type PurchaseFormState, cancelPurchase, markPurchaseAlreadyPaid, placeOrder, undoPurchaseAlreadyPaid } from "@/lib/purchases/actions";
 import { ALREADY_PAID, PAYMENT_METHODS } from "@/lib/purchases/validation";
 import { type PaymentKind, PaymentKindChoice } from "./payment-kind";
 import { printDocument } from "@/lib/native/print";
@@ -35,6 +35,10 @@ export function PurchaseActions({
   placeOrder: canOrder,
   cancel,
   receive,
+  markAlreadyPaid,
+  undoAlreadyPaid,
+  outstanding,
+  paidBefore,
 }: {
   id: string;
   number: string;
@@ -45,6 +49,11 @@ export function PurchaseActions({
   placeOrder: Decision;
   cancel: Decision;
   receive: Decision;
+  /** "Already paid" before the ERP (T122) for what is still owed, and its undo. */
+  markAlreadyPaid: Decision;
+  undoAlreadyPaid: Decision;
+  outstanding: string;
+  paidBefore: string;
 }) {
   const reasons = cancelled ? [] : [edit, cancel].filter((d): d is { allowed: false; reason: string } => !d.allowed).map((d) => d.reason);
   const uniqueReasons = [...new Set(reasons)];
@@ -63,6 +72,8 @@ export function PurchaseActions({
             </Link>
           </Button>
         )}
+        {markAlreadyPaid.allowed && <MarkAlreadyPaidDialog id={id} number={number} outstanding={outstanding} />}
+        {undoAlreadyPaid.allowed && <UndoAlreadyPaidDialog id={id} number={number} paidBefore={paidBefore} />}
         {cancel.allowed && <CancelDialog id={id} number={number} />}
         {canOrder.allowed && <PlaceOrderDialog id={id} number={number} total={total} />}
         {receive.allowed && (
@@ -142,6 +153,109 @@ function PlaceOrderForm({ id, number, total, onCancel }: { id: string; number: s
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** Marks what is still owed as already paid before the ERP: settled with no cash (T122). */
+function MarkAlreadyPaidDialog({ id, number, outstanding }: { id: string; number: string; outstanding: string }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const submit = () =>
+    startTransition(async () => {
+      setError(null);
+      const result = await markPurchaseAlreadyPaid(id);
+      if (result.ok) {
+        toast.success(result.message);
+        setOpen(false);
+        router.refresh();
+      } else {
+        setError(result.error);
+      }
+    });
+  return (
+    <Dialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+      <DialogTrigger asChild>
+        <Button variant="outline" className="h-9 px-3">
+          <BadgeCheck aria-hidden />
+          Mark as already paid
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Mark {number} as already paid?</DialogTitle>
+          <DialogDescription>
+            For goods paid for outside the ERP before they were recorded (for example existing stock). The amount still owed, Rs. {outstanding}, is recorded as already
+            paid: the supplier is owed nothing for this purchase, and no payment, cash or Money Out is recorded. Stock is not changed.
+          </DialogDescription>
+        </DialogHeader>
+        <FormAlert error={error ?? undefined} />
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={submit} disabled={pending}>
+            {pending && <Loader2 className="animate-spin" aria-hidden />}
+            Mark as already paid
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Removes the "Already paid" settlement: the supplier is owed that amount again. */
+function UndoAlreadyPaidDialog({ id, number, paidBefore }: { id: string; number: string; paidBefore: string }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const fid = useFieldIds();
+  const submit = () =>
+    startTransition(async () => {
+      setError(null);
+      const result = await undoPurchaseAlreadyPaid(id, reason);
+      if (result.ok) {
+        toast.success(result.message);
+        setOpen(false);
+        setReason("");
+        router.refresh();
+      } else {
+        setError(result.error);
+      }
+    });
+  return (
+    <Dialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" className="h-9 px-3 text-muted-foreground">
+          <Undo2 aria-hidden />
+          Undo already paid
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Undo already paid on {number}?</DialogTitle>
+          <DialogDescription>
+            The Rs. {paidBefore} recorded as already paid is removed, so it is owed to the supplier again. No cash moves; the change is kept in the audit log.
+          </DialogDescription>
+        </DialogHeader>
+        <FormAlert error={error ?? undefined} />
+        <Field id={fid("reason")} label="Reason" required>
+          <Textarea id={fid("reason")} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={3} />
+        </Field>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>
+            Keep it
+          </Button>
+          <Button type="button" variant="destructive" onClick={submit} disabled={pending}>
+            {pending && <Loader2 className="animate-spin" aria-hidden />}
+            Undo already paid
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

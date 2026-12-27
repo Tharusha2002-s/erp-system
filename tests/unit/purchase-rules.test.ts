@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { canCancel, canEditDetails, canEditLines, canPlaceOrder, deriveReceiptStatus, type PurchaseFacts } from "../../lib/purchases/rules";
+import { canCancel, canEditDetails, canEditLines, canMarkAlreadyPaid, canPlaceOrder, canUndoAlreadyPaid, deriveReceiptStatus, type PurchaseFacts } from "../../lib/purchases/rules";
 
 const facts = (status: PurchaseFacts["status"], extra: Partial<PurchaseFacts> = {}): PurchaseFacts => ({
   status,
@@ -61,5 +61,20 @@ describe("workflow decisions", () => {
     for (const decide of [canEditLines, canEditDetails, canPlaceOrder, canCancel]) {
       assert.equal(decide(cancelled).allowed, false);
     }
+  });
+});
+
+describe("already paid on an existing purchase (T122)", () => {
+  it("can be marked on a placed or received purchase that still owes something", () => {
+    for (const status of ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] as const) assert.deepEqual(canMarkAlreadyPaid({ status, outstanding: "5000.00" }), { allowed: true });
+    assert.match((canMarkAlreadyPaid({ status: "DRAFT", outstanding: "0.00" }) as { reason: string }).reason, /Place the order first/);
+    assert.match((canMarkAlreadyPaid({ status: "CANCELLED", outstanding: "0.00" }) as { reason: string }).reason, /cancelled/);
+    assert.match((canMarkAlreadyPaid({ status: "RECEIVED", outstanding: "0.00" }) as { reason: string }).reason, /Nothing is owed/);
+    assert.equal(canMarkAlreadyPaid({ status: "RECEIVED", outstanding: "0.01" }).allowed, true);
+  });
+  it("can be undone only where it was recorded", () => {
+    assert.deepEqual(canUndoAlreadyPaid({ status: "RECEIVED", paidBefore: "5000.00" }), { allowed: true });
+    assert.equal(canUndoAlreadyPaid({ status: "RECEIVED", paidBefore: "0.00" }).allowed, false);
+    assert.equal(canUndoAlreadyPaid({ status: "CANCELLED", paidBefore: "5000.00" }).allowed, false);
   });
 });

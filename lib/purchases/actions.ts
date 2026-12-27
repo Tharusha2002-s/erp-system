@@ -13,7 +13,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod, PurchaseStatus } from "@/lib/generated/prisma/enums";
 import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
-import { calendarDateIn, toDbDate } from "@/lib/time";
+import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
 import {
   PurchaseRuleError,
   createPendingBatches,
@@ -26,7 +26,7 @@ import {
   voidPurchasePayments,
 } from "./posting";
 import { getPurchaseFacts } from "./queries";
-import { canCancel, canEditDetails, canEditLines, canPlaceOrder } from "./rules";
+import { canCancel, canEditDetails, canEditLines, canMarkAlreadyPaid, canPlaceOrder, canUndoAlreadyPaid } from "./rules";
 import { type ValidPayment, type ValidPurchase, validatePayment, validatePurchase } from "./validation";
 
 export type PurchaseFormState = FormState<string>;
@@ -178,9 +178,11 @@ export async function savePurchase(id: string | null, _prev: PurchaseFormState, 
             throw new PurchaseRuleError(`The new total (Rs. ${value.total}) is less than the amount already paid (Rs. ${settled.toFixed(2)}).`);
           }
           if (paidBefore.greaterThan(0)) {
+            // Already paid covers whatever real payments and credits don't: the rest of the new total.
+            const rest = Prisma.Decimal.max(new Prisma.Decimal(value.total).minus(settled), 0);
             await voidPaidBefore(tx, { purchaseId: id, userId: user.id, reason: "Purchase edited: already paid at the new total" });
-            await settleAsPaidBefore(tx, { purchaseId: id, amount: new Prisma.Decimal(value.total), day: value.purchaseDate, userId: user.id });
-            adjustedAmount = adjustedAmount.minus(paidBefore).plus(value.total);
+            await settleAsPaidBefore(tx, { purchaseId: id, amount: rest, day: value.purchaseDate, userId: user.id });
+            adjustedAmount = adjustedAmount.minus(paidBefore).plus(rest);
           }
           const updated = await tx.purchase.update({
             where: { id },
@@ -459,6 +461,119 @@ export async function cancelPurchase(id: string, reasonInput: string): Promise<A
     ok: true,
     message: voidedPayments.length ? `Purchase cancelled. Payment ${voidedPayments.join(", ")} was voided and reversed in the cashbook.` : "Purchase cancelled.",
   };
+}
+
+// -------------------------------------------------------- already paid ---
+
+/**
+ * Marks what is still owed on a placed or received purchase as already paid
+ * before it was recorded in the ERP (T122; e.g. existing stock entered on
+ * credit): one PAID_BEFORE_SYSTEM settlement for the outstanding amount. No
+ * supplier payment, cash, Money Out or cashbook entry; real payments already
+ * made stay as they are.
+ */
+export async function markPurchaseAlreadyPaid(id: string): Promise<ActionResult> {
+  const { user } = await verifySession();
+  if (!isUuid(id)) return { ok: false, error: "Purchase not found." };
+  let supplierId: string;
+  let settled: Prisma.Decimal;
+  try {
+    const meta = await getRequestMeta();
+    const result = await prisma.$transaction(
+      async (tx) => {
+        await lockPurchase(tx, id);
+        const p = await tx.purchase.findUnique({
+          where: { id },
+          select: { purchaseNumber: true, supplierId: true, status: true, purchaseDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, paymentStatus: true },
+        });
+        if (!p) throw new PurchaseRuleError("This purchase no longer exists.");
+        const outstanding = p.totalAmount.minus(p.paidAmount).minus(p.adjustedAmount);
+        const allowed = canMarkAlreadyPaid({ status: p.status, outstanding: outstanding.toFixed(2) });
+        if (!allowed.allowed) throw new PurchaseRuleError(allowed.reason);
+        await settleAsPaidBefore(tx, { purchaseId: id, amount: outstanding, day: fromDbDate(p.purchaseDate), userId: user.id });
+        const adjusted = p.adjustedAmount.plus(outstanding);
+        const paymentStatus = paymentStatusFor(p.totalAmount, p.paidAmount, adjusted);
+        await tx.purchase.update({ where: { id }, data: { adjustedAmount: adjusted, paymentStatus } });
+        await writeAuditLog(
+          {
+            actorId: user.id,
+            action: "purchase.mark_already_paid",
+            entityType: "purchase",
+            entityId: id,
+            before: { paymentStatus: p.paymentStatus, outstanding: outstanding.toFixed(2) },
+            after: { paymentStatus, alreadyPaid: outstanding.toFixed(2), outstanding: "0.00" },
+            ...meta,
+          },
+          tx,
+        );
+        return { supplierId: p.supplierId, settled: outstanding };
+      },
+      { timeout: 30_000 },
+    );
+    supplierId = result.supplierId;
+    settled = result.settled;
+  } catch (error) {
+    if (error instanceof PurchaseRuleError) return { ok: false, error: error.message };
+    console.error("[purchases] mark already paid failed", error);
+    return { ok: false, error: GENERIC_ERROR };
+  }
+  revalidatePurchases(id, supplierId);
+  revalidatePath("/payments", "layout");
+  return { ok: true, message: `Marked as already paid: Rs. ${settled.toFixed(2)} settled with no cash payment. Nothing is owed on this purchase.` };
+}
+
+/** Undoes "Already paid": the settlement is voided and the purchase owes its supplier that amount again. */
+export async function undoPurchaseAlreadyPaid(id: string, reasonInput: string): Promise<ActionResult> {
+  const { user } = await verifySession();
+  if (!isUuid(id)) return { ok: false, error: "Purchase not found." };
+  const reason = String(reasonInput ?? "").normalize("NFC").trim();
+  if (reason.length < 3) return { ok: false, error: "Enter a reason (at least 3 characters)." };
+  if (reason.length > 500) return { ok: false, error: "Keep the reason under 500 characters." };
+  let supplierId: string;
+  let restored: Prisma.Decimal;
+  try {
+    const meta = await getRequestMeta();
+    const result = await prisma.$transaction(
+      async (tx) => {
+        await lockPurchase(tx, id);
+        const p = await tx.purchase.findUnique({
+          where: { id },
+          select: { supplierId: true, status: true, totalAmount: true, paidAmount: true, adjustedAmount: true, paymentStatus: true },
+        });
+        if (!p) throw new PurchaseRuleError("This purchase no longer exists.");
+        const allowed = canUndoAlreadyPaid({ status: p.status, paidBefore: (await paidBeforeOf(tx, id)).toFixed(2) });
+        if (!allowed.allowed) throw new PurchaseRuleError(allowed.reason);
+        const voided = await voidPaidBefore(tx, { purchaseId: id, userId: user.id, reason: `Already paid removed: ${reason}` });
+        const adjusted = p.adjustedAmount.minus(voided);
+        const paymentStatus = paymentStatusFor(p.totalAmount, p.paidAmount, adjusted);
+        await tx.purchase.update({ where: { id }, data: { adjustedAmount: adjusted, paymentStatus } });
+        await writeAuditLog(
+          {
+            actorId: user.id,
+            action: "purchase.undo_already_paid",
+            entityType: "purchase",
+            entityId: id,
+            reason,
+            before: { paymentStatus: p.paymentStatus, alreadyPaid: voided.toFixed(2) },
+            after: { paymentStatus, outstanding: p.totalAmount.minus(p.paidAmount).minus(adjusted).toFixed(2) },
+            ...meta,
+          },
+          tx,
+        );
+        return { supplierId: p.supplierId, restored: voided };
+      },
+      { timeout: 30_000 },
+    );
+    supplierId = result.supplierId;
+    restored = result.restored;
+  } catch (error) {
+    if (error instanceof PurchaseRuleError) return { ok: false, error: error.message };
+    console.error("[purchases] undo already paid failed", error);
+    return { ok: false, error: GENERIC_ERROR };
+  }
+  revalidatePurchases(id, supplierId);
+  revalidatePath("/payments", "layout");
+  return { ok: true, message: `Already paid removed: Rs. ${restored.toFixed(2)} is owed to the supplier again.` };
 }
 
 // --------------------------------------------------- details-only edit ---

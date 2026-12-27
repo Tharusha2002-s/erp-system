@@ -1,3 +1,4 @@
+import { parseSignedFixed } from "@/lib/fixed-decimal";
 import type { PurchaseStatus } from "@/lib/generated/prisma/enums";
 
 /**
@@ -65,6 +66,27 @@ export function canCancel(p: PurchaseFacts): Decision {
   if (p.hasReceipts || (p.hasActiveGrns ?? p.hasGrns) || p.status !== "ORDERED") {
     return no("Goods have been received against this purchase. Void its GRNs first, then cancel.");
   }
+  return yes;
+}
+
+const positive = (money: string) => (parseSignedFixed(money, 2)?.units ?? 0n) > 0n;
+
+/**
+ * "Mark as already paid" (T122): what is still owed on a placed or received
+ * purchase was paid outside the ERP before it was recorded (e.g. existing
+ * stock entered on credit). Settles that rest with no cash.
+ */
+export function canMarkAlreadyPaid(p: { status: PurchaseStatus; outstanding: string }): Decision {
+  if (p.status === "DRAFT") return no("Place the order first; you can choose Already paid there.");
+  if (p.status === "CANCELLED") return no("This purchase is cancelled.");
+  if (!positive(p.outstanding)) return no("Nothing is owed on this purchase.");
+  return yes;
+}
+
+/** Undo "Already paid": the purchase owes its supplier again what the settlement covered. */
+export function canUndoAlreadyPaid(p: { status: PurchaseStatus; paidBefore: string }): Decision {
+  if (p.status === "DRAFT" || p.status === "CANCELLED") return no("Only a placed or received purchase can change.");
+  if (!positive(p.paidBefore)) return no("This purchase isn't marked as already paid.");
   return yes;
 }
 
