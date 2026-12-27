@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { formatMoney } from "../../lib/format";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
+import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
 import { expect, login, test } from "./helpers";
 
@@ -29,9 +30,9 @@ async function row<T extends Record<string, unknown>>(sql: string, params: unkno
 const cashbook = () =>
   row<{ cash: string; money_in: string; money_out: string }>(
     `SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::text AS cash,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'IN'), 0)::text AS money_in,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT'), 0)::text AS money_out
-     FROM cashbook_entries`,
+            COALESCE(sum(amount) FILTER (WHERE direction = 'IN' AND entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)), 0)::text AS money_in,
+            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT' AND entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)), 0)::text AS money_out
+     FROM cashbook_entries e`,
   );
 /** Cash, Money In and Money Out since this spec started (whole rupees are exact in a JS number here). */
 const scenario = async () => {
@@ -202,6 +203,44 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(results).toHaveLength(INTEGRITY_CHECKS.length);
     const broken = results.flatMap(({ check, violations }) => violations.filter((r) => Object.values(r).some((value) => numbers.has(String(value)))).map((r) => ({ id: check.id, r })));
     expect(broken).toEqual([]);
+  });
+
+  test("G: a purchase paid with a real payment, switched to already paid (payment voided, marked): Money in / out count neither the voided payment nor its reversal", async ({ page }) => {
+    await login(page);
+    ids.g = await buyAndReceive(page, "Scenario Sugar", "10", "200", /^Pay now/);
+    expect(await scenario()).toEqual({ cash: 508000, moneyIn: 150000, moneyOut: 142000 });
+
+    // Void its payment (the owner's first step) ...
+    const payment = await row<{ id: string }>("SELECT payment_id::text AS id FROM supplier_payment_allocations WHERE purchase_id = $1", [ids.g]);
+    await page.goto(`/payments/supplier-payments/${payment.id}`);
+    await v(page.getByRole("button", { name: "Void payment" })).click();
+    await page.getByRole("dialog").getByLabel("Reason").fill("Paid before using the ERP, not from current cash");
+    await page.getByRole("dialog").getByRole("button", { name: "Void payment" }).click();
+    await expect(toast(page, /voided/)).toBeVisible();
+    // ... then mark the purchase as already paid.
+    await page.goto(`/purchases/${ids.g}`);
+    await v(page.getByRole("button", { name: "Mark as already paid" })).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Mark as already paid" }).click();
+    await expect(toast(page, /Marked as already paid/)).toBeVisible();
+    expect(await purchaseRow(ids.g)).toMatchObject({ payment: "PAID", paid: "0.00", adjusted: "2000.00" });
+
+    // The voided payment and its reversal are neither Money out nor Money in: back to F's figures.
+    expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
+    // The Payments overview (cash flow) and the cashbook show the same active figures.
+    const today = calendarDateIn("Asia/Colombo");
+    const active = "entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)";
+    const day = await row<{ money_in: string; money_out: string }>(
+      `SELECT COALESCE(sum(amount) FILTER (WHERE direction = 'IN' AND ${active}), 0)::text AS money_in,
+              COALESCE(sum(amount) FILTER (WHERE direction = 'OUT' AND ${active}), 0)::text AS money_out
+       FROM cashbook_entries e WHERE entry_date = $1`,
+      [today],
+    );
+    await page.goto(`/payments?from=${today}&to=${today}`);
+    await expect(v(page.getByTestId("fin-cash-in"))).toHaveText(rs(day.money_in));
+    await expect(v(page.getByTestId("fin-cash-out"))).toHaveText(rs(day.money_out));
+    await page.goto(`/payments/cashbook?from=${today}&to=${today}`);
+    await expect(v(page.getByTestId("cash-in"))).toHaveText(rs(day.money_in));
+    await expect(v(page.getByTestId("cash-out"))).toHaveText(rs(day.money_out));
   });
 });
 
