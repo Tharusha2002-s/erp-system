@@ -4,18 +4,30 @@ import { Skeleton } from "@/components/ui/skeleton";
 // Loading placeholders sized like the real content, so nothing jumps when
 // the data streams in.
 
+/** Same frame as the KPI groups (4 groups of 4 cards), so nothing jumps when they stream in. */
 export function KpiCardsSkeleton() {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Loading summary">
-      {Array.from({ length: 7 }, (_, index) => (
-        <Card key={index} className="gap-3 px-5 py-4">
-          <div className="flex items-start justify-between">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="size-8 rounded-lg" />
+    <div className="flex flex-col gap-7" aria-busy="true" aria-label="Loading summary">
+      {Array.from({ length: 4 }, (_, group) => (
+        <div key={group} className="flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="h-3 w-28" />
           </div>
-          <Skeleton className="h-8 w-36" />
-          <Skeleton className="h-3 w-44" />
-        </Card>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }, (_, index) => (
+              <Card key={index} className="gap-3 px-5 py-4 shadow-xs">
+                <div className="flex items-start justify-between">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="size-9 rounded-lg" />
+                </div>
+                <Skeleton className="h-8 w-36" />
+                <Skeleton className="h-3 w-32" />
+                <Skeleton className="h-3 w-44" />
+              </Card>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );

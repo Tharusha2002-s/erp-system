@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { EXPECTED, FIXTURE_DATES, insertDashboardFixture } from "./fixtures/dashboard-data";
+import { THEME_KEY } from "../../lib/theme";
 import { MODULES, expect, login, pageHeading, test } from "./helpers";
 
 /**
@@ -26,9 +27,12 @@ test.describe("dashboard with an empty database", () => {
     await expect(page.getByTestId("no-transactions-notice")).toBeVisible();
 
     await expect(kpi(page, "products")).toHaveText("0");
-    for (const id of ["stock-value", "sales", "profit", "purchases", "receivables", "payables"]) {
+    for (const id of ["stock-value", "sales", "gross-profit", "expenses", "profit", "cash", "purchases", "collections", "supplier-payments", "receivables", "payables", "net-position"]) {
       await expect(kpi(page, id)).toHaveText("Rs. 0.00");
     }
+    for (const id of ["deliveries", "low-stock", "out-of-stock"]) await expect(kpi(page, id)).toHaveText("0");
+    // Nothing this month and nothing last month: no change, never an invented trend.
+    await expect(page.getByTestId("kpi-sales-delta")).toContainText("No change");
 
     await expect(page.getByText("No sales recorded yet")).toBeVisible();
     await expect(page.getByText("No purchases recorded yet")).toBeVisible();
@@ -64,8 +68,44 @@ test.describe("dashboard with recorded transactions", () => {
     await expect(page.getByTestId("kpi-sales")).toContainText("1 invoice · Today Rs. 2,200.00");
     await expect(page.getByTestId("kpi-receivables")).toContainText("1 shop · 1 unpaid invoice");
     await expect(page.getByTestId("kpi-payables")).toContainText("1 supplier · 2 unpaid purchases");
-    await expect(page.getByTestId("kpi-profit")).toContainText(`after costs and expenses · Gross ${EXPECTED.grossProfit} (5.3%)`);
+    await expect(page.getByTestId("kpi-profit")).toContainText("after costs and expenses");
     await expect(page.getByTestId("kpi-profit")).toHaveAttribute("href", "/reports/view?report=profit-loss");
+  });
+
+  test("grouped cards: every figure from the same calculations, trends against the same days of last month", async ({ page }) => {
+    await login(page);
+    for (const title of ["Financial overview", "Balances", "Purchasing & sales", "Inventory"]) {
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    }
+    await expect(kpi(page, "gross-profit")).toHaveText(EXPECTED.grossProfit);
+    await expect(page.getByTestId("kpi-gross-profit")).toContainText("5.3% margin");
+    await expect(kpi(page, "expenses")).toHaveText(EXPECTED.expensesMonth);
+    await expect(kpi(page, "cash")).toHaveText(EXPECTED.cashBalance);
+    await expect(kpi(page, "collections")).toHaveText(EXPECTED.collectionsMonth);
+    await expect(kpi(page, "supplier-payments")).toHaveText(EXPECTED.supplierPaymentsMonth);
+    await expect(kpi(page, "deliveries")).toHaveText("1"); // D1 (D3 is voided, D2 last month)
+    await expect(kpi(page, "net-position")).toHaveText("-Rs. 3,300.00"); // 1,200 - 4,500
+    await expect(kpi(page, "low-stock")).toHaveText("1"); // Soap 10 <= 20
+    await expect(kpi(page, "out-of-stock")).toHaveText("1"); // Biscuit
+    await expect(page.getByTestId("kpi-low-stock-meter")).toHaveAttribute("aria-valuenow", "1");
+    await expect(page.getByTestId("kpi-low-stock")).toContainText("1 of 3 active products");
+
+    // Last month's records are dated the 15th: inside "the same days of last month" only from the 15th on.
+    const { today } = FIXTURE_DATES;
+    const day = Number(today.slice(8, 10));
+    const label = day === 1 ? `vs 1 ${MONTHS[(Number(today.slice(5, 7)) + 10) % 12]}` : `vs 1–`;
+    await expect(page.getByTestId("kpi-sales-delta")).toContainText(label);
+    if (day >= 15) {
+      await expect(page.getByTestId("kpi-sales-delta")).toContainText("+139%"); // 2,200 vs 920
+      await expect(page.getByTestId("kpi-purchases-delta")).toContainText("−70.0%"); // 1,500 vs 5,000
+      await expect(page.getByTestId("kpi-deliveries-delta")).toContainText("No change"); // 1 vs 1
+    } else {
+      await expect(page.getByTestId("kpi-sales-delta")).toContainText("+Rs. 2,200.00"); // nothing yet last month
+      await expect(page.getByTestId("kpi-purchases-delta")).toContainText("+Rs. 1,500.00");
+      await expect(page.getByTestId("kpi-deliveries-delta")).toContainText("+1");
+    }
+    await expect(page.getByTestId("kpi-sales").getByRole("img", { name: /Sales by month, last 12 months/ })).toBeVisible();
+    await expect(page.getByTestId("kpi-cash")).toHaveAttribute("href", "/payments/cashbook");
   });
 
   test("business overview matches hand-calculated totals", async ({ page }) => {
@@ -160,6 +200,13 @@ test.describe("responsive layout", () => {
       // Opt-in visual review: E2E_SCREENSHOTS=<dir> npm run test:e2e
       if (process.env.E2E_SCREENSHOTS) {
         await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dashboard-${name}.png`, fullPage: true });
+        // The same page in dark mode (a screen-only look, stored per device).
+        await page.evaluate((key) => localStorage.setItem(key, "dark"), THEME_KEY);
+        await page.reload();
+        await expect(kpi(page, "sales")).toBeVisible();
+        await page.screenshot({ path: `${process.env.E2E_SCREENSHOTS}/dashboard-${name}-dark.png`, fullPage: true });
+        await page.evaluate((key) => localStorage.removeItem(key), THEME_KEY);
+        await page.reload();
       }
 
       const sidebar = page.getByRole("complementary");

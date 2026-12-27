@@ -40,6 +40,11 @@
   --color-status-good: var(--status-good);
   --color-status-warning: var(--status-warning);
   --color-status-critical: var(--status-critical);
+  --color-kpi-month: var(--kpi-month);
+  --color-kpi-balance: var(--kpi-balance);
+  --color-kpi-trade: var(--kpi-trade);
+  --color-kpi-stock: var(--kpi-stock);
+  --color-delta-good: var(--delta-good);
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -97,6 +102,13 @@
   --status-good: #0aac23;
   --status-warning: #fbb315;
   --status-critical: #dc3c3d;
+  /* Dashboard KPI group accents (a validated set: blue, orange, violet, aqua;
+     identity only, never status) and the text colour of a good change. */
+  --kpi-month: #257de0;
+  --kpi-balance: #f47230;
+  --kpi-trade: #6a4ce2;
+  --kpi-stock: #00b894;
+  --delta-good: #006c10;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -139,6 +151,11 @@
     --status-good: #0aac23;
     --status-warning: #fbb315;
     --status-critical: #dc3c3d;
+    --kpi-month: #338ced;
+    --kpi-balance: #e76624;
+    --kpi-trade: #9887ef;
+    --kpi-stock: #00a888;
+    --delta-good: #53c556;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
