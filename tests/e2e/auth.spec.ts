@@ -125,7 +125,7 @@ test.describe("signed in", () => {
       await expect(pageHeading(page, label)).toBeVisible();
       // The page body (not just the header) rendered for this module.
       const bodyText: Record<string, string> = {
-        "/dashboard": "Total Products",
+        "/dashboard": "Financial overview",
         "/products": "New product",
         "/suppliers": "New supplier",
         "/shops": "New shop",

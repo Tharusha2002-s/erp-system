@@ -1,132 +1,395 @@
 import Link from "next/link";
-import { Boxes, Package, PiggyBank, Scale, ShoppingCart, Store, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Banknote,
+  BanknoteArrowUp,
+  Boxes,
+  Coins,
+  HandCoins,
+  Minus,
+  Package,
+  PackageX,
+  PiggyBank,
+  ReceiptText,
+  Scale,
+  ShoppingCart,
+  Store,
+  TrendingUp,
+  TriangleAlert,
+  Truck,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import { Card } from "@/components/ui/card";
-import { getDashboardPeriod, getDashboardSummary } from "@/lib/dashboard/queries";
+import { type Delta, type Polarity, deltaOf, deltaTone, sameDaysLastMonth, sparkline } from "@/lib/dashboard/kpi";
+import { getDashboardPeriod, getDashboardSummary, getMonthlySeries } from "@/lib/dashboard/queries";
 import { getFinanceOverview } from "@/lib/finance/reports";
 import { formatCount, formatMoney, formatMonthKey } from "@/lib/format";
+import { getInventorySummary } from "@/lib/inventory/queries";
+
+/**
+ * Dashboard KPI cards, in four groups: this month's results, balances right
+ * now, purchasing & sales activity, and inventory. Every figure comes from the
+ * existing calculations (dashboard summary, the finance overview behind the
+ * Profit and loss report, the inventory summary and the monthly series); this
+ * file only arranges them. Month figures are compared with the same days of
+ * last month, so "this month so far" is never set against a whole month.
+ */
+
+type Accent = "month" | "balance" | "trade" | "stock";
 
 type Kpi = {
   id: string;
   label: string;
   value: string;
-  detail: string;
+  detail: ReactNode;
   icon: LucideIcon;
   href: string;
   negative?: boolean;
+  /** Change against the same days of last month. */
+  delta?: { delta: Delta; polarity: Polarity; kind: "money" | "count" };
+  /** Last 12 months (this month so far last), drawn as a sparkline. */
+  trend?: { values: number[]; label: string };
+  /** A share of a whole, drawn as a thin meter. */
+  meter?: { value: number; max: number; tone: "warning" | "critical"; label: string };
 };
 
-function KpiCard({ kpi }: { kpi: Kpi }) {
+export async function KpiCards() {
+  const period = await getDashboardPeriod();
+  const previous = sameDaysLastMonth(period.today);
+  // The month figures use the same calculation as the Profit and loss report, so the two always agree.
+  const [s, now, before, series, stock] = await Promise.all([
+    getDashboardSummary(),
+    getFinanceOverview({ from: period.monthStart, to: period.today }),
+    getFinanceOverview({ from: previous.from, to: previous.to }),
+    getMonthlySeries(),
+    getInventorySummary(),
+  ]);
+  const { currency } = s.period;
+  const rs = (value: string) => formatMoney(value, currency);
+  const month = formatMonthKey(period.today.slice(0, 7), "long");
+  const days = `1–${Number(period.today.slice(8, 10))} ${formatMonthKey(period.today.slice(0, 7))}`;
+  const plural = (n: number, word: string, many = `${word}s`) => `${formatCount(n)} ${n === 1 ? word : many}`;
+  const m = now.summary;
+  const p = before.summary;
+  const sales = Number(m.sales);
+  const margin = sales > 0 ? `${((Number(m.grossProfit) / sales) * 100).toFixed(1)}% margin` : "No margin until there are sales";
+  const net = Number(m.netProfit);
+  const vs = { money: (current: string, prior: string, polarity: Polarity) => ({ delta: deltaOf(current, prior), polarity, kind: "money" as const }) };
+
+  const groups: { id: string; title: string; subtitle: string; accent: Accent; kpis: Kpi[] }[] = [
+    {
+      id: "month",
+      title: "Financial overview",
+      subtitle: `${month} so far · ${days}`,
+      accent: "month",
+      kpis: [
+        {
+          id: "sales",
+          label: "Sales revenue",
+          value: rs(s.sales.month),
+          detail: `${month} · ${plural(s.sales.monthInvoices, "invoice")} · Today ${rs(s.sales.today)}`,
+          icon: TrendingUp,
+          href: "/invoices",
+          delta: vs.money(m.sales, p.sales, "up-good"),
+          trend: { values: series.sales.map((x) => x.value), label: "Sales by month, last 12 months (this month so far last)" },
+        },
+        {
+          id: "gross-profit",
+          label: "Gross profit",
+          value: rs(m.grossProfit),
+          detail: `${margin} · sales − batch buying cost`,
+          icon: Coins,
+          href: "/reports/view?report=profit-by-product",
+          negative: Number(m.grossProfit) < 0,
+          delta: vs.money(m.grossProfit, p.grossProfit, "up-good"),
+        },
+        {
+          id: "expenses",
+          label: "Expenses",
+          value: rs(now.expenses.total),
+          detail: `${plural(now.expenses.count, "expense")} · operating costs`,
+          icon: ReceiptText,
+          href: "/expenses",
+          delta: vs.money(now.expenses.total, before.expenses.total, "up-bad"),
+        },
+        {
+          id: "profit",
+          label: net < 0 ? "Net profit (loss)" : "Net profit",
+          value: rs(m.netProfit),
+          detail: `${month} · after costs and expenses`,
+          icon: PiggyBank,
+          href: "/reports/view?report=profit-loss",
+          negative: net < 0,
+          delta: vs.money(m.netProfit, p.netProfit, "up-good"),
+        },
+      ],
+    },
+    {
+      id: "balances",
+      title: "Balances",
+      subtitle: "Right now",
+      accent: "balance",
+      kpis: [
+        {
+          id: "cash",
+          label: "Available cash",
+          value: rs(s.cash.balance),
+          detail: `Cashbook · this month in ${rs(m.cashIn)}, out ${rs(m.cashOut)}`,
+          icon: Banknote,
+          href: "/payments/cashbook",
+          negative: Number(s.cash.balance) < 0,
+        },
+        {
+          id: "receivables",
+          label: "Shops owe us",
+          value: rs(s.receivables.outstanding),
+          detail: `${plural(s.receivables.shops, "shop")} · ${plural(s.receivables.invoices, "unpaid invoice")}`,
+          icon: Store,
+          href: "/payments/receivables",
+        },
+        {
+          id: "payables",
+          label: "We owe suppliers",
+          value: rs(s.payables.outstanding),
+          detail: `${plural(s.payables.suppliers, "supplier")} · ${plural(s.payables.purchases, "unpaid purchase")}`,
+          icon: Wallet,
+          href: "/payments/payables",
+        },
+        {
+          id: "net-position",
+          label: "Net position",
+          value: rs(s.netPosition),
+          detail: "Shops owe us − we owe suppliers",
+          icon: Scale,
+          href: "/payments",
+          negative: Number(s.netPosition) < 0,
+        },
+      ],
+    },
+    {
+      id: "trade",
+      title: "Purchasing & sales",
+      subtitle: `${month} so far · ${days}`,
+      accent: "trade",
+      kpis: [
+        {
+          id: "purchases",
+          label: "Purchases",
+          value: rs(s.purchases.month),
+          detail: `${month} · ${plural(s.purchases.monthCount, "purchase")} · Today ${rs(s.purchases.today)}`,
+          icon: ShoppingCart,
+          href: "/purchases",
+          delta: vs.money(m.purchases, p.purchases, "neutral"),
+          trend: { values: series.purchases.map((x) => x.value), label: "Purchases by month, last 12 months (this month so far last)" },
+        },
+        {
+          id: "deliveries",
+          label: "Deliveries",
+          value: formatCount(m.invoices),
+          detail: "Delivery invoices issued (voided ones excluded)",
+          icon: Truck,
+          href: "/deliveries",
+          delta: { delta: deltaOf(String(m.invoices), String(p.invoices), 0), polarity: "up-good", kind: "count" },
+        },
+        {
+          id: "collections",
+          label: "Collected from shops",
+          value: rs(m.collections),
+          detail: `${plural(now.receivables.collectionsCount, "payment")} received`,
+          icon: HandCoins,
+          href: "/payments/received",
+          delta: vs.money(m.collections, p.collections, "up-good"),
+        },
+        {
+          id: "supplier-payments",
+          label: "Paid to suppliers",
+          value: rs(m.supplierPayments),
+          detail: `${plural(now.payables.paymentsCount, "payment")} made`,
+          icon: BanknoteArrowUp,
+          href: "/payments/supplier-payments",
+          delta: vs.money(m.supplierPayments, p.supplierPayments, "neutral"),
+        },
+      ],
+    },
+    {
+      id: "stock",
+      title: "Inventory",
+      subtitle: "Right now",
+      accent: "stock",
+      kpis: [
+        {
+          id: "products",
+          label: "Products",
+          value: formatCount(s.products.active),
+          detail: s.products.inactive > 0 ? `Active · ${formatCount(s.products.inactive)} inactive` : "Active products",
+          icon: Package,
+          href: "/products",
+        },
+        {
+          id: "stock-value",
+          label: "Stock value",
+          value: rs(s.stock.value),
+          detail: `At buying cost · ${plural(s.stock.batchesInStock, "batch", "batches")} in stock`,
+          icon: Boxes,
+          href: "/inventory",
+        },
+        {
+          id: "low-stock",
+          label: "Low stock",
+          value: formatCount(stock.lowStock),
+          detail: "At or below the reorder level, still in stock",
+          icon: TriangleAlert,
+          href: "/inventory/low-stock?stock=low",
+          meter: { value: stock.lowStock, max: stock.activeProducts, tone: "warning", label: `${formatCount(stock.lowStock)} of ${plural(stock.activeProducts, "active product")}` },
+        },
+        {
+          id: "out-of-stock",
+          label: "Out of stock",
+          value: formatCount(stock.outOfStock),
+          detail: "Active products with nothing available",
+          icon: PackageX,
+          href: "/inventory/low-stock?stock=out",
+          meter: { value: stock.outOfStock, max: stock.activeProducts, tone: "critical", label: `${formatCount(stock.outOfStock)} of ${plural(stock.activeProducts, "active product")}` },
+        },
+      ],
+    },
+  ];
+
+  return (
+    <div className="flex flex-col gap-7" data-testid="kpi-groups">
+      {groups.map((group) => (
+        <section
+          key={group.id}
+          aria-labelledby={`kpi-group-${group.id}`}
+          className="flex flex-col gap-3"
+          data-testid={`kpi-group-${group.id}`}
+          style={{ "--kpi-accent": `var(--kpi-${group.accent})` } as CSSProperties}
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2 id={`kpi-group-${group.id}`} className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+              <span className="size-2 rounded-full bg-(--kpi-accent)" aria-hidden />
+              {group.title}
+            </h2>
+            <p className="text-xs text-muted-foreground">{group.subtitle}</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {group.kpis.map((kpi) => (
+              <KpiCard key={kpi.id} kpi={kpi} currency={currency} vsLabel={previous.label} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function KpiCard({ kpi, currency, vsLabel }: { kpi: Kpi; currency: string; vsLabel: string }) {
   const Icon = kpi.icon;
   return (
     <Link
       href={kpi.href}
-      className="group rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="group/kpi rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       data-testid={`kpi-${kpi.id}`}
     >
-      <Card className="h-full gap-3 px-5 py-4 transition-colors group-hover:bg-muted/40">
-        <div className="flex items-start justify-between gap-3">
+      <Card
+        className={cn(
+          "relative h-full gap-3 px-5 py-4 shadow-xs",
+          "transition-[translate,box-shadow] duration-200 ease-out group-hover/kpi:-translate-y-0.5 group-hover/kpi:shadow-md",
+          "group-hover/kpi:ring-[color-mix(in_oklab,var(--kpi-accent)_35%,transparent)] motion-reduce:transition-none motion-reduce:group-hover/kpi:translate-y-0",
+        )}
+      >
+        {/* A faint wash of the group colour along the top edge. */}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-linear-to-b from-[color-mix(in_oklab,var(--kpi-accent)_7%,transparent)] to-transparent" />
+        <div className="relative flex items-start justify-between gap-3">
           <p className="text-sm font-medium text-muted-foreground">{kpi.label}</p>
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <Icon className="size-4" aria-hidden />
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_oklab,var(--kpi-accent)_13%,transparent)] text-(--kpi-accent) ring-1 ring-[color-mix(in_oklab,var(--kpi-accent)_20%,transparent)] ring-inset">
+            <Icon className="size-[1.125rem]" aria-hidden />
           </span>
         </div>
         {/* Proportional figures on the headline number (no tabular-nums). */}
-        <p className={cn("text-2xl font-semibold tracking-tight", kpi.negative && "text-destructive")} data-testid={`kpi-${kpi.id}-value`}>
+        <p className={cn("relative text-2xl font-semibold tracking-tight sm:text-[1.65rem]", kpi.negative && "text-destructive")} data-testid={`kpi-${kpi.id}-value`}>
           {kpi.value}
         </p>
-        <p className="text-xs text-muted-foreground">{kpi.detail}</p>
+        {kpi.delta && <DeltaLine id={kpi.id} {...kpi.delta} currency={currency} vsLabel={vsLabel} />}
+        {kpi.meter && <Meter id={kpi.id} {...kpi.meter} />}
+        {kpi.trend && <Sparkline values={kpi.trend.values} label={kpi.trend.label} />}
+        <p className="relative mt-auto text-xs text-muted-foreground">{kpi.detail}</p>
       </Card>
     </Link>
   );
 }
 
-export async function KpiCards() {
-  const period = await getDashboardPeriod();
-  // Profit: the same calculation as the Profit and loss report for this month, so the two always agree.
-  const [s, overview] = await Promise.all([getDashboardSummary(), getFinanceOverview({ from: period.monthStart, to: period.today })]);
-  const { currency } = s.period;
-  const profit = overview.summary;
-  const net = Number(profit.netProfit);
-  const sales = Number(profit.sales);
-  const grossMargin = sales > 0 ? ` (${((Number(profit.grossProfit) / sales) * 100).toFixed(1)}%)` : "";
-  const month = formatMonthKey(s.period.today.slice(0, 7), "long");
-  const plural = (n: number, word: string, many = `${word}s`) => `${formatCount(n)} ${n === 1 ? word : many}`;
-
-  const kpis: Kpi[] = [
-    {
-      id: "products",
-      label: "Total Products",
-      value: formatCount(s.products.active),
-      detail: s.products.inactive > 0 ? `Active · ${formatCount(s.products.inactive)} inactive` : "Active products",
-      icon: Package,
-      href: "/products",
-    },
-    {
-      id: "stock-value",
-      label: "Total Stock Value",
-      value: formatMoney(s.stock.value, currency),
-      detail: `At buying cost · ${plural(s.stock.batchesInStock, "batch", "batches")} in stock`,
-      icon: Boxes,
-      href: "/inventory",
-    },
-    {
-      id: "sales",
-      label: "Total Sales",
-      value: formatMoney(s.sales.month, currency),
-      detail: `${month} · ${plural(s.sales.monthInvoices, "invoice")} · Today ${formatMoney(s.sales.today, currency)}`,
-      icon: TrendingUp,
-      href: "/invoices",
-    },
-    {
-      id: "profit",
-      label: net < 0 ? "Total Profit (loss)" : "Total Profit",
-      value: formatMoney(profit.netProfit, currency),
-      detail: `${month} · after costs and expenses · Gross ${formatMoney(profit.grossProfit, currency)}${grossMargin}`,
-      icon: PiggyBank,
-      href: "/reports/view?report=profit-loss",
-      negative: net < 0,
-    },
-    {
-      id: "purchases",
-      label: "Total Purchases",
-      value: formatMoney(s.purchases.month, currency),
-      detail: `${month} · ${plural(s.purchases.monthCount, "purchase")} · Today ${formatMoney(s.purchases.today, currency)}`,
-      icon: ShoppingCart,
-      href: "/purchases",
-    },
-    {
-      id: "receivables",
-      label: "Outstanding Shop Payments",
-      value: formatMoney(s.receivables.outstanding, currency),
-      detail: `${plural(s.receivables.shops, "shop")} · ${plural(s.receivables.invoices, "unpaid invoice")}`,
-      icon: Store,
-      href: "/payments",
-    },
-    {
-      id: "payables",
-      label: "Supplier Payables",
-      value: formatMoney(s.payables.outstanding, currency),
-      detail: `${plural(s.payables.suppliers, "supplier")} · ${plural(s.payables.purchases, "unpaid purchase")}`,
-      icon: Wallet,
-      href: "/payments",
-    },
-    {
-      id: "net-position",
-      label: "Net Position",
-      value: formatMoney(s.netPosition, currency),
-      detail: "Shops owe us − we owe suppliers (opening balances included)",
-      icon: Scale,
-      href: "/payments",
-      negative: Number(s.netPosition) < 0,
-    },
-  ];
-
+/** "+12.5% vs 1–28 Nov": arrow + signed figure (never colour alone), tinted by whether the change is good news. */
+function DeltaLine({ id, delta, polarity, kind, currency, vsLabel }: { id: string; delta: Delta; polarity: Polarity; kind: "money" | "count"; currency: string; vsLabel: string }) {
+  const tone = deltaTone(delta, polarity);
+  const Arrow = delta.direction === "up" ? ArrowUpRight : delta.direction === "down" ? ArrowDownRight : Minus;
+  const sign = delta.direction === "up" ? "+" : "";
+  const amount = kind === "money" ? formatMoney(delta.change, currency) : formatCount(Number(delta.change));
+  const text = delta.direction === "flat" ? "No change" : (delta.percent ?? `${sign}${amount}`);
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {kpis.map((kpi) => (
-        <KpiCard key={kpi.id} kpi={kpi} />
-      ))}
+    <div className="relative flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid={`kpi-${id}-delta`}>
+      <span
+        className={cn(
+          "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium",
+          tone === "good" && "bg-status-good/10 text-delta-good",
+          tone === "bad" && "bg-destructive/10 text-destructive",
+          tone === "neutral" && "bg-muted text-muted-foreground",
+        )}
+      >
+        <Arrow className="size-3.5" aria-hidden />
+        {text}
+      </span>
+      <span className="text-muted-foreground">vs {vsLabel}</span>
+    </div>
+  );
+}
+
+/** A share of a whole (e.g. 2 of 40 products): status fill on a lighter track of the same colour. */
+function Meter({ id, value, max, tone, label }: { id: string; value: number; max: number; tone: "warning" | "critical"; label: string }) {
+  const share = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+  const fill = tone === "warning" ? "var(--status-warning)" : "var(--status-critical)";
+  return (
+    <div className="relative flex flex-col gap-1.5">
+      <div
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(max, 1)}
+        aria-valuenow={value}
+        className="h-1.5 w-full overflow-hidden rounded-full"
+        style={{ background: `color-mix(in oklab, ${fill} 18%, transparent)` }}
+        data-testid={`kpi-${id}-meter`}
+      >
+        <div className="h-full rounded-full" style={{ width: `${share}%`, background: fill }} />
+      </div>
+      <span className="text-xs text-muted-foreground">{label}</span>
+    </div>
+  );
+}
+
+/**
+ * 12 months at a glance: the line in the muted ink, a faint wash of the group
+ * colour, and this month's point in the group colour. Exact monthly figures,
+ * with hover and a table view, are in the monthly charts below.
+ */
+function Sparkline({ values, label }: { values: number[]; label: string }) {
+  const geometry = sparkline(values);
+  if (!geometry) return null;
+  return (
+    <div role="img" aria-label={`${label}. Exact figures in the monthly chart below.`} className="relative h-9 w-full">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden>
+        <path d={geometry.area} fill="color-mix(in oklab, var(--kpi-accent) 10%, transparent)" />
+        <path d={geometry.line} fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.55} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span
+        aria-hidden
+        className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--kpi-accent) ring-2 ring-card"
+        style={{ left: `${geometry.last.x}%`, top: `${geometry.last.y}%` }}
+      />
     </div>
   );
 }
