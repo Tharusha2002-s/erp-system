@@ -61,6 +61,11 @@ async function Account({ params }: { params: PageProps<"/payments/suppliers/[id]
                 <dt className="text-xs text-muted-foreground">{label}</dt>
                 <dd className="font-medium">
                   <Money value={value} currency={currency} />
+                  {label === "Paid" && Number(balance.paidBefore) > 0 && (
+                    <span className="block text-xs font-normal text-muted-foreground" data-testid="supplier-paid-before">
+                      incl. <Money value={balance.paidBefore} currency={currency} /> already paid before the ERP (no cash)
+                    </span>
+                  )}
                 </dd>
               </div>
             ))}

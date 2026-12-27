@@ -16,7 +16,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { Decision } from "@/lib/purchases/rules";
 import { type PurchaseFormState, cancelPurchase, placeOrder } from "@/lib/purchases/actions";
-import { PAYMENT_METHODS } from "@/lib/purchases/validation";
+import { ALREADY_PAID, PAYMENT_METHODS } from "@/lib/purchases/validation";
+import { type PaymentKind, PaymentKindChoice } from "./payment-kind";
 import { printDocument } from "@/lib/native/print";
 
 const METHOD_LABEL: Record<string, string> = { CASH: "Cash", BANK_TRANSFER: "Bank transfer", CARD: "Card", CHEQUE: "Cheque", OTHER: "Other" };
@@ -97,6 +98,7 @@ function PlaceOrderForm({ id, number, total, onCancel }: { id: string; number: s
   const { state, pending, onSubmit } = useFormAction<PurchaseFormState>(placeOrder.bind(null, id), {});
   const fid = useFieldIds();
   const err = (key: string) => state.fieldErrors?.[key]?.[0];
+  const [paymentKind, setPaymentKind] = useState<PaymentKind>("now");
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
       <DialogHeader>
@@ -106,6 +108,13 @@ function PlaceOrderForm({ id, number, total, onCancel }: { id: string; number: s
         </DialogDescription>
       </DialogHeader>
       <FormAlert error={state.error} />
+      <PaymentKindChoice value={paymentKind} onChange={setPaymentKind} />
+      {paymentKind === ALREADY_PAID ? (
+        <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm" data-testid="already-paid-note">
+          The full total (Rs. {total}) is recorded as already paid before the ERP: the supplier is owed nothing, and no payment, cash or Money Out is recorded.
+        </p>
+      ) : (
+        <>
       <Field id={fid("amountPaid")} label="Amount paid now" error={err("amountPaid")} hint="Leave 0 to buy on credit.">
         <Input {...controlProps(fid("amountPaid"), err("amountPaid"), true, "amountPaid")} defaultValue="0" inputMode="decimal" autoComplete="off" />
       </Field>
@@ -121,6 +130,8 @@ function PlaceOrderForm({ id, number, total, onCancel }: { id: string; number: s
       <Field id={fid("paymentReference")} label="Payment reference" error={err("paymentReference")}>
         <Input {...controlProps(fid("paymentReference"), err("paymentReference"), false, "paymentReference")} maxLength={100} autoComplete="off" />
       </Field>
+        </>
+      )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
           Cancel

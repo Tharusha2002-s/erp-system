@@ -35,7 +35,15 @@ export type ValidPurchase = {
   total: string;
 };
 
-export type ValidPayment = { amount: string; method: PaymentMethodValue | null; reference: string | null };
+/**
+ * Payment when the order is placed. alreadyPaid (T122): the goods were paid for
+ * outside the ERP before being recorded - the purchase is settled in full with
+ * no payment, no cash and nothing owed (amount is then 0, no method).
+ */
+export type ValidPayment = { amount: string; method: PaymentMethodValue | null; reference: string | null; alreadyPaid: boolean };
+
+/** Form value of the payment choice: "now" (pay now, part or on credit; the default) or "already-paid". */
+export const ALREADY_PAID = "already-paid";
 
 type Errors = Record<string, string[]>;
 
@@ -179,6 +187,8 @@ export function retailPriceOf(raw: string, sellingPrice: string | null): { ok: t
 
 /** "Amount paid now" when placing the order (SRS 7.2 step 7). */
 export function validatePayment(formData: FormData, total: string): { ok: true; value: ValidPayment } | { ok: false; errors: Errors } {
+  // Already paid before recording in the ERP: no amount, method or reference is taken.
+  if (text(formData.get("paymentKind")) === ALREADY_PAID) return { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: true } };
   const errors: Errors = {};
   const raw = text(formData.get("amountPaid")) || "0";
   const amount = parseFixed(raw, 2, 12);
@@ -194,5 +204,5 @@ export function validatePayment(formData: FormData, total: string): { ok: true; 
   if (reference.length > 100) errors.paymentReference = ["Use 100 characters or fewer."];
 
   if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
-  return { ok: true, value: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: reference || null } };
+  return { ok: true, value: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: reference || null, alreadyPaid: false } };
 }

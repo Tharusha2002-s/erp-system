@@ -12,10 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { type Fixed, add, compare, lineTotal, parseFixed, sum, zero } from "@/lib/fixed-decimal";
+import { type Fixed, add, compare, lineTotal, parseFixed, sum, toPlainString, zero } from "@/lib/fixed-decimal";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import type { ProductOption, PurchaseFormState } from "@/lib/purchases/actions";
-import { PAYMENT_METHODS } from "@/lib/purchases/validation";
+import { ALREADY_PAID, PAYMENT_METHODS } from "@/lib/purchases/validation";
+import { type PaymentKind, PaymentKindChoice } from "./payment-kind";
 import { ProductPicker } from "./product-picker";
 
 export type PurchaseFormMode = "create" | "edit-draft" | "edit-ordered";
@@ -26,6 +27,8 @@ export type PurchaseFormInitial = {
   supplierInvoiceRef: string;
   notes: string;
   paid: string;
+  /** Ordered as "Already paid" before the ERP (T122): an edit keeps it fully paid at the new total. */
+  alreadyPaid?: boolean;
   lines: { product: ProductOption; quantity: string; unitCost: string; recommendedRetailPrice: string }[];
 };
 
@@ -72,6 +75,7 @@ function PurchaseFormInner({
   const [supplierId, setSupplierId] = useState(initial.supplierId);
   const [lines, setLines] = useState<Line[]>(() => initial.lines.map((line, i) => ({ ...line, key: `initial-${i}` })));
   const [amountPaid, setAmountPaid] = useState("0");
+  const [paymentKind, setPaymentKind] = useState<PaymentKind>("now");
 
   const update = (key: string, patch: Partial<Line>) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const remove = (key: string) => setLines((all) => all.filter((l) => l.key !== key));
@@ -264,6 +268,17 @@ function PurchaseFormInner({
           title="Payment now"
           description="Only recorded when you place the order. Leave 0 for credit: the balance becomes a supplier payable."
         >
+          <PaymentKindChoice value={paymentKind} onChange={setPaymentKind} className="sm:col-span-2" />
+          {paymentKind === ALREADY_PAID ? (
+            <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm sm:col-span-2" data-testid="already-paid-note">
+              <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span>
+                When you place the order, the full total ({incomplete ? "—" : formatMoney(toPlainString(subtotal))}) is recorded as already paid before the ERP: the
+                supplier is owed nothing, and no payment, cash or Money Out is recorded. Receive the goods with a GRN as usual.
+              </span>
+            </p>
+          ) : (
+            <>
           <Field id={fid("amountPaid")} label="Amount paid now" error={err("amountPaid")}>
             <Input
               {...controlProps(fid("amountPaid"), err("amountPaid"), false, "amountPaid")}
@@ -293,12 +308,23 @@ function PurchaseFormInner({
               </span>
             </p>
           )}
+            </>
+          )}
         </FormSection>
       ) : (
         <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          This order is already placed{Number(initial.paid) > 0 ? ` and Rs. ${initial.paid} has been paid` : ""}. Saving replaces its lines (and their empty batches); the new
-          total can&apos;t be less than what has been paid.
+          {initial.alreadyPaid ? (
+            <>
+              This order is already placed and marked <span className="font-medium text-foreground">Already paid</span> (before the ERP). Saving replaces its lines (and their
+              empty batches) and keeps it fully paid at the new total, with no cash payment.
+            </>
+          ) : (
+            <>
+              This order is already placed{Number(initial.paid) > 0 ? ` and Rs. ${initial.paid} has been paid` : ""}. Saving replaces its lines (and their empty batches); the
+              new total can&apos;t be less than what has been paid.
+            </>
+          )}
         </p>
       )}
 

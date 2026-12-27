@@ -213,13 +213,26 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
             <CardTitle>
               <h3>Payments</h3>
             </CardTitle>
-            <CardDescription>Payable = total − payments − supplier adjustments</CardDescription>
+            <CardDescription>Payable = total − payments − already paid − supplier adjustments</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <DetailList
               items={[
                 { label: "Grand total", value: money(purchase.total) },
                 { label: "Paid", value: <span data-testid="purchase-paid">{money(purchase.paid)}</span> },
+                ...(Number(purchase.paidBefore) > 0
+                  ? [
+                      {
+                        label: "Already paid (before the ERP)",
+                        value: (
+                          <span className="flex flex-col items-start" data-testid="purchase-paid-before">
+                            {money(purchase.paidBefore)}
+                            <span className="text-xs font-normal text-muted-foreground">Paid outside the ERP. No cash payment recorded.</span>
+                          </span>
+                        ),
+                      },
+                    ]
+                  : []),
                 ...(Number(purchase.adjusted) > 0 ? [{ label: "Supplier adjustments", value: money(purchase.adjusted) }] : []),
                 {
                   label: "Outstanding payable",

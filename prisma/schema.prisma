@@ -144,6 +144,7 @@ enum PurchaseAdjustmentType {
   SUPPLIER_DISCOUNT
   RETURN_TO_SUPPLIER
   OTHER
+  PAID_BEFORE_SYSTEM // "Already paid" (T122): paid outside the ERP before it was recorded; settles the purchase with no payment and no cash
 
   @@map("purchase_adjustment_type")
 }

@@ -18,8 +18,11 @@ import {
   PurchaseRuleError,
   createPendingBatches,
   deleteLinesAndPendingBatches,
+  paidBeforeOf,
   paymentStatusFor,
   recordPaymentAtPurchase,
+  settleAsPaidBefore,
+  voidPaidBefore,
   voidPurchasePayments,
 } from "./posting";
 import { getPurchaseFacts } from "./queries";
@@ -167,10 +170,17 @@ export async function savePurchase(id: string | null, _prev: PurchaseFormState, 
           previousStatus = facts.status;
           paidAmount = facts.paidAmount;
           adjustedAmount = facts.adjustedAmount;
-          if (new Prisma.Decimal(value.total).lessThan(paidAmount.plus(adjustedAmount))) {
-            throw new PurchaseRuleError(
-              `The new total (Rs. ${value.total}) is less than the amount already paid (Rs. ${paidAmount.plus(adjustedAmount).toFixed(2)}).`,
-            );
+          // An "Already paid" purchase (T122) stays fully paid at its new total: its settlement is
+          // replaced below. Real payments and supplier credits still can't exceed the total.
+          const paidBefore = await paidBeforeOf(tx, id);
+          const settled = paidAmount.plus(adjustedAmount).minus(paidBefore);
+          if (new Prisma.Decimal(value.total).lessThan(settled)) {
+            throw new PurchaseRuleError(`The new total (Rs. ${value.total}) is less than the amount already paid (Rs. ${settled.toFixed(2)}).`);
+          }
+          if (paidBefore.greaterThan(0)) {
+            await voidPaidBefore(tx, { purchaseId: id, userId: user.id, reason: "Purchase edited: already paid at the new total" });
+            await settleAsPaidBefore(tx, { purchaseId: id, amount: new Prisma.Decimal(value.total), day: value.purchaseDate, userId: user.id });
+            adjustedAmount = adjustedAmount.minus(paidBefore).plus(value.total);
           }
           const updated = await tx.purchase.update({
             where: { id },
@@ -180,6 +190,7 @@ export async function savePurchase(id: string | null, _prev: PurchaseFormState, 
               supplierInvoiceRef: value.supplierInvoiceRef,
               notes: value.notes,
               totalAmount: value.total,
+              adjustedAmount,
               paymentStatus: paymentStatusFor(new Prisma.Decimal(value.total), paidAmount, adjustedAmount),
             },
             select: { purchaseNumber: true },
@@ -233,6 +244,7 @@ export async function savePurchase(id: string | null, _prev: PurchaseFormState, 
               total: value.total,
               lines: value.lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitCost: l.unitCost })),
               paidNow: intent === "order" && !id ? payment?.amount ?? "0.00" : undefined,
+              alreadyPaid: intent === "order" && payment?.alreadyPaid ? true : undefined,
             },
             ipAddress: meta.ipAddress,
             userAgent: meta.userAgent,
@@ -261,7 +273,11 @@ export async function savePurchase(id: string | null, _prev: PurchaseFormState, 
   redirect(`/purchases/${purchaseId}?notice=${notice}`);
 }
 
-/** DRAFT -> ORDERED inside an existing transaction. */
+/**
+ * DRAFT -> ORDERED inside an existing transaction. Payment: an amount paid now
+ * (a supplier payment + cashbook entry), nothing (credit), or "Already paid"
+ * (T122): settled in full with no payment and no cash.
+ */
 async function placeOrderInTx(
   tx: Tx,
   input: { id: string; number: string; supplierId: string; total: string; purchaseDate: string; payment: ValidPayment; today: string; userId: string },
@@ -281,12 +297,15 @@ async function placeOrderInTx(
       userId: input.userId,
     });
   }
+  const adjusted = input.payment.alreadyPaid ? new Prisma.Decimal(input.total) : new Prisma.Decimal(0);
+  if (input.payment.alreadyPaid) await settleAsPaidBefore(tx, { purchaseId: input.id, amount: adjusted, day: input.purchaseDate, userId: input.userId });
   await tx.purchase.update({
     where: { id: input.id },
     data: {
       status: "ORDERED",
       paidAmount: paid,
-      paymentStatus: paymentStatusFor(new Prisma.Decimal(input.total), paid, new Prisma.Decimal(0)),
+      adjustedAmount: adjusted,
+      paymentStatus: paymentStatusFor(new Prisma.Decimal(input.total), paid, adjusted),
     },
   });
 }
@@ -344,7 +363,7 @@ export async function placeOrder(id: string, _prev: PurchaseFormState, formData:
             entityType: "purchase",
             entityId: id,
             before: { status: "DRAFT" },
-            after: { status: "ORDERED", paidNow: payment.value.amount },
+            after: { status: "ORDERED", paidNow: payment.value.amount, alreadyPaid: payment.value.alreadyPaid || undefined },
             ...meta,
           },
           tx,
@@ -390,7 +409,9 @@ export async function cancelPurchase(id: string, reasonInput: string): Promise<A
         if (!facts) throw new PurchaseRuleError("This purchase no longer exists.");
         const allowed = canCancel(facts);
         if (!allowed.allowed) throw new PurchaseRuleError(allowed.reason);
-        if (facts.adjustedAmount.greaterThan(0)) throw new PurchaseRuleError("This purchase has supplier adjustments. Void them first.");
+        // Its own "Already paid" settlement (T122) is voided with it; other supplier adjustments block.
+        const paidBefore = await paidBeforeOf(tx, id);
+        if (facts.adjustedAmount.minus(paidBefore).greaterThan(0)) throw new PurchaseRuleError("This purchase has supplier adjustments. Void them first.");
 
         const purchase = await tx.purchase.findUniqueOrThrow({ where: { id }, select: { supplierId: true, status: true, purchaseNumber: true, totalAmount: true } });
         if (purchase.status === "ORDERED") {
@@ -398,11 +419,13 @@ export async function cancelPurchase(id: string, reasonInput: string): Promise<A
           const lineIds = (await tx.purchaseLine.findMany({ where: { purchaseId: id }, select: { id: true } })).map((l) => l.id);
           await tx.stockBatch.updateMany({ where: { purchaseLineId: { in: lineIds }, status: "PENDING_RECEIPT" }, data: { status: "VOIDED" } });
         }
+        if (paidBefore.greaterThan(0)) await voidPaidBefore(tx, { purchaseId: id, userId: user.id, reason: `Purchase ${purchase.purchaseNumber} cancelled: ${reason}` });
         await tx.purchase.update({
           where: { id },
           data: {
             status: "CANCELLED",
             paidAmount: 0,
+            adjustedAmount: 0,
             paymentStatus: paymentStatusFor(purchase.totalAmount, new Prisma.Decimal(0), new Prisma.Decimal(0)),
             voidedAt: new Date(),
             voidedById: user.id,
@@ -417,7 +440,7 @@ export async function cancelPurchase(id: string, reasonInput: string): Promise<A
             entityId: id,
             reason,
             before: { status: purchase.status },
-            after: { status: "CANCELLED", voidedPayments },
+            after: { status: "CANCELLED", voidedPayments, alreadyPaidVoided: paidBefore.greaterThan(0) ? paidBefore.toFixed(2) : undefined },
             ...meta,
           },
           tx,
