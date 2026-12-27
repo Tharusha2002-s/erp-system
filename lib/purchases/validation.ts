@@ -42,8 +42,19 @@ export type ValidPurchase = {
  */
 export type ValidPayment = { amount: string; method: PaymentMethodValue | null; reference: string | null; alreadyPaid: boolean };
 
-/** Form value of the payment choice: "now" (pay now, part or on credit; the default) or "already-paid". */
+/** Form value of the "Already paid (Paid before ERP)" payment choice. */
 export const ALREADY_PAID = "already-paid";
+
+/**
+ * How a purchase is paid when the order is placed (form value "paymentKind"):
+ *   full          Pay now: the whole total, one supplier payment + Money Out
+ *   partial       Partially paid: the amount entered (more than 0, less than the total)
+ *   credit        Credit / Unpaid: nothing now, the total is owed to the supplier
+ *   already-paid  Already paid before the ERP (T122): settled, no cash, nothing owed
+ * Missing (older pages): the amount entered, 0 to the total, as before.
+ */
+export const PAYMENT_KINDS = ["full", "partial", "credit", ALREADY_PAID] as const;
+export type PaymentKindValue = (typeof PAYMENT_KINDS)[number];
 
 type Errors = Record<string, string[]>;
 
@@ -185,16 +196,22 @@ export function retailPriceOf(raw: string, sellingPrice: string | null): { ok: t
   return { ok: true, value: fmt(retail) };
 }
 
-/** "Amount paid now" when placing the order (SRS 7.2 step 7). */
+/** The payment when placing the order (SRS 7.2 step 7), by payment choice (PAYMENT_KINDS). */
 export function validatePayment(formData: FormData, total: string): { ok: true; value: ValidPayment } | { ok: false; errors: Errors } {
+  const kind = text(formData.get("paymentKind"));
   // Already paid before recording in the ERP: no amount, method or reference is taken.
-  if (text(formData.get("paymentKind")) === ALREADY_PAID) return { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: true } };
+  if (kind === ALREADY_PAID) return { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: true } };
+  // Credit / Unpaid: no payment now (leftover amount fields are ignored).
+  if (kind === "credit") return { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: false } };
   const errors: Errors = {};
-  const raw = text(formData.get("amountPaid")) || "0";
-  const amount = parseFixed(raw, 2, 12);
   const totalFixed = parseFixed(total, 2, 12)!;
+  // Pay now: exactly the total, computed here (never typed).
+  const raw = kind === "full" ? total : text(formData.get("amountPaid")) || "0";
+  const amount = parseFixed(raw, 2, 12);
   if (!amount) errors.amountPaid = ["Enter an amount of 0 or more (up to 2 decimals)."];
   else if (compare(amount, totalFixed) > 0) errors.amountPaid = ["The amount paid can't be more than the purchase total."];
+  else if (kind === "partial" && amount.units === 0n) errors.amountPaid = ["Enter the amount paid now (more than 0). If nothing is paid now, choose Credit / Unpaid."];
+  else if (kind === "partial" && compare(amount, totalFixed) === 0) errors.amountPaid = ["That is the whole total: choose Pay now."];
 
   const methodRaw = text(formData.get("paymentMethod"));
   const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;

@@ -12,11 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { type Fixed, add, compare, lineTotal, parseFixed, sum, toPlainString, zero } from "@/lib/fixed-decimal";
+import { type Fixed, add, compare, lineTotal, parseFixed, subtract, sum, toPlainString, zero } from "@/lib/fixed-decimal";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import type { ProductOption, PurchaseFormState } from "@/lib/purchases/actions";
 import { ALREADY_PAID, PAYMENT_METHODS } from "@/lib/purchases/validation";
-import { type PaymentKind, PaymentKindChoice } from "./payment-kind";
+import { ALREADY_PAID_TEXT, type PaymentKind, PaymentKindChoice } from "./payment-kind";
 import { ProductPicker } from "./product-picker";
 
 export type PurchaseFormMode = "create" | "edit-draft" | "edit-ordered";
@@ -75,7 +75,7 @@ function PurchaseFormInner({
   const [supplierId, setSupplierId] = useState(initial.supplierId);
   const [lines, setLines] = useState<Line[]>(() => initial.lines.map((line, i) => ({ ...line, key: `initial-${i}` })));
   const [amountPaid, setAmountPaid] = useState("0");
-  const [paymentKind, setPaymentKind] = useState<PaymentKind>("now");
+  const [paymentKind, setPaymentKind] = useState<PaymentKind>("credit");
 
   const update = (key: string, patch: Partial<Line>) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const remove = (key: string) => setLines((all) => all.filter((l) => l.key !== key));
@@ -264,51 +264,62 @@ function PurchaseFormInner({
       </section>
 
       {showPayment ? (
-        <FormSection
-          title="Payment now"
-          description="Only recorded when you place the order. Leave 0 for credit: the balance becomes a supplier payable."
-        >
+        <FormSection title="Payment" description="Only recorded when you place the order. Saving a draft records no payment.">
           <PaymentKindChoice value={paymentKind} onChange={setPaymentKind} className="sm:col-span-2" />
-          {paymentKind === ALREADY_PAID ? (
+          {paymentKind === ALREADY_PAID && (
             <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm sm:col-span-2" data-testid="already-paid-note">
               <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span>
-                When you place the order, the full total ({incomplete ? "—" : formatMoney(toPlainString(subtotal))}) is recorded as already paid before the ERP: the
-                supplier is owed nothing, and no payment, cash or Money Out is recorded. Receive the goods with a GRN as usual.
-              </span>
-            </p>
-          ) : (
-            <>
-          <Field id={fid("amountPaid")} label="Amount paid now" error={err("amountPaid")}>
-            <Input
-              {...controlProps(fid("amountPaid"), err("amountPaid"), false, "amountPaid")}
-              value={amountPaid}
-              onChange={(event) => setAmountPaid(event.target.value)}
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </Field>
-          <Field id={fid("paymentMethod")} label="Payment method" error={err("paymentMethod")}>
-            <NativeSelect {...controlProps(fid("paymentMethod"), err("paymentMethod"), false, "paymentMethod")} defaultValue="CASH">
-              {PAYMENT_METHODS.map((method) => (
-                <option key={method} value={method}>
-                  {METHOD_LABEL[method]}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          <Field id={fid("paymentReference")} label="Payment reference" error={err("paymentReference")} hint="Cheque or transfer number.">
-            <Input {...controlProps(fid("paymentReference"), err("paymentReference"), true, "paymentReference")} maxLength={100} autoComplete="off" />
-          </Field>
-          {paid && paid.units > 0n && (
-            <p className="self-end text-sm text-muted-foreground sm:col-span-1">
-              Payable after ordering:{" "}
-              <span className="font-medium text-foreground tabular-nums" data-testid="payable-after">
-                {compare(paid, subtotal) > 0 ? "—" : formatMoney(Number(subtotal.units - paid.units) / 100)}
+                {ALREADY_PAID_TEXT} The full total ({incomplete ? "—" : formatMoney(toPlainString(subtotal))}) is recorded as paid; the supplier is owed nothing. Receive the
+                goods with a GRN as usual.
               </span>
             </p>
           )}
+          {paymentKind === "credit" && (
+            <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm sm:col-span-2" data-testid="credit-note">
+              <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span>No payment now: the full total ({incomplete ? "—" : formatMoney(toPlainString(subtotal))}) is owed to the supplier. No Money Out is recorded.</span>
+            </p>
+          )}
+          {paymentKind === "partial" && (
+            <Field id={fid("amountPaid")} label="Amount paid now" error={err("amountPaid")}>
+              <Input
+                {...controlProps(fid("amountPaid"), err("amountPaid"), false, "amountPaid")}
+                value={amountPaid}
+                onChange={(event) => setAmountPaid(event.target.value)}
+                inputMode="decimal"
+                autoComplete="off"
+              />
+            </Field>
+          )}
+          {paymentKind === "full" && (
+            <p className="self-end text-sm text-muted-foreground" data-testid="pay-now-amount">
+              Paid now: <span className="font-medium text-foreground tabular-nums">{incomplete ? "—" : formatMoney(toPlainString(subtotal))}</span>
+            </p>
+          )}
+          {(paymentKind === "full" || paymentKind === "partial") && (
+            <>
+              <Field id={fid("paymentMethod")} label="Payment method" error={err("paymentMethod")}>
+                <NativeSelect {...controlProps(fid("paymentMethod"), err("paymentMethod"), false, "paymentMethod")} defaultValue="CASH">
+                  {PAYMENT_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {METHOD_LABEL[method]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field id={fid("paymentReference")} label="Payment reference" error={err("paymentReference")} hint="Cheque or transfer number.">
+                <Input {...controlProps(fid("paymentReference"), err("paymentReference"), true, "paymentReference")} maxLength={100} autoComplete="off" />
+              </Field>
             </>
+          )}
+          {paymentKind === "partial" && paid && paid.units > 0n && (
+            <p className="self-end text-sm text-muted-foreground sm:col-span-1">
+              Payable after ordering:{" "}
+              <span className="font-medium text-foreground tabular-nums" data-testid="payable-after">
+                {compare(paid, subtotal) > 0 ? "—" : formatMoney(toPlainString(subtract(subtotal, paid)))}
+              </span>
+            </p>
           )}
         </FormSection>
       ) : (

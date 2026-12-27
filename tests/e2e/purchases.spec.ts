@@ -127,6 +127,7 @@ test.describe("purchase lifecycle", () => {
     await biscuit.quantity.fill("1.5"); // Piece: whole numbers only
     await biscuit.cost.fill("40");
     await biscuit.retail.fill("55");
+    await v(page.getByRole("radio", { name: /^Partially paid/ })).check();
     await v(page.getByLabel("Amount paid now")).fill("100");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(v(page.getByText("This unit only allows whole numbers."))).toBeVisible();
@@ -160,6 +161,7 @@ test.describe("purchase lifecycle", () => {
     await openPurchase(page, purchaseId);
     await page.getByRole("button", { name: "Place order" }).click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: /^Partially paid/ }).check();
     await dialog.getByLabel("Amount paid now").fill("2000");
     await dialog.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();

@@ -5,7 +5,7 @@ import { ChevronRight, Plus, ShoppingCart } from "lucide-react";
 import { ClearFilters, DateFilter, FilterSelect, SearchInput, SortSelect } from "@/components/list/list-controls";
 import { ListCard, ListEmpty, Pagination, SortableHead } from "@/components/list/list-parts";
 import { ListSkeleton, PageIntro } from "@/components/page-parts";
-import { PaymentStatusBadge, PurchaseStatusBadge } from "@/components/status-badge";
+import { PurchasePaymentBadge, PurchaseStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
@@ -74,6 +74,17 @@ async function PurchaseList({ searchParams }: { searchParams: PageProps<"/purcha
             label="Filter by status"
             options={[{ value: "", label: "All statuses" }, ...Object.entries(PURCHASE_STATUS_LABEL).map(([value, label]) => ({ value, label }))]}
           />
+          <FilterSelect
+            param="payment"
+            label="Filter by payment"
+            options={[
+              { value: "", label: "Any payment" },
+              { value: "credit", label: "Credit / unpaid" },
+              { value: "partial", label: "Partially paid" },
+              { value: "paid", label: "Paid" },
+              { value: "already-paid", label: "Already paid (before ERP)" },
+            ]}
+          />
           <div className="flex items-center gap-2">
             <DateFilter param="from" label="From date" max={today} />
             <span className="text-sm text-muted-foreground" aria-hidden>
@@ -90,7 +101,7 @@ async function PurchaseList({ searchParams }: { searchParams: PageProps<"/purcha
               { value: "reference:asc", label: "Reference (A–Z)" },
             ]}
           />
-          <ClearFilters params={["q", "supplier", "status", "from", "to"]} />
+          <ClearFilters params={["q", "supplier", "status", "payment", "from", "to"]} />
         </>
       }
     >
@@ -136,7 +147,7 @@ async function PurchaseList({ searchParams }: { searchParams: PageProps<"/purcha
                     <TableCell>
                       <div className="flex flex-col items-start gap-1">
                         <PurchaseStatusBadge status={row.status} />
-                        {row.status !== "DRAFT" && row.status !== "CANCELLED" && <PaymentStatusBadge status={row.paymentStatus} />}
+                        {row.status !== "DRAFT" && row.status !== "CANCELLED" && <PurchasePaymentBadge status={row.paymentStatus} alreadyPaid={row.alreadyPaid} />}
                       </div>
                     </TableCell>
                     <TableCell>

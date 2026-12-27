@@ -113,7 +113,7 @@ test.describe("already paid purchases", () => {
     await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
 
     await newPurchase(page, [["Heritage Soap", "10", "500"]]);
-    await expect(v(page.getByRole("radio", { name: /Pay now, partly or on credit/ }))).toBeChecked(); // the default
+    await expect(v(page.getByRole("radio", { name: /^Credit \/ Unpaid/ }))).toBeChecked(); // the default: nothing paid, as before
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();
     ids.credit = purchaseIdFromUrl(page);
@@ -131,8 +131,11 @@ test.describe("already paid purchases", () => {
       ["Heritage Oil", "200", "400"],
     ]);
     await expect(v(page.getByTestId("grand-total"))).toHaveText(rs(180000));
-    await v(page.getByRole("radio", { name: /Already paid \(paid before recording in the ERP\)/ })).check();
-    await expect(v(page.getByTestId("already-paid-note"))).toContainText(`the full total (${rs(180000)}) is recorded as already paid`);
+    await v(page.getByRole("radio", { name: /^Already paid \(Paid before ERP\)/ })).check();
+    await expect(v(page.getByTestId("already-paid-note"))).toContainText(
+      "This purchase was already paid to the supplier before being recorded in the ERP system. No new cash transaction will be recorded.",
+    );
+    await expect(v(page.getByTestId("already-paid-note"))).toContainText(`The full total (${rs(180000)}) is recorded as paid`);
     await expect(v(page.getByLabel("Amount paid now"))).toHaveCount(0); // no payment fields
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();
@@ -243,6 +246,7 @@ test.describe("already paid purchases", () => {
     await login(page);
     const before = await money();
     await newPurchase(page, [["Heritage Soap", "4", "500"]]);
+    await v(page.getByRole("radio", { name: /^Partially paid/ })).check();
     await v(page.getByLabel("Amount paid now")).fill("1500");
     await page.getByRole("button", { name: "Place order" }).click();
     await expect(toast(page, "Order placed.")).toBeVisible();

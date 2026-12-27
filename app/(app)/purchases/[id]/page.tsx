@@ -6,7 +6,7 @@ import { Ban, ClipboardCheck } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { PurchaseActions } from "@/components/purchases/purchase-actions";
-import { GrnStatusBadge, PaymentStatusBadge, PurchaseStatusBadge, RecordStatusBadge } from "@/components/status-badge";
+import { GrnStatusBadge, PurchasePaymentBadge, PurchaseStatusBadge, RecordStatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
@@ -49,7 +49,7 @@ async function PurchaseDetail({ params }: { params: PageProps<"/purchases/[id]">
         badge={
           <span className="flex flex-wrap gap-1.5">
             <PurchaseStatusBadge status={purchase.status} />
-            {committed && <PaymentStatusBadge status={purchase.paymentStatus} />}
+            {committed && <PurchasePaymentBadge status={purchase.paymentStatus} alreadyPaid={Number(purchase.paidBefore) > 0} />}
           </span>
         }
         subtitle={

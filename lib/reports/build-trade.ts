@@ -240,7 +240,8 @@ export async function purchaseLines(f: ReportFilters): Promise<ReportTable> {
   const rows = await q<Raw>(Prisma.sql`
     SELECT p.id, p.purchase_number, p.purchase_date, p.status::text AS status, s.name AS supplier, pl.product_name_en_snapshot AS name, pl.sku_snapshot AS sku,
            pl.quantity, pl.received_quantity, pl.closed_quantity, pl.quantity - pl.received_quantity - pl.closed_quantity AS remaining, u.symbol AS unit,
-           pl.unit_cost, pl.line_total, p.total_amount
+           pl.unit_cost, pl.line_total, p.total_amount, p.payment_status::text AS payment,
+           EXISTS (SELECT 1 FROM ${T("purchase_adjustments")} a WHERE a.purchase_id = p.id AND a.type = 'PAID_BEFORE_SYSTEM' AND a.status = 'POSTED') AS already_paid
     FROM ${PURCHASE_FROM} JOIN ${T("suppliers")} s ON s.id = p.supplier_id
     WHERE ${purchaseWhere(f)} ORDER BY p.purchase_date DESC, p.purchase_number DESC, pl.line_no LIMIT ${ROW_CAP + 1}`);
   const shown = rows.slice(0, ROW_CAP);
@@ -262,6 +263,7 @@ export async function purchaseLines(f: ReportFilters): Promise<ReportTable> {
       col("total", "Line total", true),
       col("purchaseTotal", "Purchase total", true),
       col("status", "Status"),
+      col("payment", "Payment"),
     ],
     rows: shown.map((r) => ({
       purchase: text(r.purchase_number, `/purchases/${r.id}`),
@@ -278,6 +280,8 @@ export async function purchaseLines(f: ReportFilters): Promise<ReportTable> {
       total: money(r.line_total),
       purchaseTotal: money(r.total_amount),
       status: text(PURCHASE_STATUS_LABEL[r.status as keyof typeof PURCHASE_STATUS_LABEL]),
+      // Credit, partly paid, paid by payments, or already paid before the ERP (T122: no cash).
+      payment: text(r.already_paid && r.payment === "PAID" ? "Already paid (before ERP)" : r.payment === "UNPAID" ? "Credit / unpaid" : PAYMENT_STATUS_LABEL[r.payment as keyof typeof PAYMENT_STATUS_LABEL]),
     })),
     totals: { purchase: text(`${shown.length} lines`), total: money(sum(shown.map((r) => r.line_total)), "strong") },
     truncated: rows.length > ROW_CAP,

@@ -40,6 +40,11 @@ export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
   return <StatusBadge {...PAYMENT[status]} />;
 }
 
+/** A purchase's payment: "Already paid (before ERP)" when settled as paid before the ERP (T122), else its status. */
+export function PurchasePaymentBadge({ status, alreadyPaid }: { status: PaymentStatus; alreadyPaid: boolean }) {
+  return alreadyPaid && status === "PAID" ? <StatusBadge icon={CheckCircle2} tone="good" label="Already paid (before ERP)" /> : <PaymentStatusBadge status={status} />;
+}
+
 export function RecordStatusBadge({ status }: { status: RecordStatus }) {
   return status === "VOIDED" ? (
     <StatusBadge icon={Ban} tone="neutral" label="Voided" />

@@ -127,7 +127,26 @@ describe("validatePayment", () => {
     assert.deepEqual(pay({ paymentKind: "already-paid" }), expected);
     // Leftover payment fields (typed before choosing Already paid) are ignored, even invalid ones.
     assert.deepEqual(pay({ paymentKind: "already-paid", amountPaid: "9999999", paymentMethod: "BITCOIN", paymentReference: "x".repeat(500) }), expected);
-    // Anything else is the usual pay now / partly / credit.
+    // Anything else is the usual amount entered.
     assert.equal(pay({ paymentKind: "paid", amountPaid: "100" }).ok, false); // still needs a method
+  });
+
+  it("Pay now takes exactly the total (whatever was typed) and needs a method", () => {
+    assert.deepEqual(pay({ paymentKind: "full", amountPaid: "1", paymentMethod: "CASH" }), { ok: true, value: { amount: "5000.00", method: "CASH", reference: null, alreadyPaid: false } });
+    assert.deepEqual(Object.keys((pay({ paymentKind: "full" }) as { errors: object }).errors), ["paymentMethod"]);
+  });
+
+  it("Partially paid needs more than 0 and less than the total", () => {
+    assert.deepEqual(pay({ paymentKind: "partial", amountPaid: "2000", paymentMethod: "BANK_TRANSFER", paymentReference: "TRX-9" }), {
+      ok: true,
+      value: { amount: "2000.00", method: "BANK_TRANSFER", reference: "TRX-9", alreadyPaid: false },
+    });
+    assert.match((pay({ paymentKind: "partial", amountPaid: "0", paymentMethod: "CASH" }) as { errors: Record<string, string[]> }).errors.amountPaid[0], /Credit \/ Unpaid/);
+    assert.match((pay({ paymentKind: "partial", amountPaid: "5000", paymentMethod: "CASH" }) as { errors: Record<string, string[]> }).errors.amountPaid[0], /choose Pay now/);
+    assert.match((pay({ paymentKind: "partial", amountPaid: "5000.01", paymentMethod: "CASH" }) as { errors: Record<string, string[]> }).errors.amountPaid[0], /can't be more/);
+  });
+
+  it("Credit / Unpaid records no payment, whatever the other fields say", () => {
+    assert.deepEqual(pay({ paymentKind: "credit", amountPaid: "999", paymentMethod: "CASH" }), { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: false } });
   });
 });
