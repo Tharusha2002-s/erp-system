@@ -13,7 +13,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="min-h-dvh bg-muted/30 pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)] print:bg-white print:p-0">
       <Sidebar />
-      <div className="flex min-h-dvh flex-col lg:pl-64 print:pl-0">
+      <div className="flex min-h-dvh flex-col transition-[padding] duration-200 ease-out motion-reduce:transition-none lg:pl-(--app-sidebar-width) print:pl-0">
         <Header />
         <main className="flex-1 px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8 print:p-0">
           {children}

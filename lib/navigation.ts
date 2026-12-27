@@ -14,6 +14,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { ALL_REPORTS } from "@/lib/reports/catalog";
 
 export type NavItem = {
   href: string;
@@ -161,4 +162,160 @@ export function getNavItem(href: string): NavItem {
   const item = NAV_ITEMS.find((entry) => entry.href === href);
   if (!item) throw new Error(`Unknown navigation item: ${href}`);
   return item;
+}
+
+// ============================================================ sidebar menu ===
+
+/** A page in the sidebar. Every href is an existing route; nothing here creates pages. */
+export type NavChild = {
+  href: string;
+  label: string;
+  /** Other path prefixes that belong to this entry (e.g. a record's page under another module). */
+  also?: string[];
+  /** Highlight on this exact path only (an overview whose sub-pages have entries of their own). */
+  exact?: boolean;
+  /** /reports/view links: the report categories this entry stands for. */
+  reportCategories?: string[];
+};
+
+/** A top-level entry: a single page (href) or a group that opens to its pages (children). */
+export type NavEntry = { key: string; label: string; icon: LucideIcon; href?: string; children?: NavChild[] };
+
+/**
+ * The sidebar, grouped by how the owner works. Each page appears once; the
+ * module tabs (Payments, Inventory) and the report viewer keep the finer
+ * choices. One owner account sees every page (no roles exist), so nothing is
+ * filtered by permission.
+ */
+export const NAV_TREE: NavEntry[] = [
+  { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
+  {
+    key: "products",
+    label: "Products",
+    icon: Package,
+    children: [
+      { href: "/products", label: "All products" },
+      { href: "/products/new", label: "Add product" },
+      { href: "/products/categories", label: "Categories" },
+    ],
+  },
+  {
+    key: "inventory",
+    label: "Inventory",
+    icon: Boxes,
+    children: [
+      { href: "/inventory", label: "Stock overview", exact: true },
+      { href: "/inventory/batches", label: "Batches" },
+      { href: "/inventory/movements", label: "Stock movements" },
+      { href: "/inventory/adjustments", label: "Stock adjustments" },
+      { href: "/inventory/low-stock", label: "Low stock" },
+    ],
+  },
+  {
+    key: "purchasing",
+    label: "Purchasing",
+    icon: ShoppingCart,
+    children: [
+      { href: "/purchases", label: "Purchases" },
+      { href: "/purchases/new", label: "New purchase" },
+      { href: "/grn", label: "Goods received (GRN)" },
+      { href: "/suppliers", label: "Suppliers" },
+      { href: "/payments/payables", label: "Supplier balances", also: ["/payments/suppliers"] },
+    ],
+  },
+  {
+    key: "sales",
+    label: "Sales",
+    icon: Truck,
+    children: [
+      { href: "/deliveries", label: "Deliveries" },
+      { href: "/deliveries/new", label: "New delivery" },
+      { href: "/invoices", label: "Invoices" },
+    ],
+  },
+  {
+    key: "shops",
+    label: "Shops",
+    icon: Store,
+    children: [
+      { href: "/shops", label: "All shops" },
+      { href: "/shops/new", label: "Add shop" },
+      { href: "/payments/receivables", label: "Outstanding balances", also: ["/payments/shops"] },
+    ],
+  },
+  {
+    key: "payments",
+    label: "Payments",
+    icon: Wallet,
+    children: [
+      { href: "/payments", label: "Payments overview", exact: true },
+      { href: "/payments/received", label: "Shop payments", also: ["/payments/collect"] },
+      { href: "/payments/supplier-payments", label: "Supplier payments", also: ["/payments/pay-supplier"] },
+      { href: "/payments/adjustments", label: "Balance adjustments" },
+      { href: "/payments/cashbook", label: "Cashbook" },
+    ],
+  },
+  {
+    key: "expenses",
+    label: "Expenses",
+    icon: Receipt,
+    children: [
+      { href: "/expenses", label: "All expenses" },
+      { href: "/expenses/new", label: "Add expense" },
+      { href: "/expenses/categories", label: "Expense categories" },
+    ],
+  },
+  {
+    key: "reports",
+    label: "Reports",
+    icon: BarChart3,
+    children: [
+      { href: "/reports", label: "Reports overview", exact: true },
+      { href: "/reports/view?report=sales-trend", label: "Sales reports", reportCategories: ["sales"] },
+      { href: "/reports/view?report=purchases-trend", label: "Purchase reports", reportCategories: ["purchases", "grn"] },
+      { href: "/reports/view?report=profit-loss", label: "Profit & loss", reportCategories: ["profit"] },
+      { href: "/reports/view?report=stock-current", label: "Inventory reports", reportCategories: ["inventory", "batches", "movements"] },
+    ],
+  },
+  { key: "settings", label: "Settings", icon: Settings, href: "/settings" },
+];
+
+const REPORT_CATEGORY = new Map(ALL_REPORTS.map((r) => [r.kind as string, r.category]));
+const pathOf = (href: string) => href.split("?")[0];
+
+/** How well `pathname` matches an entry: 0 = not at all; a longer matching path wins. */
+function matchScore(pathname: string, path: string, exact = false): number {
+  if (pathname === path) return path.length + 1;
+  return !exact && pathname.startsWith(`${path}/`) ? path.length : 0;
+}
+
+/**
+ * The sidebar entry for a page: its group and, when one fits, its own link.
+ * The most specific path wins (/payments/receivables belongs to Shops, not to
+ * the Payments overview); a report opens under its category's link. A page
+ * with no link of its own (e.g. a less common report) still lights its group.
+ */
+export function activeNav(pathname: string, report?: string | null): { entry: string | null; child: string | null } {
+  const category = report ? REPORT_CATEGORY.get(report) : undefined;
+  let best = { entry: null as string | null, child: null as string | null, score: 0 };
+  for (const entry of NAV_TREE) {
+    if (entry.href) {
+      const score = matchScore(pathname, entry.href);
+      if (score > best.score) best = { entry: entry.key, child: null, score };
+      continue;
+    }
+    for (const child of entry.children ?? []) {
+      let score = 0;
+      if (child.reportCategories) score = pathname === pathOf(child.href) && category && child.reportCategories.includes(category) ? 10_000 : 0;
+      else for (const path of [pathOf(child.href), ...(child.also ?? [])]) score = Math.max(score, matchScore(pathname, path, child.exact && path === pathOf(child.href)));
+      if (score > best.score) best = { entry: entry.key, child: child.href, score };
+    }
+  }
+  if (best.entry) return { entry: best.entry, child: best.child };
+  // No link of its own: light the group whose pages it sits under.
+  for (const entry of NAV_TREE) {
+    const paths = (entry.children ?? []).flatMap((c) => [pathOf(c.href), ...(c.also ?? [])]);
+    if (paths.some((p) => matchScore(pathname, p) > 0)) return { entry: entry.key, child: null };
+  }
+  return { entry: null, child: null };
 }

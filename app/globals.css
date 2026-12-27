@@ -12,6 +12,17 @@
   }
 }
 
+/* Desktop sidebar collapsed to an icon rail (lib/sidebar.ts sets data-nav on <html>
+   before first paint). Phones and tablets use the drawer, so this is for lg screens. */
+@custom-variant nav-collapsed (&:where([data-nav="collapsed"] [data-desktop-sidebar], [data-nav="collapsed"] [data-desktop-sidebar] *));
+
+:root {
+  --app-sidebar-width: 16rem;
+}
+:root[data-nav="collapsed"] {
+  --app-sidebar-width: 4.5rem;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
