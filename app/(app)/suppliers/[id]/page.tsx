@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShoppingCart, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
+import { OpeningBalanceCard } from "@/components/finance/opening-balance-card";
 import { SupplierRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { ActiveBadge, PaymentStatusBadge, PurchaseStatusBadge } from "@/components/status-badge";
@@ -92,6 +93,7 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
             </div>
             <DetailList
               items={[
+                { label: "Opening balance", value: <span data-testid="supplier-account-opening">{formatMoney(supplier.opening.current?.amount ?? "0.00", currency)}</span> },
                 { label: "Purchases", value: String(supplier.counts.purchases) },
                 { label: "GRNs", value: String(supplier.counts.grns) },
                 { label: "Payments", value: String(supplier.counts.payments) },
@@ -104,6 +106,8 @@ async function SupplierDetail({ params }: { params: PageProps<"/suppliers/[id]">
           </CardContent>
         </Card>
       </div>
+
+      <OpeningBalanceCard party="supplier" id={supplier.id} opening={supplier.opening.current} voided={supplier.opening.voided} currency={currency} />
 
       <Card>
         <CardHeader>

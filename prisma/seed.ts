@@ -31,6 +31,7 @@ const SERIES: { documentType: DocumentType; prefix: string }[] = [
   { documentType: DocumentType.EXPENSE, prefix: "EXP" },
   { documentType: DocumentType.STOCK_ADJUSTMENT, prefix: "ADJ" },
   { documentType: DocumentType.SHOP_ADJUSTMENT, prefix: "SBA" },
+  { documentType: DocumentType.SUPPLIER_OPENING_BALANCE, prefix: "SOB" },
 ];
 
 async function main() {

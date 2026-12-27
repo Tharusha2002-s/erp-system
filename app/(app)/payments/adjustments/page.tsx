@@ -49,7 +49,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/payments/adjus
           <FilterSelect
             param="type"
             label="Filter by type"
-            options={[{ value: "", label: "All types" }, ...(["DISCOUNT", "BAD_DEBT_WRITE_OFF", "CORRECTION", "OTHER", "REVERSAL"] as const).map((t) => ({ value: t, label: ADJUSTMENT_TYPE_LABEL[t] }))]}
+            options={[{ value: "", label: "All types" }, ...(["DISCOUNT", "BAD_DEBT_WRITE_OFF", "CORRECTION", "OTHER", "OPENING_BALANCE", "REVERSAL"] as const).map((t) => ({ value: t, label: ADJUSTMENT_TYPE_LABEL[t] }))]}
           />
           <FilterSelect
             param="direction"

@@ -12,7 +12,7 @@ export function SupplierRecordActions({ id, name, isActive, inUse }: { id: strin
       editHref={`/suppliers/${id}/edit`}
       isActive={isActive}
       inUse={inUse}
-      inUseReason="Has purchase history, so it can't be deleted. Deactivate it instead."
+      inUseReason="Has purchase or balance history, so it can't be deleted. Deactivate it instead."
       deactivateEffect="It won't be offered for new purchases."
       onSetActive={(active) => setSupplierActive(id, active)}
       onDelete={() => deleteSupplier(id)}
@@ -28,7 +28,7 @@ export function ShopRecordActions({ id, name, isActive, inUse }: { id: string; n
       editHref={`/shops/${id}/edit`}
       isActive={isActive}
       inUse={inUse}
-      inUseReason="Has deliveries or payments, so it can't be deleted. Deactivate it instead."
+      inUseReason="Has deliveries, payments or balance records, so it can't be deleted. Deactivate it instead."
       deactivateEffect="It won't be offered for new deliveries."
       onSetActive={(active) => setShopActive(id, active)}
       onDelete={() => deleteShop(id)}

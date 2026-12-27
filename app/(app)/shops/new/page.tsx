@@ -1,6 +1,8 @@
 import { Suspense } from "react";
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
-import { SHOP_SECTIONS } from "@/components/master-data/contact-configs";
+import { io } from "next/cache";
+import { SHOP_SECTIONS, openingBalanceSection } from "@/components/master-data/contact-configs";
 import { ContactForm } from "@/components/master-data/contact-form";
 import { DetailSkeleton, PageHeading, PageIntro } from "@/components/page-parts";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,6 +24,7 @@ export default function NewShopPage({ searchParams }: PageProps<"/shops/new">) {
 async function NewShop({ searchParams }: { searchParams: PageProps<"/shops/new">["searchParams"] }) {
   // Opened from the delivery form ("+ New shop"): go back to the delivery afterwards.
   const forDelivery = first(await searchParams, "then") === "delivery";
+  await io(); // rendered per request: each form gets its own request id (a retried save creates the shop once)
   const back = forDelivery ? { href: "/deliveries/new", label: "New delivery" } : { href: "/shops", label: "All shops" };
   return (
     <>
@@ -31,13 +34,13 @@ async function NewShop({ searchParams }: { searchParams: PageProps<"/shops/new">
         <CardContent>
           <ContactForm
             action={createShop}
-            sections={SHOP_SECTIONS}
+            sections={[...SHOP_SECTIONS, openingBalanceSection("shop")]}
             initial={{}}
             isActive
             statusDescription="Inactive shops keep their invoices and balances but aren't offered for new deliveries."
             submitLabel={forDelivery ? "Create shop and continue" : "Create shop"}
             cancelHref={back.href}
-            hidden={forDelivery ? { then: "delivery" } : undefined}
+            hidden={{ requestId: randomUUID(), ...(forDelivery ? { then: "delivery" } : {}) }}
           />
         </CardContent>
       </Card>

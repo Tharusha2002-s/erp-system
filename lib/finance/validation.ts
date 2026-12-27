@@ -152,6 +152,37 @@ export function validatePayment(
   return { ok: true, value: { requestId, partyId, date, amount: fmt(amount), method: payMethod, reference, notes, allocations: valid } };
 }
 
+// ------------------------------------------------------ opening balances ---
+
+export type ValidOpeningBalance = { amount: string | null; note: string | null; requestId: string };
+
+/**
+ * Opening outstanding balance (T124) typed on the create shop / supplier
+ * form, or on the shop's / supplier's page. Optional on the create forms
+ * (blank or 0 = none); required (> 0) when added later. Thousands
+ * separators are accepted ("25,000"); negatives never are.
+ */
+export function validateOpeningBalance(formData: FormData, options: { required: boolean }): Result<ValidOpeningBalance> {
+  const { errors, fail, ok } = collector();
+  const raw = text(formData.get("openingBalance")).replace(/[,\s]/g, "");
+  let amount: string | null = null;
+  if (raw === "" && !options.required) amount = null;
+  else if (raw.startsWith("-")) fail("openingBalance", "The opening balance can't be negative.");
+  else {
+    const value = parseFixed(raw, 2, 12);
+    if (!value) fail("openingBalance", options.required ? "Enter the opening balance, greater than 0 (up to 2 decimals)." : "Enter 0 or more (up to 2 decimals).");
+    else if (compare(value, MAX_MONEY) > 0) fail("openingBalance", "This amount is too large.");
+    else if (value.units === 0n) {
+      if (options.required) fail("openingBalance", "Enter the opening balance, greater than 0 (up to 2 decimals).");
+    } else amount = fmt(value);
+  }
+  const note = optional(formData, "openingNote", 500, fail);
+  // The request id makes a retried or double-clicked save create the balance once.
+  const requestId = amount ? requestIdOf(formData, fail) : "";
+  if (!ok()) return { ok: false, errors };
+  return { ok: true, value: { amount, note, requestId } };
+}
+
 // ----------------------------------------------------------- adjustments ---
 
 export type ValidShopAdjustment = {

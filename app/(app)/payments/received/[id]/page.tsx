@@ -105,7 +105,7 @@ async function Detail({ params }: { params: PageProps<"/payments/received/[id]">
                       {i.number}
                     </Link>
                     <span className="text-xs text-muted-foreground">
-                      {i.kind === "invoice" ? "Invoice" : "Balance increase"} · {formatCalendarDate(i.date)} · total <Money value={i.total} currency={currency} />
+                      {i.kind === "invoice" ? "Invoice" : i.opening ? "Opening balance" : "Balance increase"} · {formatCalendarDate(i.date)} · total <Money value={i.total} currency={currency} />
                     </span>
                   </span>
                   <span className="flex flex-col items-end">

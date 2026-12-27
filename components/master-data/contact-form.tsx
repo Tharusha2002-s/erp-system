@@ -16,11 +16,13 @@ export type ContactField = {
   name: string;
   label: string;
   required?: boolean;
-  type?: "text" | "email" | "tel" | "textarea";
+  /** "money": an amount in rupees (decimal keypad on phones). */
+  type?: "text" | "email" | "tel" | "textarea" | "money";
   maxLength: number;
   hint?: string;
   wide?: boolean;
   autoComplete?: string;
+  placeholder?: string;
 };
 
 export type ContactSection = { title: string; description?: string; fields: ContactField[] };
@@ -74,6 +76,7 @@ function ContactFormInner({
               defaultValue: initial[field.name] ?? "",
               maxLength: field.maxLength,
               autoComplete: field.autoComplete ?? "off",
+              placeholder: field.placeholder,
             };
             return (
               <Field
@@ -91,7 +94,8 @@ function ContactFormInner({
                   <Input
                     {...props}
                     type={field.type === "email" ? "email" : field.type === "tel" ? "tel" : "text"}
-                    inputMode={field.type === "tel" ? "tel" : field.type === "email" ? "email" : undefined}
+                    inputMode={field.type === "tel" ? "tel" : field.type === "email" ? "email" : field.type === "money" ? "decimal" : undefined}
+                    className={field.type === "money" ? "tabular-nums" : undefined}
                   />
                 )}
               </Field>

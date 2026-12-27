@@ -117,7 +117,7 @@ export const REPORT_CATEGORIES: ReportCategory[] = [
     description: "Supplier performance and accounts.",
     reports: [
       { kind: "supplier-performance", label: "Supplier performance", description: "Purchases, goods received and payments in the period, outstanding now.", filters: [...P], internal: true },
-      { kind: "supplier-statement", label: "Supplier account statement", description: "Purchases, payments and supplier credits with a running balance.", filters: [...P, "supplier"], requiresSupplier: true, internal: true },
+      { kind: "supplier-statement", label: "Supplier account statement", description: "Opening balance, purchases, payments and supplier credits with a running balance.", filters: [...P, "supplier"], requiresSupplier: true, internal: true },
     ],
   },
   {
@@ -135,7 +135,7 @@ export const REPORT_CATEGORIES: ReportCategory[] = [
     description: "Receivables and payables now.",
     reports: [
       { kind: "receivables", label: "Shop outstanding", description: "Invoices − payments + increases − reductions per shop, with unpaid and part-paid invoice counts.", filters: ["shop"] },
-      { kind: "payables", label: "Supplier outstanding", description: "Purchases − payments − credits per supplier.", filters: ["supplier"], internal: true },
+      { kind: "payables", label: "Supplier outstanding", description: "Opening balance + purchases − payments − credits per supplier.", filters: ["supplier"], internal: true },
     ],
   },
   {

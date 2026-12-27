@@ -121,12 +121,15 @@ enum InvoiceAdjustmentType {
 /// Manual shop outstanding-balance adjustment (Stage 9). DISCOUNT and
 /// BAD_DEBT_WRITE_OFF only reduce; CORRECTION and OTHER go either way;
 /// REVERSAL undoes an earlier adjustment (opposite direction).
+/// OPENING_BALANCE (T124) is what the shop already owed before the ERP: an
+/// INCREASE, at most one in force per shop; not a sale, never profit or cash.
 enum ShopAdjustmentType {
   DISCOUNT
   BAD_DEBT_WRITE_OFF
   CORRECTION
   OTHER
   REVERSAL
+  OPENING_BALANCE
 
   @@map("shop_adjustment_type")
 }
@@ -178,6 +181,7 @@ enum DocumentType {
   EXPENSE
   STOCK_ADJUSTMENT
   SHOP_ADJUSTMENT // manual shop balance adjustment (SBA-), Stage 9
+  SUPPLIER_OPENING_BALANCE // what was owed to a supplier before the ERP (SOB-), T124
 
   @@map("document_type")
 }
@@ -207,25 +211,27 @@ model User {
 
   sessions Session[]
 
-  purchasesCreated           Purchase[]              @relation("PurchaseCreatedBy")
-  purchasesVoided            Purchase[]              @relation("PurchaseVoidedBy")
-  grnsReceived               GoodsReceivedNote[]     @relation("GrnReceivedBy")
-  grnsVoided                 GoodsReceivedNote[]     @relation("GrnVoidedBy")
-  deliveriesCreated          Delivery[]              @relation("DeliveryCreatedBy")
-  deliveriesVoided           Delivery[]              @relation("DeliveryVoidedBy")
-  deliveriesEdited           Delivery[]              @relation("DeliveryEditedBy")
-  customerPaymentsCreated    CustomerPayment[]       @relation("CustomerPaymentCreatedBy")
-  customerPaymentsVoided     CustomerPayment[]       @relation("CustomerPaymentVoidedBy")
-  invoiceAdjustmentsCreated  InvoiceAdjustment[]     @relation("InvoiceAdjustmentCreatedBy")
-  invoiceAdjustmentsVoided   InvoiceAdjustment[]     @relation("InvoiceAdjustmentVoidedBy")
-  supplierPaymentsCreated    SupplierPayment[]       @relation("SupplierPaymentCreatedBy")
-  supplierPaymentsVoided     SupplierPayment[]       @relation("SupplierPaymentVoidedBy")
-  purchaseAdjustmentsCreated PurchaseAdjustment[]    @relation("PurchaseAdjustmentCreatedBy")
-  purchaseAdjustmentsVoided  PurchaseAdjustment[]    @relation("PurchaseAdjustmentVoidedBy")
-  expensesCreated            Expense[]               @relation("ExpenseCreatedBy")
-  expensesVoided             Expense[]               @relation("ExpenseVoidedBy")
+  purchasesCreated           Purchase[]               @relation("PurchaseCreatedBy")
+  purchasesVoided            Purchase[]               @relation("PurchaseVoidedBy")
+  grnsReceived               GoodsReceivedNote[]      @relation("GrnReceivedBy")
+  grnsVoided                 GoodsReceivedNote[]      @relation("GrnVoidedBy")
+  deliveriesCreated          Delivery[]               @relation("DeliveryCreatedBy")
+  deliveriesVoided           Delivery[]               @relation("DeliveryVoidedBy")
+  deliveriesEdited           Delivery[]               @relation("DeliveryEditedBy")
+  customerPaymentsCreated    CustomerPayment[]        @relation("CustomerPaymentCreatedBy")
+  customerPaymentsVoided     CustomerPayment[]        @relation("CustomerPaymentVoidedBy")
+  invoiceAdjustmentsCreated  InvoiceAdjustment[]      @relation("InvoiceAdjustmentCreatedBy")
+  invoiceAdjustmentsVoided   InvoiceAdjustment[]      @relation("InvoiceAdjustmentVoidedBy")
+  supplierPaymentsCreated    SupplierPayment[]        @relation("SupplierPaymentCreatedBy")
+  supplierPaymentsVoided     SupplierPayment[]        @relation("SupplierPaymentVoidedBy")
+  purchaseAdjustmentsCreated PurchaseAdjustment[]     @relation("PurchaseAdjustmentCreatedBy")
+  purchaseAdjustmentsVoided  PurchaseAdjustment[]     @relation("PurchaseAdjustmentVoidedBy")
+  expensesCreated            Expense[]                @relation("ExpenseCreatedBy")
+  expensesVoided             Expense[]                @relation("ExpenseVoidedBy")
   stockAdjustmentsCreated    StockAdjustment[]
   shopAdjustmentsCreated     ShopBalanceAdjustment[]
+  supplierOpeningsCreated    SupplierOpeningBalance[] @relation("SupplierOpeningCreatedBy")
+  supplierOpeningsVoided     SupplierOpeningBalance[] @relation("SupplierOpeningVoidedBy")
   stockMovementsCreated      StockMovement[]
   cashbookEntriesCreated     CashbookEntry[]
   auditLogs                  AuditLog[]
@@ -402,6 +408,7 @@ model Supplier {
   stockBatches     StockBatch[]
   grns             GoodsReceivedNote[]
   supplierPayments SupplierPayment[]
+  openingBalances  SupplierOpeningBalance[]
 
   @@index([name])
   @@map("suppliers")
@@ -962,18 +969,60 @@ model SupplierPayment {
   @@map("supplier_payments")
 }
 
+/// Part of a supplier payment applied to one payable item: a purchase or the
+/// supplier's opening balance (T124), exactly one.
 model SupplierPaymentAllocation {
   id                String  @id @default(uuid(7)) @db.Uuid
   supplierPaymentId String  @map("supplier_payment_id") @db.Uuid
-  purchaseId        String  @map("purchase_id") @db.Uuid
+  purchaseId        String? @map("purchase_id") @db.Uuid
+  openingBalanceId  String? @map("opening_balance_id") @db.Uuid
   amount            Decimal @db.Decimal(14, 2)
 
-  supplierPayment SupplierPayment @relation(fields: [supplierPaymentId], references: [id], onDelete: Restrict)
-  purchase        Purchase        @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  supplierPayment SupplierPayment         @relation(fields: [supplierPaymentId], references: [id], onDelete: Restrict)
+  purchase        Purchase?               @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  openingBalance  SupplierOpeningBalance? @relation(fields: [openingBalanceId], references: [id], onDelete: Restrict)
 
   @@unique([supplierPaymentId, purchaseId])
+  @@unique([supplierPaymentId, openingBalanceId])
   @@index([purchaseId])
+  @@index([openingBalanceId])
   @@map("supplier_payment_allocations")
+}
+
+/// What was already owed to a supplier before the ERP (T124), entered when
+/// the supplier is created (or later on the supplier's page). Numbered
+/// SOB-YYYY-NNNNNN. A payable item of its own: supplier payments settle it
+/// like a purchase (paid_amount / payment_status are caches of the posted
+/// allocations). Not a purchase: no stock, no purchase totals, no expense,
+/// no profit and no cash. At most one POSTED per supplier; a mistake is
+/// corrected by voiding it (only while nothing is paid) and entering it again.
+/// Outstanding(supplier) = Σ purchase (total - paid - adjusted) + Σ posted opening (amount - paid).
+model SupplierOpeningBalance {
+  id                   String        @id @default(uuid(7)) @db.Uuid
+  balanceNumber        String        @unique @map("balance_number")
+  supplierId           String        @map("supplier_id") @db.Uuid
+  supplierNameSnapshot String        @map("supplier_name_snapshot")
+  balanceDate          DateTime      @map("balance_date") @db.Date
+  amount               Decimal       @db.Decimal(14, 2) /// positive
+  paidAmount           Decimal       @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  paymentStatus        PaymentStatus @default(UNPAID) @map("payment_status")
+  notes                String?
+  status               RecordStatus  @default(POSTED)
+  requestId            String?       @unique @map("request_id") @db.Uuid /// one per form submission
+  createdById          String        @map("created_by_id") @db.Uuid
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  voidedAt             DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById           String?       @map("voided_by_id") @db.Uuid
+  voidReason           String?       @map("void_reason")
+
+  supplier    Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy   User                        @relation("SupplierOpeningCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy    User?                       @relation("SupplierOpeningVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  allocations SupplierPaymentAllocation[]
+
+  @@index([supplierId, balanceDate])
+  @@map("supplier_opening_balances")
 }
 
 /// Reduces a supplier payable without cash (GRN shortage/rejection, discount).

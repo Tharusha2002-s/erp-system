@@ -100,10 +100,11 @@ async function Detail({ params }: { params: PageProps<"/payments/supplier-paymen
               {p.items.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-3 py-2 text-sm" data-testid="supplier-payment-item">
                   <span className="flex flex-col">
-                    <Link href={`/purchases/${i.id}`} className="font-medium hover:underline">
+                    <Link href={i.kind === "opening" ? `/suppliers/${p.supplier.id}` : `/purchases/${i.id}`} className="font-medium hover:underline">
                       {i.number}
                     </Link>
                     <span className="text-xs text-muted-foreground">
+                      {i.kind === "opening" ? "Opening balance · " : ""}
                       {formatCalendarDate(i.date)} · total <Money value={i.total} currency={currency} />
                     </span>
                   </span>

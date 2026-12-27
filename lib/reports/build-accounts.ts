@@ -56,12 +56,12 @@ export async function shopStatement(f: ReportFilters): Promise<ReportTable | nul
   return statementTable({ ...st, name: st.shop.name }, `Statement: ${st.shop.name}`);
 }
 
-/** Supplier statement: purchases (+), payments (−), supplier credits from GRNs (−). Closing = what is owed. */
+/** Supplier statement: opening balance owed before the ERP (+, T124), purchases (+), payments (−), supplier credits from GRNs (−). Closing = what is owed. */
 export async function supplierStatement(f: ReportFilters): Promise<ReportTable | null> {
   if (!f.supplier) return null;
   const supplier = await prisma.supplier.findUnique({ where: { id: f.supplier }, select: { name: true } });
   if (!supplier) return null;
-  const [purchases, payments, credits] = await Promise.all([
+  const [purchases, payments, credits, openings] = await Promise.all([
     prisma.purchase.findMany({
       where: { supplierId: f.supplier, status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] } },
       select: { id: true, purchaseNumber: true, purchaseDate: true, createdAt: true, totalAmount: true, supplierInvoiceRef: true },
@@ -71,8 +71,18 @@ export async function supplierStatement(f: ReportFilters): Promise<ReportTable |
       where: { status: "POSTED", purchase: { supplierId: f.supplier, status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] } } },
       select: { id: true, adjustmentDate: true, createdAt: true, type: true, amount: true, reason: true, purchase: { select: { id: true, purchaseNumber: true } } },
     }),
+    prisma.supplierOpeningBalance.findMany({ where: { supplierId: f.supplier, status: "POSTED" }, select: { balanceNumber: true, balanceDate: true, createdAt: true, amount: true } }),
   ]);
   const events: StatementEvent[] = [
+    ...openings.map((o) => ({
+      day: fromDbDate(o.balanceDate),
+      at: o.createdAt.toISOString(),
+      kind: "INVOICE" as const,
+      reference: o.balanceNumber,
+      description: "Opening balance owed before the ERP",
+      href: `/suppliers/${f.supplier}`,
+      change: o.amount.toFixed(2),
+    })),
     ...purchases.map((p) => ({
       day: fromDbDate(p.purchaseDate),
       at: p.createdAt.toISOString(),

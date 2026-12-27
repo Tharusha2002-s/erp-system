@@ -1,9 +1,8 @@
 import "server-only";
 
 import { verifySession } from "@/lib/auth/dal";
-import { Prisma } from "@/lib/generated/prisma/client";
-import { PaymentStatus } from "@/lib/generated/prisma/enums";
-import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
+import { getSupplierOpening, supplierBalances } from "@/lib/finance/queries";
+import type { Prisma } from "@/lib/generated/prisma/client";
 import { PAGE_SIZE, type ListParams, type RawSearchParams, parseListParams, statusWhere } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { fromDbDate } from "@/lib/time";
@@ -16,34 +15,10 @@ export function parseSupplierListParams(raw: RawSearchParams): SupplierListParam
   return parseListParams(raw, SUPPLIER_SORTS, { sort: "name", dir: "asc" });
 }
 
-const ZERO = new Prisma.Decimal(0);
-
-const committed = { in: [...COMMITTED_PURCHASE_STATUSES] };
-
-/** Supplier payable (SRS 5.2): purchase total - payments - approved adjustments; ordered/received purchases only. */
+/** Supplier payable (SRS 5.2 + T124): purchases - payments - credits, plus any opening balance still owed. */
 async function payables(supplierIds: string[]) {
-  if (supplierIds.length === 0) return new Map<string, { outstanding: string; purchases: number }>();
-  const [open, all] = await Promise.all([
-    prisma.purchase.groupBy({
-      by: ["supplierId"],
-      where: { supplierId: { in: supplierIds }, status: committed, paymentStatus: { not: PaymentStatus.PAID } },
-      _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
-    }),
-    prisma.purchase.groupBy({
-      by: ["supplierId"],
-      where: { supplierId: { in: supplierIds }, status: committed },
-      _count: true,
-    }),
-  ]);
-  const counts = new Map(all.map((row) => [row.supplierId, row._count]));
-  const map = new Map<string, { outstanding: string; purchases: number }>();
-  for (const id of supplierIds) map.set(id, { outstanding: "0.00", purchases: counts.get(id) ?? 0 });
-  for (const row of open) {
-    const s = row._sum;
-    const outstanding = (s.totalAmount ?? ZERO).minus(s.paidAmount ?? ZERO).minus(s.adjustedAmount ?? ZERO);
-    map.set(row.supplierId, { outstanding: outstanding.toFixed(2), purchases: counts.get(row.supplierId) ?? 0 });
-  }
-  return map;
+  const balances = await supplierBalances(supplierIds);
+  return new Map(supplierIds.map((id) => [id, { outstanding: balances.get(id)?.outstanding ?? "0.00", purchases: balances.get(id)?.purchaseCount ?? 0 }]));
 }
 
 export type SupplierRow = {
@@ -92,11 +67,12 @@ export async function getSupplier(id: string) {
   await verifySession();
   const supplier = await prisma.supplier.findUnique({
     where: { id },
-    include: { _count: { select: { purchases: true, grns: true, supplierPayments: true, stockBatches: true } } },
+    include: { _count: { select: { purchases: true, grns: true, supplierPayments: true, stockBatches: true, openingBalances: true } } },
   });
   if (!supplier) return null;
-  const [balance, recentPurchases] = await Promise.all([
-    payables([id]),
+  const [balances, opening, recentPurchases] = await Promise.all([
+    supplierBalances([id]),
+    getSupplierOpening(id),
     prisma.purchase.findMany({
       where: { supplierId: id },
       orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
@@ -109,7 +85,10 @@ export async function getSupplier(id: string) {
     ...fields,
     createdAt: supplier.createdAt.toISOString(),
     updatedAt: supplier.updatedAt.toISOString(),
-    outstanding: balance.get(id)?.outstanding ?? "0.00",
+    outstanding: balances.get(id)?.outstanding ?? "0.00",
+    /** Account figures (T124): purchases, paid, credits, the opening balance. */
+    account: balances.get(id) ?? null,
+    opening,
     counts: { purchases: _count.purchases, grns: _count.grns, payments: _count.supplierPayments, batches: _count.stockBatches },
     inUse: Object.values(_count).some((count) => count > 0),
     recentPurchases: recentPurchases.map((p) => ({

@@ -26,6 +26,7 @@ const NOTICES: Record<string, string> = {
   "adjustment-created": "Stock adjusted. The change was recorded in the batch's movement history.",
   "payment-recorded": "Payment recorded. The invoices and the shop's balance are updated, with one money-in cashbook entry.",
   "adjustment-saved": "Balance adjustment saved. No cash was recorded.",
+  "opening-balance-saved": "Opening balance saved. No cash, sale or purchase was recorded.",
   "supplier-payment-recorded": "Supplier payment recorded, with one money-out cashbook entry.",
   "expense-recorded": "Expense recorded, with one money-out cashbook entry.",
   "cash-entry-recorded": "Cashbook entry recorded.",

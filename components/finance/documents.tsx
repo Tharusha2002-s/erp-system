@@ -84,7 +84,7 @@ export function PaymentReceipt({ payment }: { payment: NonNullable<Awaited<Retur
         <tbody>
           {payment.items.map((i) => (
             <tr key={i.id} className="border-b border-neutral-200">
-              <td className="py-2 pr-2 font-medium">{i.kind === "invoice" ? `Invoice ${i.number}` : `Balance ${i.number}`}</td>
+              <td className="py-2 pr-2 font-medium">{i.kind === "invoice" ? `Invoice ${i.number}` : i.opening ? `Opening balance ${i.number}` : `Balance ${i.number}`}</td>
               <td className="py-2 pr-2">{formatCalendarDate(i.date)}</td>
               <td className="py-2 pr-2 text-right tabular-nums">{money(i.total)}</td>
               <td className="py-2 pr-2 text-right tabular-nums">{money(i.applied)}</td>
@@ -141,7 +141,7 @@ export function SupplierVoucher({ payment }: { payment: NonNullable<Awaited<Retu
               <td className="py-2 pr-2 font-medium">
                 {i.number} <span className="font-normal text-neutral-500">({formatCalendarDate(i.date)})</span>
               </td>
-              <td className="py-2 pr-2">{i.supplierRef ?? "—"}</td>
+              <td className="py-2 pr-2">{i.kind === "opening" ? "Opening balance" : (i.supplierRef ?? "—")}</td>
               <td className="py-2 pr-2 text-right tabular-nums">{money(i.total)}</td>
               <td className="py-2 pr-2 text-right tabular-nums">{money(i.applied)}</td>
               <td className="py-2 text-right tabular-nums">{money(i.outstanding)}</td>

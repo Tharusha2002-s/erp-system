@@ -79,6 +79,11 @@ async function Account({ params }: { params: PageProps<"/payments/shops/[id]">["
                 <dt className="text-xs text-muted-foreground">{label}</dt>
                 <dd className="font-medium">
                   <Money value={value} currency={currency} testId={testId} />
+                  {testId === "account-increases" && Number(balance.opening) > 0 && (
+                    <span className="block text-xs font-normal text-muted-foreground" data-testid="account-opening">
+                      incl. <Money value={balance.opening} currency={currency} /> opening balance (owed before the ERP)
+                    </span>
+                  )}
                 </dd>
               </div>
             ))}
@@ -114,7 +119,7 @@ async function Account({ params }: { params: PageProps<"/payments/shops/[id]">["
                       {i.number}
                     </Link>
                     <span className="text-xs text-muted-foreground">
-                      {i.kind === "invoice" ? "Invoice" : "Balance increase"} · {formatCalendarDate(i.day)} · total <Money value={i.amount} currency={currency} />
+                      {i.kind === "invoice" ? "Invoice" : i.opening ? "Opening balance" : "Balance increase"} · {formatCalendarDate(i.day)} · total <Money value={i.amount} currency={currency} />
                     </span>
                   </span>
                   <Money value={i.outstanding} currency={currency} className="font-semibold" testId="open-item-outstanding" />

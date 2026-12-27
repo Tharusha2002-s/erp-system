@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText, Scale, Truck, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
+import { OpeningBalanceCard } from "@/components/finance/opening-balance-card";
 import { ShopRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
 import { ActiveBadge, DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
@@ -108,6 +109,9 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
             </div>
             <DetailList
               items={[
+                { label: "Opening balance", value: <span data-testid="shop-account-opening">{formatMoney(shop.opening?.amount ?? "0.00", currency)}</span> },
+                { label: "Invoiced (sales)", value: <span data-testid="shop-account-invoiced">{formatMoney(shop.account.invoiced, currency)}</span> },
+                { label: "Payments received", value: <span data-testid="shop-account-paid">{formatMoney(shop.account.paid, currency)}</span> },
                 { label: "Deliveries", value: String(shop.counts.deliveries) },
                 { label: "Payments", value: String(shop.counts.payments) },
               ]}
@@ -118,6 +122,8 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
           </CardContent>
         </Card>
       </div>
+
+      <OpeningBalanceCard party="shop" id={shop.id} opening={shop.opening} currency={currency} />
 
       <Card>
         <CardHeader>

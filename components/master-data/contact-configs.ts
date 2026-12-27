@@ -49,3 +49,30 @@ export const SHOP_SECTIONS: ContactSection[] = [
     fields: [{ name: "notes", label: "Notes", type: "textarea", maxLength: 2000, wide: true }],
   },
 ];
+
+/**
+ * Opening outstanding balance (T124), on the create forms only: what the shop
+ * already owes, or what is already owed to the supplier, from before the ERP.
+ * Changed later only through a reversal / void and a new entry, never by
+ * editing the shop or supplier.
+ */
+export function openingBalanceSection(party: "shop" | "supplier"): ContactSection {
+  return {
+    title: "Opening balance",
+    description:
+      party === "shop"
+        ? "Money this shop already owes you from before you started using the ERP. Leave it empty if nothing is owed."
+        : "Money you already owe this supplier from before you started using the ERP. Leave it empty if nothing is owed.",
+    fields: [
+      {
+        name: "openingBalance",
+        label: party === "shop" ? "Opening outstanding balance (Rs.)" : "Opening outstanding payable (Rs.)",
+        type: "money",
+        maxLength: 20,
+        placeholder: "0.00",
+        hint: party === "shop" ? "Added to what the shop owes. Not a sale: no profit, stock or cash." : "Added to what you owe the supplier. Not a purchase: no stock, expense or cash.",
+      },
+      { name: "openingNote", label: "Opening balance note", maxLength: 500, hint: "For example: balance from the old credit book." },
+    ],
+  };
+}

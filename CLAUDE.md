@@ -18,7 +18,7 @@ npm run test:unit           # node:test unit tests
 npm run test:e2e            # production build + Playwright on a DISPOSABLE e2e_ schema (needs .env.local)
 npm run build               # production build
 npm run db:check            # read-only database health check
-npm run db:integrity        # read-only reconciliation of stock / money caches (20 rules)
+npm run db:integrity        # read-only reconciliation of stock / money caches (23 rules)
 npm run android:debug       # debug APK (local test server via adb reverse)
 npm run brand:icons         # favicon + web + Android icons (-- --logo file.png for the business logo)
 ```

@@ -3,7 +3,7 @@ import "server-only";
 import { verifySession } from "@/lib/auth/dal";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { PAGE_SIZE, type ListParams, type RawSearchParams, first, parseListParams, statusWhere } from "@/lib/list-params";
-import { shopBalances } from "@/lib/finance/queries";
+import { getShopOpening, shopBalances } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
 
 export const SHOP_SORTS = ["name", "city", "updated"] as const;
@@ -87,18 +87,22 @@ export async function getShop(id: string) {
   await verifySession();
   const shop = await prisma.shop.findUnique({
     where: { id },
-    include: { _count: { select: { deliveries: true, customerPayments: true } } },
+    include: { _count: { select: { deliveries: true, customerPayments: true, balanceAdjustments: true } } },
   });
   if (!shop) return null;
-  const balance = await receivables([id]);
+  const [balances, opening] = await Promise.all([shopBalances([id]), getShopOpening(id)]);
+  const balance = balances.get(id);
   const { _count, ...fields } = shop;
   return {
     ...fields,
     createdAt: shop.createdAt.toISOString(),
     updatedAt: shop.updatedAt.toISOString(),
-    outstanding: balance.get(id)?.outstanding ?? "0.00",
+    outstanding: balance?.outstanding ?? "0.00",
+    /** Account figures (T124): invoiced, received, the opening balance, outstanding now. */
+    account: { invoiced: balance?.invoiced ?? "0.00", paid: balance?.paid ?? "0.00", increases: balance?.increases ?? "0.00", reductions: balance?.reductions ?? "0.00" },
+    opening,
     counts: { deliveries: _count.deliveries, payments: _count.customerPayments },
-    inUse: _count.deliveries > 0 || _count.customerPayments > 0,
+    inUse: _count.deliveries > 0 || _count.customerPayments > 0 || _count.balanceAdjustments > 0,
   };
 }
 export type ShopDetail = NonNullable<Awaited<ReturnType<typeof getShop>>>;
