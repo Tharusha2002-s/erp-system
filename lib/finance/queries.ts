@@ -609,7 +609,10 @@ export type SupplierBalance = {
   name: string;
   isActive: boolean;
   purchased: string;
+  /** Payments plus what was already paid before the ERP (T122). */
   paid: string;
+  paidBefore: string;
+  /** Supplier credits (GRN shortages, rejections...). */
   adjusted: string;
   outstanding: string;
   openPurchases: number;
@@ -622,6 +625,7 @@ type SupplierRow = {
   is_active: boolean;
   purchased: unknown;
   paid: unknown;
+  paid_before: unknown;
   adjusted: unknown;
   outstanding: unknown;
   open_purchases: number;
@@ -629,10 +633,19 @@ type SupplierRow = {
   total_count: number;
 };
 
-/** Payable = purchase total - payments - supplier credits, over ordered or received purchases. */
+/**
+ * Payable = purchase total - payments - supplier credits, over ordered or received purchases.
+ * "Already paid" before the ERP (T122) is stored as a settlement adjustment: it is shown under
+ * Paid (not as a supplier credit); the payable is the same either way.
+ */
 function supplierSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
   return Prisma.sql`
-    WITH pur AS (
+    WITH pb AS (
+      SELECT p.supplier_id, SUM(a.amount) AS paid_before
+      FROM ${sqlTable("purchase_adjustments")} a JOIN ${sqlTable("purchases")} p ON p.id = a.purchase_id
+      WHERE a.type = 'PAID_BEFORE_SYSTEM' AND a.status = 'POSTED' AND p.status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED')
+      GROUP BY p.supplier_id),
+    pur AS (
       SELECT supplier_id, SUM(total_amount) AS purchased, SUM(paid_amount) AS paid, SUM(adjusted_amount) AS adjusted,
              SUM(total_amount - paid_amount - adjusted_amount) AS outstanding,
              COUNT(*) FILTER (WHERE payment_status <> 'PAID') AS open_purchases
@@ -640,9 +653,11 @@ function supplierSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
     pay AS (SELECT supplier_id, MAX(payment_date) AS last_payment FROM ${sqlTable("supplier_payments")} WHERE status = 'POSTED' GROUP BY supplier_id),
     b AS (
       SELECT s.id, s.name, s.is_active, s.contact_person, s.phone,
-             COALESCE(pur.purchased, 0) AS purchased, COALESCE(pur.paid, 0) AS paid, COALESCE(pur.adjusted, 0) AS adjusted,
+             COALESCE(pur.purchased, 0) AS purchased,
+             COALESCE(pur.paid, 0) + COALESCE(pb.paid_before, 0) AS paid, COALESCE(pb.paid_before, 0) AS paid_before,
+             COALESCE(pur.adjusted, 0) - COALESCE(pb.paid_before, 0) AS adjusted,
              COALESCE(pur.outstanding, 0) AS outstanding, COALESCE(pur.open_purchases, 0)::int AS open_purchases, pay.last_payment
-      FROM ${sqlTable("suppliers")} s LEFT JOIN pur ON pur.supplier_id = s.id LEFT JOIN pay ON pay.supplier_id = s.id)
+      FROM ${sqlTable("suppliers")} s LEFT JOIN pur ON pur.supplier_id = s.id LEFT JOIN pay ON pay.supplier_id = s.id LEFT JOIN pb ON pb.supplier_id = s.id)
     SELECT *, (count(*) OVER ())::int AS total_count FROM b WHERE ${where} ORDER BY ${order} ${limit}`;
 }
 
@@ -652,6 +667,7 @@ const toSupplier = (r: SupplierRow): SupplierBalance => ({
   isActive: r.is_active,
   purchased: m2(r.purchased),
   paid: m2(r.paid),
+  paidBefore: m2(r.paid_before),
   adjusted: m2(r.adjusted),
   outstanding: m2(r.outstanding),
   openPurchases: r.open_purchases,

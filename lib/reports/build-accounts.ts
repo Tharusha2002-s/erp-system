@@ -69,7 +69,7 @@ export async function supplierStatement(f: ReportFilters): Promise<ReportTable |
     prisma.supplierPayment.findMany({ where: { supplierId: f.supplier, status: "POSTED" }, select: { id: true, paymentNumber: true, paymentDate: true, createdAt: true, amount: true, method: true, reference: true } }),
     prisma.purchaseAdjustment.findMany({
       where: { status: "POSTED", purchase: { supplierId: f.supplier, status: { in: ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"] } } },
-      select: { id: true, adjustmentDate: true, createdAt: true, amount: true, reason: true, purchase: { select: { purchaseNumber: true } } },
+      select: { id: true, adjustmentDate: true, createdAt: true, type: true, amount: true, reason: true, purchase: { select: { id: true, purchaseNumber: true } } },
     }),
   ]);
   const events: StatementEvent[] = [
@@ -94,10 +94,11 @@ export async function supplierStatement(f: ReportFilters): Promise<ReportTable |
     ...credits.map((c) => ({
       day: fromDbDate(c.adjustmentDate),
       at: c.createdAt.toISOString(),
-      kind: "REDUCTION" as const,
+      // "Already paid" before the ERP (T122) settles the purchase like a payment, without cash.
+      kind: c.type === "PAID_BEFORE_SYSTEM" ? ("PAYMENT" as const) : ("REDUCTION" as const),
       reference: c.purchase.purchaseNumber,
-      description: `Supplier credit: ${c.reason}`,
-      href: null,
+      description: c.type === "PAID_BEFORE_SYSTEM" ? "Already paid before recording in the ERP (no cash)" : `Supplier credit: ${c.reason}`,
+      href: c.type === "PAID_BEFORE_SYSTEM" ? `/purchases/${c.purchase.id}` : null,
       change: c.amount.negated().toFixed(2),
     })),
   ];

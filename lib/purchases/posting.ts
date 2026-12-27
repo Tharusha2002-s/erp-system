@@ -171,3 +171,48 @@ export async function refreshReceiptStatus(tx: Tx, purchaseId: string): Promise<
 
 /** A business-rule refusal with a message safe to show the owner. */
 export class PurchaseRuleError extends Error {}
+
+// ------------------------------------------------------- already paid ---
+// "Already paid" (T122): goods bought and paid for outside the ERP before it
+// was recorded. One PAID_BEFORE_SYSTEM purchase adjustment settles the total:
+// not a payment (no supplier payment, allocation or cashbook entry), so cash,
+// money out and the cashbook never move; the payable is total - paid -
+// adjusted = 0 like any settled purchase.
+
+/** The text of an "Already paid" settlement (shown on statements). */
+export const PAID_BEFORE_REASON = "Already paid before recording in the ERP (no cash payment)";
+
+/** Settles `amount` of a purchase as already paid. The caller updates the purchase's adjusted amount and status. */
+export async function settleAsPaidBefore(tx: Tx, input: { purchaseId: string; amount: Prisma.Decimal; day: string; userId: string }): Promise<void> {
+  if (!input.amount.greaterThan(0)) return; // a zero-total purchase is already settled
+  await tx.purchaseAdjustment.create({
+    data: {
+      purchaseId: input.purchaseId,
+      adjustmentDate: toDbDate(input.day),
+      type: "PAID_BEFORE_SYSTEM",
+      amount: input.amount,
+      reason: PAID_BEFORE_REASON,
+      createdById: input.userId,
+    },
+  });
+}
+
+/** Voids a purchase's "Already paid" settlement; returns the amount it settled. The caller updates the adjusted amount. */
+export async function voidPaidBefore(tx: Tx, input: { purchaseId: string; userId: string; reason: string }): Promise<Prisma.Decimal> {
+  const rows = await tx.purchaseAdjustment.findMany({
+    where: { purchaseId: input.purchaseId, type: "PAID_BEFORE_SYSTEM", status: "POSTED" },
+    select: { id: true, amount: true },
+  });
+  if (rows.length === 0) return new Prisma.Decimal(0);
+  await tx.purchaseAdjustment.updateMany({
+    where: { id: { in: rows.map((r) => r.id) } },
+    data: { status: "VOIDED", voidedAt: new Date(), voidedById: input.userId, voidReason: input.reason.slice(0, 500) },
+  });
+  return rows.reduce((sum, r) => sum.plus(r.amount), new Prisma.Decimal(0));
+}
+
+/** How much of a purchase is settled as "Already paid" (posted settlement). */
+export async function paidBeforeOf(tx: Pick<Tx, "purchaseAdjustment">, purchaseId: string): Promise<Prisma.Decimal> {
+  const sum = await tx.purchaseAdjustment.aggregate({ where: { purchaseId, type: "PAID_BEFORE_SYSTEM", status: "POSTED" }, _sum: { amount: true } });
+  return sum._sum.amount ?? new Prisma.Decimal(0);
+}

@@ -142,7 +142,7 @@ Default numbering (configurable): `PUR-2026-000001`, `GRN-…`, `B-…` (batch),
 | `invoice_adjustments` | The SRS's "approved adjustments": discount, bad-debt write-off, return credit |
 | `supplier_payments` | Money paid to a supplier (at purchase or later) |
 | `supplier_payment_allocations` | Splits one supplier payment over one or more purchases |
-| `purchase_adjustments` | Reduces a payable without cash: GRN shortage/rejection, supplier discount, return |
+| `purchase_adjustments` | Reduces a payable without cash: GRN shortage/rejection, supplier discount, return, and **PAID_BEFORE_SYSTEM** ("Already paid", T122: the whole purchase was paid outside the ERP before it was recorded; shown as paid, never as a supplier credit) |
 
 ### 3.6 Expenses, cashbook and audit
 

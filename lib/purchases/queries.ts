@@ -7,6 +7,7 @@ import type { PaymentStatus, PurchaseStatus } from "@/lib/generated/prisma/enums
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
+import { paidBeforeOf } from "./posting";
 import { type PurchaseFacts, PURCHASE_STATUS_LABEL } from "./rules";
 
 /** Purchase queries (owner-facing). Every export verifies the session. */
@@ -185,6 +186,8 @@ export async function getPurchase(id: string) {
   if (!purchase) return null;
   const facts = await getPurchaseFacts(prisma, id);
   const outstanding = purchase.totalAmount.minus(purchase.paidAmount).minus(purchase.adjustedAmount);
+  // "Already paid" before the ERP (T122): part of the adjusted amount, shown on its own (not a supplier credit).
+  const paidBefore = await paidBeforeOf(prisma, id);
 
   return {
     id: purchase.id,
@@ -197,7 +200,8 @@ export async function getPurchase(id: string) {
     supplier: purchase.supplier,
     total: purchase.totalAmount.toFixed(2),
     paid: purchase.paidAmount.toFixed(2),
-    adjusted: purchase.adjustedAmount.toFixed(2),
+    paidBefore: paidBefore.toFixed(2),
+    adjusted: purchase.adjustedAmount.minus(paidBefore).toFixed(2), // supplier credits (GRN shortages, rejections...)
     outstanding: purchase.status === "DRAFT" || purchase.status === "CANCELLED" ? "0.00" : outstanding.toFixed(2),
     createdBy: purchase.createdBy.name,
     createdAt: purchase.createdAt.toISOString(),
@@ -287,6 +291,7 @@ export async function getPurchaseForEdit(id: string) {
     supplierInvoiceRef: purchase.supplierInvoiceRef ?? "",
     notes: purchase.notes ?? "",
     paid: purchase.paidAmount.toFixed(2),
+    alreadyPaid: (await paidBeforeOf(prisma, purchase.id)).greaterThan(0),
     lines: purchase.lines.map((line) => ({
       product: {
         id: line.product.id,

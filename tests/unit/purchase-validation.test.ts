@@ -109,7 +109,8 @@ describe("validatePayment", () => {
   };
 
   it("accepts 0 (credit) and partial or full payment", () => {
-    assert.deepEqual(pay({ amountPaid: "0" }), { ok: true, value: { amount: "0.00", method: null, reference: null } });
+    assert.deepEqual(pay({ amountPaid: "0" }), { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: false } });
+    assert.deepEqual(pay({ paymentKind: "now", amountPaid: "2000", paymentMethod: "CASH" }), { ok: true, value: { amount: "2000.00", method: "CASH", reference: null, alreadyPaid: false } });
     assert.equal(pay({ amountPaid: "2000", paymentMethod: "CASH" }).ok, true);
     assert.equal(pay({ amountPaid: "5000.00", paymentMethod: "BANK_TRANSFER", paymentReference: "TRX-1" }).ok, true);
   });
@@ -119,5 +120,14 @@ describe("validatePayment", () => {
     assert.equal(pay({ amountPaid: "-1", paymentMethod: "CASH" }).ok, false);
     assert.equal(pay({ amountPaid: "100" }).ok, false);
     assert.equal(pay({ amountPaid: "100", paymentMethod: "BITCOIN" }).ok, false);
+  });
+
+  it("Already paid (before the ERP) takes no money: no amount, method or reference, whatever the other fields say", () => {
+    const expected = { ok: true, value: { amount: "0.00", method: null, reference: null, alreadyPaid: true } };
+    assert.deepEqual(pay({ paymentKind: "already-paid" }), expected);
+    // Leftover payment fields (typed before choosing Already paid) are ignored, even invalid ones.
+    assert.deepEqual(pay({ paymentKind: "already-paid", amountPaid: "9999999", paymentMethod: "BITCOIN", paymentReference: "x".repeat(500) }), expected);
+    // Anything else is the usual pay now / partly / credit.
+    assert.equal(pay({ paymentKind: "paid", amountPaid: "100" }).ok, false); // still needs a method
   });
 });

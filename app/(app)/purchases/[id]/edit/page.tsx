@@ -57,6 +57,7 @@ async function EditPurchase({ params }: { params: PageProps<"/purchases/[id]/edi
                 supplierInvoiceRef: editable.supplierInvoiceRef,
                 notes: editable.notes,
                 paid: editable.paid,
+                alreadyPaid: editable.alreadyPaid,
                 lines: editable.lines,
               }}
             />
