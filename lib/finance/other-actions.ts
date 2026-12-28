@@ -15,7 +15,7 @@ import { calendarDateIn, toDbDate } from "@/lib/time";
 import { changeSupplierOpeningPaid, openingKey, parseSupplierItemKey, supplierOpeningItems } from "./opening";
 import { FinanceRuleError, cashEntry, changePurchasePaid, lockSupplier, reverseCashEntry, supplierItems } from "./posting";
 import type { FinanceFormState } from "./shop-actions";
-import { MANUAL_CASH_LABEL, type PayableItem, SUGGESTED_EXPENSE_CATEGORIES, reasonOf, validateCashEntry, validateExpense, validatePayment } from "./validation";
+import { type PayableItem, SUGGESTED_EXPENSE_CATEGORIES, reasonOf, validateExpense, validatePayment } from "./validation";
 
 const D = (value: string | number | Prisma.Decimal) => new Prisma.Decimal(value);
 
@@ -295,67 +295,4 @@ export async function addSuggestedExpenseCategories(): Promise<ActionResult> {
   await writeAuditLog({ actorId: user.id, action: "expense_category.suggested", entityType: "expense_category", entityId: "suggested", after: { added: result.count }, ...meta });
   revalidateFinance();
   return { ok: true, message: result.count === 0 ? "All suggested categories already exist." : `${result.count} categories added.` };
-}
-
-// ---------------------------------------------------------------- cashbook ---
-
-/** Manual cashbook entry: opening balance, owner contribution or owner drawing. */
-export async function createCashbookEntry(_prev: FinanceFormState, formData: FormData): Promise<FinanceFormState> {
-  const { user } = await verifySession();
-  const { timezone } = await getBusinessContext();
-  const parsed = validateCashEntry(formData, { today: calendarDateIn(timezone) });
-  if (!parsed.ok) return { fieldErrors: parsed.errors };
-  const e = parsed.value;
-  if (await prisma.cashbookEntry.findUnique({ where: { requestId: e.requestId }, select: { id: true } })) redirect("/payments/cashbook");
-  try {
-    const meta = await getRequestMeta();
-    await prisma.$transaction(async (tx) => {
-      const entry = await cashEntry(tx, {
-        day: e.date,
-        direction: e.type === "OWNER_DRAWING" ? "OUT" : "IN",
-        type: e.type,
-        amount: e.amount,
-        method: e.method,
-        description: e.description,
-        requestId: e.requestId,
-        userId: user.id,
-      });
-      await writeAuditLog({ actorId: user.id, action: "cashbook.manual", entityType: "cashbook_entry", entityId: entry.id, after: { type: MANUAL_CASH_LABEL[e.type], amount: e.amount, date: e.date }, ...meta }, tx);
-    });
-  } catch (error) {
-    if (!isUniqueViolation(error, "request_id")) {
-      console.error("[cashbook] manual entry failed", error);
-      return { error: GENERIC_ERROR };
-    }
-  }
-  revalidateFinance();
-  redirect("/payments/cashbook?notice=cash-entry-recorded");
-}
-
-/** Reverses a MANUAL cashbook entry; linked entries are reversed through their payment or expense. */
-export async function reverseManualCashEntry(id: string, reasonInput: string): Promise<ActionResult> {
-  const { user } = await verifySession();
-  if (!isUuid(id)) return { ok: false, error: "Entry not found." };
-  const reason = reasonOf(reasonInput);
-  if (!reason) return { ok: false, error: "Enter a reason (3 to 500 characters)." };
-  try {
-    const { timezone } = await getBusinessContext();
-    const meta = await getRequestMeta();
-    await prisma.$transaction(async (tx) => {
-      const entry = await tx.cashbookEntry.findUnique({ where: { id }, select: { entryType: true } });
-      if (!entry) throw new FinanceRuleError("Entry not found.");
-      if (!["OPENING_BALANCE", "OWNER_CONTRIBUTION", "OWNER_DRAWING"].includes(entry.entryType)) {
-        throw new FinanceRuleError("Only manual entries can be reversed here. Void the payment or expense instead.");
-      }
-      const reversal = await reverseCashEntry(tx, id, { day: calendarDateIn(timezone), description: `Reversal: ${reason}`, userId: user.id });
-      await writeAuditLog({ actorId: user.id, action: "cashbook.reverse", entityType: "cashbook_entry", entityId: reversal.id, reason, after: { reverses: id }, ...meta }, tx);
-    });
-  } catch (error) {
-    if (error instanceof FinanceRuleError) return { ok: false, error: error.message };
-    if (isUniqueViolation(error, "reversal_of_id")) return { ok: false, error: "This entry has already been reversed." };
-    console.error("[cashbook] reversal failed", error);
-    return { ok: false, error: GENERIC_ERROR };
-  }
-  revalidateFinance();
-  return { ok: true, message: "Entry reversed." };
 }

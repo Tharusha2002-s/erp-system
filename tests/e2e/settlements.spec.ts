@@ -484,12 +484,12 @@ test.describe("expenses and cashbook", () => {
 
   test("the cashbook has one entry per payment or expense, no adjustments, and a running balance", async ({ page }) => {
     await login(page);
-    await page.goto("/payments/cashbook/new");
-    await v(page.getByLabel("Kind of entry")).selectOption({ label: "Opening balance" });
-    await v(page.getByLabel("Amount")).fill("10000");
-    await v(page.getByLabel("Description")).fill("Cash in hand at start");
-    await v(page.getByRole("button", { name: "Save entry" })).click();
-    await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
+    // Cash in hand at the start (the manual cashbook page was removed in T130; the ledger is kept).
+    await withTestDb((c) =>
+      c.query(
+        "INSERT INTO cashbook_entries (id, entry_date, direction, entry_type, amount, method, description, created_by_id) VALUES (gen_random_uuid(), CURRENT_DATE, 'IN', 'OPENING_BALANCE', 10000, 'CASH', 'Cash in hand at start', (SELECT id FROM users LIMIT 1))",
+      ),
+    );
 
     const sql = await row<Record<string, string>>(
       // Money in / out are active entries: a voided payment or expense and its reversal count as neither.
@@ -501,13 +501,15 @@ test.describe("expenses and cashbook", () => {
     );
     expect(sql.duplicates).toBe("0");
     expect(sql.unbooked).toBe("0"); // every payment has exactly one cashbook entry; adjustments have none (checked above)
-    await page.goto("/payments/cashbook");
-    await expect(v(page.getByTestId("cash-in"))).toHaveText(rs(sql.money_in));
-    await expect(v(page.getByTestId("cash-out"))).toHaveText(rs(sql.money_out));
-    await expect(v(page.getByTestId("cash-closing"))).toHaveText(rs(sql.balance));
-    await expect(v(page.getByTestId("cash-row")).first().getByTestId("cash-balance")).toHaveText(rs(sql.balance)); // newest row carries the running total
-    await page.goto("/payments/cashbook?type=EXPENSE&q=Stage 9 test");
-    await expect(v(page.getByTestId("cash-row"))).toHaveCount(2);
+    // The Cashbook report (all time) shows the same ledger.
+    await page.goto(`/reports/view?report=cashbook&period=custom&from=2020-01-01&to=${calendarDateIn("Asia/Colombo")}`);
+    await expect(v(page.getByTestId("report-total-in")).first()).toHaveText(rs(sql.money_in));
+    await expect(v(page.getByTestId("report-total-out")).first()).toHaveText(rs(sql.money_out));
+    await expect(v(page.getByTestId("report-summary-line")).filter({ hasText: "Balance at end" }).first()).toContainText(rs(sql.balance));
+    const expenses = await row<{ n: number }>(
+      "SELECT count(*)::int AS n FROM cashbook_entries e JOIN expenses x ON x.id = e.expense_id WHERE x.description LIKE '%Stage 9 test%'",
+    );
+    expect(expenses.n).toBe(2); // one money-out entry per expense, none for anything else
   });
 });
 
@@ -568,7 +570,7 @@ test.describe("overview and reports", () => {
     await expect(page).toHaveURL(/\/login\?next=%2Fpayments%2Freceivables/);
     await login(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ["/payments", "/payments/receivables", `/payments/shops/${ids.ruwan}`, `/payments/collect?shop=${ids.ruwan}`, "/payments/cashbook", "/expenses", "/reports"]) {
+    for (const path of ["/payments", "/payments/receivables", `/payments/shops/${ids.ruwan}`, `/payments/collect?shop=${ids.ruwan}`, "/payments/business-balance", "/expenses", "/reports"]) {
       await page.goto(path);
       await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

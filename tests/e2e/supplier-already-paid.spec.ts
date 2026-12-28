@@ -104,13 +104,12 @@ test.beforeAll(async () => {
 test.describe("already paid purchases", () => {
   test("a normal credit purchase still becomes a supplier payable (unchanged behaviour)", async ({ page }) => {
     await login(page);
-    // The owner's starting cash.
-    await page.goto("/payments/cashbook/new");
-    await v(page.getByLabel("Kind of entry")).selectOption({ label: "Opening balance" });
-    await v(page.getByLabel("Amount")).fill("400000");
-    await v(page.getByLabel("Description")).fill("Cash in hand (already-paid test)");
-    await v(page.getByRole("button", { name: "Save entry" })).click();
-    await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
+    // The owner's starting cash (a cashbook opening entry; the manual cashbook page was removed in T130).
+    await withTestDb((c) =>
+      c.query(
+        "INSERT INTO cashbook_entries (id, entry_date, direction, entry_type, amount, method, description, created_by_id) VALUES (gen_random_uuid(), CURRENT_DATE, 'IN', 'OPENING_BALANCE', 400000, 'CASH', 'Cash in hand (already-paid test)', (SELECT id FROM users LIMIT 1))",
+      ),
+    );
 
     await newPurchase(page, [["Heritage Soap", "10", "500"]]);
     await expect(v(page.getByRole("radio", { name: /^Credit \/ Unpaid/ }))).toBeChecked(); // the default: nothing paid, as before
@@ -177,9 +176,9 @@ test.describe("already paid purchases", () => {
     await expect(v(page.getByTestId("supplier-paid-before"))).toContainText(rs(180000));
     await page.goto(`/reports/view?report=supplier-statement&supplier=${ids.supplier}&period=custom&from=2020-01-01&to=${TODAY}`);
     await expect(v(page.getByText("Already paid before recording in the ERP (no cash)"))).toBeVisible();
-    await page.goto("/payments/cashbook");
-    await expect(v(page.getByTestId("cash-closing"))).toHaveText(rs(before.cash));
-    await expect(v(page.getByTestId("cash-out"))).toHaveText(rs(before.cash_out));
+    await page.goto(`/reports/view?report=cashbook&period=custom&from=2020-01-01&to=${TODAY}`);
+    await expect(v(page.getByTestId("report-summary-line")).filter({ hasText: "Balance at end" }).first()).toContainText(rs(before.cash));
+    await expect(v(page.getByTestId("report-total-out")).first()).toHaveText(rs(before.cash_out));
 
     // Dashboard KPIs agree with the records (stock value includes these goods; payables exclude them).
     const kpis = await row<{ stock: string; payables: string }>(

@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight, Plus, ShoppingCart } from "lucide-react";
 import { ClearFilters, DateFilter, FilterSelect, SearchInput, SortSelect } from "@/components/list/list-controls";
-import { CashPositionCard, CashPositionSkeleton } from "@/components/finance/cash-position-card";
+import { BusinessBalanceCard, BusinessBalanceSkeleton } from "@/components/business-balance/balance-card";
 import { ListCard, ListEmpty, Pagination, SortableHead } from "@/components/list/list-parts";
 import { ListSkeleton, PageIntro } from "@/components/page-parts";
 import { PurchasePaymentBadge, PurchaseStatusBadge } from "@/components/status-badge";
@@ -32,9 +32,9 @@ export default function PurchasesPage({ searchParams }: PageProps<"/purchases">)
           </Button>
         }
       />
-      {/* What the business can pay with now (the cashbook), next to what it buys. */}
-      <Suspense fallback={<CashPositionSkeleton />}>
-        <CashPositionCard />
+      {/* The business balance (T129), next to what the business buys (owner's request). */}
+      <Suspense fallback={<BusinessBalanceSkeleton />}>
+        <BusinessBalanceCard />
       </Suspense>
       <Suspense fallback={<ListSkeleton />}>
         <PurchaseList searchParams={searchParams} />

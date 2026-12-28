@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type OpenItem, adjustmentClass, allocateOldestFirst, balanceBefore, buildStatement, paymentStatusOf, profitAndLoss, sortItems } from "../../lib/finance/rules";
-import { type PayableItem, validateCashEntry, validateExpense, validateOpeningBalance, validatePayment, validateShopAdjustment } from "../../lib/finance/validation";
+import { type PayableItem, validateExpense, validateOpeningBalance, validatePayment, validateShopAdjustment } from "../../lib/finance/validation";
 import { parseFixed } from "../../lib/fixed-decimal";
 
 const REQUEST = "0190a000-0000-7000-8000-00000000f001";
@@ -215,10 +215,6 @@ describe("expense and cashbook validation", () => {
     const bad = validateExpense(form({ requestId: REQUEST, categoryId: SHOP, date: TODAY, amount: "-5", method: "GOLD", description: "" }), { today: TODAY, activeCategories: new Set([CATEGORY]) });
     assert.ok(!bad.ok);
     assert.ok(bad.errors.categoryId && bad.errors.amount && bad.errors.method && bad.errors.description);
-  });
-  it("manual cashbook entries are opening balance, owner contribution or drawing only", () => {
-    assert.ok(validateCashEntry(form({ requestId: REQUEST, type: "OPENING_BALANCE", date: TODAY, amount: "50000", method: "CASH", description: "Cash in hand" }), { today: TODAY }).ok);
-    assert.ok(!validateCashEntry(form({ requestId: REQUEST, type: "CUSTOMER_PAYMENT", date: TODAY, amount: "1", method: "CASH", description: "Sneaky" }), { today: TODAY }).ok);
   });
 });
 

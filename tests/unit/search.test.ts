@@ -109,8 +109,15 @@ describe("global search: pages and reports", () => {
   });
 
   it("a title match comes before a match in another name", () => {
-    // "Cashbook" is a title; "cash" is also another name of New cashbook entry.
-    assert.equal(searchPages("cashbook")[0].href, "/payments/cashbook");
+    // "Suppliers" is a page title; "owed to suppliers" is another name of Supplier balances.
+    const hrefs = searchPages("suppliers").map((p) => p.href);
+    assert.equal(hrefs[0], "/suppliers");
+    assert.ok(hrefs.indexOf("/payments/payables") > 0);
+  });
+
+  it("cash words lead to the business balance (the cashbook page was removed)", () => {
+    assert.equal(searchPages("cash")[0].href, "/payments/business-balance");
+    assert.ok(!SEARCH_PAGES.some((p) => p.href.startsWith("/payments/cashbook")));
   });
 
   it("finds reports by name or category, from two characters, opening the report viewer", () => {

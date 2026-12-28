@@ -82,8 +82,8 @@ async function Content({ searchParams }: { searchParams: PageProps<"/payments/bu
         <p className="text-xs text-muted-foreground">
           Current = opening {rs(b.opening)} + sales revenue moved in {rs(b.salesMoved)} + cash moved in {rs(b.cashMoved)} − paid to suppliers {rs(b.supplierPayments)} − expenses {rs(b.expenses)}. For comparison, the cashbook has an opening cash balance of {rs(b.openingCash)} and{" "}
           {rs(b.moneyReceived)} received from shops ({plural(b.moneyReceivedCount, "payment")});{" "}
-          <Link href="/payments/cashbook" className="underline underline-offset-2">
-            see the cashbook
+          <Link href="/reports/view?report=cashbook" className="underline underline-offset-2">
+            see the Cashbook report
           </Link>
           .
         </p>

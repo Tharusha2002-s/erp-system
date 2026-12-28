@@ -193,7 +193,7 @@ export async function KpiCards() {
           value: rs(bb.openingCash),
           detail: "Cashbook opening balance · never changed by sales",
           icon: Vault,
-          href: "/payments/cashbook",
+          href: "/reports/view?report=cashbook",
         },
         {
           id: "money-received",
@@ -234,7 +234,7 @@ export async function KpiCards() {
           value: rs(s.cash.balance),
           detail: `Cashbook · this month in ${rs(m.cashIn)}, out ${rs(m.cashOut)}`,
           icon: Banknote,
-          href: "/payments/cashbook",
+          href: "/reports/view?report=cashbook",
           negative: Number(s.cash.balance) < 0,
         },
         {

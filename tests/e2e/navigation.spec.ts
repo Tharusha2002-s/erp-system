@@ -95,10 +95,10 @@ test.describe("desktop sidebar, collapsed", () => {
     await group(page, "Payments").click();
     const panel = page.getByRole("dialog");
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole("link")).toHaveCount(6); // overview, shop payments, supplier payments, adjustments, cashbook, business balance (T129)
+    await expect(panel.getByRole("link")).toHaveCount(5); // overview, shop payments, supplier payments, adjustments, business balance (T130: no cashbook page)
     await shot(page, "collapsed-panel");
-    await panel.getByRole("link", { name: "Cashbook", exact: true }).click();
-    await expect(page).toHaveURL(/\/payments\/cashbook$/);
+    await panel.getByRole("link", { name: "Business balance", exact: true }).click();
+    await expect(page).toHaveURL(/\/payments\/business-balance$/);
     await expect(panel).toBeHidden(); // closes once a page is chosen
     await expect(group(page, "Payments")).toHaveAttribute("data-active", "true");
 
@@ -116,7 +116,7 @@ test.describe("desktop sidebar, collapsed", () => {
 
     await page.getByRole("button", { name: "Expand sidebar" }).click();
     await expect(page.locator("html")).not.toHaveAttribute("data-nav", "collapsed");
-    await expect(link(page, "Cashbook")).toHaveAttribute("aria-current", "page"); // its group open, names back
+    await expect(link(page, "Business balance")).toHaveAttribute("aria-current", "page"); // its group open, names back
     await expect.poll(async () => (await sidebar(page).boundingBox())!.width).toBeGreaterThan(240);
   });
 });

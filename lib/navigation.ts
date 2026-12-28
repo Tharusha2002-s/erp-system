@@ -252,7 +252,6 @@ export const NAV_TREE: NavEntry[] = [
       { href: "/payments/received", label: "Shop payments", also: ["/payments/collect"] },
       { href: "/payments/supplier-payments", label: "Supplier payments", also: ["/payments/pay-supplier"] },
       { href: "/payments/adjustments", label: "Balance adjustments" },
-      { href: "/payments/cashbook", label: "Cashbook" },
       { href: "/payments/business-balance", label: "Business balance" },
     ],
   },
