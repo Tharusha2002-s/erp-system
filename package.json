@@ -33,7 +33,7 @@
     "brand:icons": "tsx scripts/brand-assets.ts"
   },
   "dependencies": {
-    "@capacitor-community/bluetooth-le": "8.4.0",
+    "@capacitor-community/bluetooth-le": "9.0.0",
     "@capacitor/android": "9.1.1",
     "@capacitor/app": "9.0.2",
     "@capacitor/core": "9.1.1",
