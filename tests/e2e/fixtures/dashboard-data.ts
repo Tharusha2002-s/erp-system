@@ -26,6 +26,11 @@ export const EXPECTED = {
   collectionsMonth: "Rs. 1,000.00",
   supplierPaymentsMonth: "Rs. 0.00", // the 2,000 was paid last month
   expensesMonth: "Rs. 0.00",
+  // Today (the dashboard's Financial overview): D1 only; nothing yesterday (D2 is the 15th of last month).
+  salesToday: "Rs. 2,200.00",
+  grossProfitToday: "Rs. 116.67", // 2,200 - 2,083.33
+  expensesToday: "Rs. 0.00",
+  netProfitToday: "Rs. 116.67", // today's profit - today's expenses (no discounts or write-offs)
   cashBalance: "-Rs. 80.00", // +1,000 +920 -2,000
   lowStockCount: "2",
 };

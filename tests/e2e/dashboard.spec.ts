@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { EXPECTED, FIXTURE_DATES, insertDashboardFixture } from "./fixtures/dashboard-data";
+import { withTestDb } from "./fixtures/db";
 import { THEME_KEY } from "../../lib/theme";
 import { MODULES, expect, login, pageHeading, test } from "./helpers";
 
@@ -58,18 +59,20 @@ test.describe("dashboard with recorded transactions", () => {
 
     await expect(kpi(page, "products")).toHaveText(EXPECTED.products);
     await expect(kpi(page, "stock-value")).toHaveText(EXPECTED.stockValue);
-    await expect(kpi(page, "sales")).toHaveText(EXPECTED.salesMonth);
+    await expect(kpi(page, "sales")).toHaveText(EXPECTED.salesToday);
     await expect(kpi(page, "purchases")).toHaveText(EXPECTED.purchasesMonth);
     await expect(kpi(page, "receivables")).toHaveText(EXPECTED.receivables);
     await expect(kpi(page, "payables")).toHaveText(EXPECTED.payables);
-    await expect(kpi(page, "profit")).toHaveText(EXPECTED.netProfit);
+    await expect(kpi(page, "profit")).toHaveText(EXPECTED.netProfitToday);
 
     await expect(page.getByTestId("kpi-stock-value")).toContainText("2 batches in stock");
-    await expect(page.getByTestId("kpi-sales")).toContainText("1 invoice · Today Rs. 2,200.00");
+    await expect(page.getByTestId("kpi-sales")).toContainText("Today's revenue");
+    await expect(page.getByTestId("kpi-sales")).toContainText("1 invoice today · voided ones excluded"); // D3 is voided
     await expect(page.getByTestId("kpi-receivables")).toContainText("1 shop · 1 unpaid invoice");
     await expect(page.getByTestId("kpi-payables")).toContainText("1 supplier · 2 unpaid purchases");
-    await expect(page.getByTestId("kpi-profit")).toContainText("after costs and expenses");
-    await expect(page.getByTestId("kpi-profit")).toHaveAttribute("href", "/reports/view?report=profit-loss");
+    await expect(page.getByTestId("kpi-profit")).toContainText("Today's profit − today's expenses");
+    const { today } = FIXTURE_DATES;
+    await expect(page.getByTestId("kpi-profit")).toHaveAttribute("href", `/reports/view?report=profit-loss&period=custom&from=${today}&to=${today}`);
   });
 
   test("grouped cards: every figure from the same calculations, trends against the same days of last month", async ({ page }) => {
@@ -77,9 +80,10 @@ test.describe("dashboard with recorded transactions", () => {
     for (const title of ["Financial overview", "Balances", "Purchasing & sales", "Inventory"]) {
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     }
-    await expect(kpi(page, "gross-profit")).toHaveText(EXPECTED.grossProfit);
+    await expect(page.getByTestId("kpi-group-today")).toContainText(`Today ·`); // the Financial overview is today's
+    await expect(kpi(page, "gross-profit")).toHaveText(EXPECTED.grossProfitToday);
     await expect(page.getByTestId("kpi-gross-profit")).toContainText("5.3% margin");
-    await expect(kpi(page, "expenses")).toHaveText(EXPECTED.expensesMonth);
+    await expect(kpi(page, "expenses")).toHaveText(EXPECTED.expensesToday);
     await expect(kpi(page, "cash")).toHaveText(EXPECTED.cashBalance);
     await expect(kpi(page, "collections")).toHaveText(EXPECTED.collectionsMonth);
     await expect(kpi(page, "supplier-payments")).toHaveText(EXPECTED.supplierPaymentsMonth);
@@ -94,17 +98,21 @@ test.describe("dashboard with recorded transactions", () => {
     const { today } = FIXTURE_DATES;
     const day = Number(today.slice(8, 10));
     const label = day === 1 ? `vs 1 ${MONTHS[(Number(today.slice(5, 7)) + 10) % 12]}` : `vs 1–`;
-    await expect(page.getByTestId("kpi-sales-delta")).toContainText(label);
+    // Today's cards are compared with yesterday, when nothing was sold: the change is the amount itself.
+    await expect(page.getByTestId("kpi-sales-delta")).toContainText("vs yesterday");
+    await expect(page.getByTestId("kpi-sales-delta")).toContainText("+Rs. 2,200.00");
+    await expect(page.getByTestId("kpi-profit-delta")).toContainText("+Rs. 116.67");
+    await expect(page.getByTestId("kpi-expenses-delta")).toContainText("No change");
+    // The month's purchasing & sales cards still compare with the same days of last month.
+    await expect(page.getByTestId("kpi-purchases-delta")).toContainText(label);
     if (day >= 15) {
-      await expect(page.getByTestId("kpi-sales-delta")).toContainText("+139%"); // 2,200 vs 920
       await expect(page.getByTestId("kpi-purchases-delta")).toContainText("−70.0%"); // 1,500 vs 5,000
       await expect(page.getByTestId("kpi-deliveries-delta")).toContainText("No change"); // 1 vs 1
     } else {
-      await expect(page.getByTestId("kpi-sales-delta")).toContainText("+Rs. 2,200.00"); // nothing yet last month
       await expect(page.getByTestId("kpi-purchases-delta")).toContainText("+Rs. 1,500.00");
       await expect(page.getByTestId("kpi-deliveries-delta")).toContainText("+1");
     }
-    await expect(page.getByTestId("kpi-sales").getByRole("img", { name: /Sales by month, last 12 months/ })).toBeVisible();
+    await expect(page.getByTestId("kpi-purchases").getByRole("img", { name: /Purchases by month, last 12 months/ })).toBeVisible();
     await expect(page.getByTestId("kpi-cash")).toHaveAttribute("href", "/reports/view?report=cashbook"); // the cashbook page was removed (T130)
   });
 
@@ -182,6 +190,37 @@ test.describe("dashboard with recorded transactions", () => {
     await page.getByTestId("kpi-products").click();
     await expect(page).toHaveURL(/\/products$/);
     await expect(pageHeading(page, "Products")).toBeVisible();
+  });
+
+  // Last in this group: it records two expenses (the figures above are checked first).
+  test("today's cards follow a new expense at once, by its expense date; yesterday's only counts for the comparison", async ({ page }) => {
+    await login(page);
+    const { today } = FIXTURE_DATES;
+    const [y, mo, d] = today.split("-").map(Number);
+    const yesterday = new Date(Date.UTC(y, mo - 1, d - 1)).toISOString().slice(0, 10);
+    await withTestDb((c) => c.query("INSERT INTO expense_categories (id, name, updated_at) VALUES (gen_random_uuid(), 'Dashboard Daily Test', now()) ON CONFLICT (name) DO NOTHING"));
+    const record = async (amount: string, date: string, description: string) => {
+      await page.goto("/expenses/new");
+      await page.getByLabel("Category").selectOption({ label: "Dashboard Daily Test" });
+      await page.getByLabel("Amount").fill(amount);
+      await page.getByLabel("Expense date").fill(date);
+      await page.getByLabel("Description").fill(description);
+      await page.getByRole("button", { name: "Save expense" }).click();
+      await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Expense recorded" })).toBeVisible();
+    };
+    await record("40", today, "Tea for the loaders (dashboard test)");
+    await record("25", yesterday, "Yesterday's parking (dashboard test)");
+
+    await page.goto("/dashboard");
+    await expect(kpi(page, "expenses")).toHaveText("Rs. 40.00"); // today's only, by expense date
+    await expect(page.getByTestId("kpi-expenses")).toContainText("1 expense dated today");
+    await expect(kpi(page, "profit")).toHaveText("Rs. 76.67"); // 116.67 − 40.00
+    await expect(kpi(page, "sales")).toHaveText(EXPECTED.salesToday); // an expense never changes revenue or profit
+    await expect(kpi(page, "gross-profit")).toHaveText(EXPECTED.grossProfitToday);
+    await expect(page.getByTestId("kpi-expenses-delta")).toContainText("+60.0%"); // 40 vs yesterday's 25
+    await expect(page.getByTestId("kpi-profit-delta")).toContainText("+Rs. 101.67"); // 76.67 vs yesterday's −25.00
+    await page.getByTestId("kpi-expenses").click();
+    await expect(page).toHaveURL(new RegExp(`/expenses\\?from=${today}&to=${today}$`));
   });
 });
 
