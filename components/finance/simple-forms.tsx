@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { addSuggestedExpenseCategories, saveExpenseCategory } from "@/lib/finance/other-actions";
 import { PAYMENT_METHOD_LABEL } from "@/lib/finance/rules";
 import type { FinanceFormState } from "@/lib/finance/shop-actions";
-import { MANUAL_CASH_LABEL, MANUAL_CASH_TYPES, METHODS } from "@/lib/finance/validation";
+import { METHODS } from "@/lib/finance/validation";
 import { formatMoney } from "@/lib/format";
 
 type Action = (state: FinanceFormState, formData: FormData) => Promise<FinanceFormState>;
@@ -106,54 +106,6 @@ function ExpenseFormInner({ action, categories, requestId, today }: { action: Ac
 }
 
 // --------------------------------------------------------------- cashbook ---
-
-export function CashEntryForm(props: { action: Action; requestId: string; today: string; hasOpening: boolean }) {
-  return (
-    <FreshOnNavigate>
-      <CashEntryFormInner {...props} />
-    </FreshOnNavigate>
-  );
-}
-
-function CashEntryFormInner({ action, requestId, today, hasOpening }: { action: Action; requestId: string; today: string; hasOpening: boolean }) {
-  const { state, pending, onSubmit } = useFormAction(action, {} as FinanceFormState);
-  const fid = useFieldIds();
-  const errors = state.fieldErrors ?? {};
-  const err = (key: string) => errors[key]?.[0];
-  return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
-      <FormAlert error={state.error ?? err("form")} fieldErrorCount={Object.keys(errors).length} />
-      <input type="hidden" name="requestId" value={requestId} />
-      <FormSection
-        title="Manual entry"
-        description="Only for money that isn't a shop payment, supplier payment or expense (those are recorded from their own pages)."
-      >
-        <Field id={fid("type")} label="Kind of entry" required error={err("type")} hint={hasOpening ? "An opening balance already exists; add another only to correct it." : undefined}>
-          <NativeSelect {...controlProps(fid("type"), err("type"), Boolean(hasOpening), "type")} defaultValue={hasOpening ? "OWNER_CONTRIBUTION" : "OPENING_BALANCE"}>
-            {MANUAL_CASH_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {MANUAL_CASH_LABEL[t]}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field id={fid("amount")} label="Amount" required error={err("amount")}>
-          <Input {...controlProps(fid("amount"), err("amount"), false, "amount")} inputMode="decimal" autoComplete="off" className="text-right tabular-nums" />
-        </Field>
-        <Field id={fid("date")} label="Date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
-        </Field>
-        <Field id={fid("method")} label="Method" required error={err("method")}>
-          <MethodSelect id={fid("method")} error={err("method")} />
-        </Field>
-        <Field id={fid("description")} label="Description" required error={err("description")} className="sm:col-span-2">
-          <Input {...controlProps(fid("description"), err("description"), false, "description")} maxLength={500} autoComplete="off" />
-        </Field>
-      </FormSection>
-      <Submit pending={pending} label="Save entry" cancelHref="/payments/cashbook" />
-    </form>
-  );
-}
 
 // ------------------------------------------------------ expense categories ---
 

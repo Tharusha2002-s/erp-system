@@ -269,33 +269,6 @@ export function validateExpense(formData: FormData, context: { today: string; ac
   return { ok: true, value: { requestId, categoryId, date, amount: fmt(amount), method: payMethod, payee, description, reference, notes } };
 }
 
-// -------------------------------------------------------------- cashbook ---
-
-export const MANUAL_CASH_TYPES = ["OPENING_BALANCE", "OWNER_CONTRIBUTION", "OWNER_DRAWING"] as const;
-export type ManualCashType = (typeof MANUAL_CASH_TYPES)[number];
-export const MANUAL_CASH_LABEL: Record<ManualCashType, string> = {
-  OPENING_BALANCE: "Opening balance",
-  OWNER_CONTRIBUTION: "Owner contribution (money in)",
-  OWNER_DRAWING: "Owner drawing (money out)",
-};
-
-export type ValidCashEntry = { requestId: string; type: ManualCashType; date: string; amount: string; method: PaymentMethod; description: string };
-
-export function validateCashEntry(formData: FormData, context: { today: string }): Result<ValidCashEntry> {
-  const { errors, fail, ok } = collector();
-  const requestId = requestIdOf(formData, fail);
-  const type = text(formData.get("type")) as ManualCashType;
-  if (!MANUAL_CASH_TYPES.includes(type)) fail("type", "Choose the kind of entry.");
-  const date = day(formData, "date", context.today, fail, "entry date");
-  const amount = money(text(formData.get("amount")), "amount", fail);
-  const payMethod = method(formData, fail);
-  const description = text(formData.get("description"));
-  if (description.length < 3) fail("description", "Describe the entry (at least 3 characters).");
-  else if (description.length > 500) fail("description", "Use 500 characters or fewer.");
-  if (!ok() || !amount) return { ok: false, errors };
-  return { ok: true, value: { requestId, type, date, amount: fmt(amount), method: payMethod, description } };
-}
-
 /** A reversal or void reason (3-500 characters). */
 export function reasonOf(input: unknown): string | null {
   const reason = String(input ?? "").normalize("NFC").trim();

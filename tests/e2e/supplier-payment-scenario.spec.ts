@@ -16,6 +16,12 @@ import { expect, login, test } from "./helpers";
  * Other specs' records share the database, so cash and Money In / Out are
  * measured from this spec's start: "cash" below = the cashbook balance minus
  * what it was before the Rs. 500,000 opening entry.
+ *
+ * The Purchases page shows the business balance (T129/T130; the cashbook page
+ * was removed at the owner's request): money actually paid to suppliers and
+ * expenses lower it; already paid and credit purchases, sales and the opening
+ * cash never move it. The cashbook itself is still checked through SQL and
+ * the Cashbook report.
  */
 
 const v = <T extends { filter(o: { visible: boolean }): T }>(locator: T) => locator.filter({ visible: true });
@@ -23,6 +29,8 @@ const toast = (page: Page, text: string | RegExp) => page.locator("[data-sonner-
 const rs = (value: string | number) => formatMoney(String(value));
 const ids: Record<string, string> = {};
 let base = { cash: 0, in: 0, out: 0 };
+/** The business balance when this spec started (other specs' entries and payments are in it). */
+let balanceBase = 0;
 
 async function row<T extends Record<string, unknown>>(sql: string, params: unknown[] = []) {
   return (await queryOne<T>(sql, params))!;
@@ -40,28 +48,25 @@ const scenario = async () => {
   return { cash: Number(c.cash) - base.cash, moneyIn: Number(c.money_in) - base.in, moneyOut: Number(c.money_out) - base.out };
 };
 /**
- * The Purchases page's "Available cash balance" card shows the cashbook's position
- * (opening + money in - money out, voided pairs in neither); returns the balance shown.
+ * The Purchases page's "Business balance" card shows the business balance from
+ * the records: opening + the owner's entries − posted supplier payments −
+ * posted expenses; returns the balance shown.
  */
-async function expectCashCard(page: Page) {
-  const active = "entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)";
-  const sql = await row<{ available: string; opening: string; money_in: string; money_out: string }>(
-    `SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::numeric(14,2)::text AS available,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'IN' AND entry_type = 'OPENING_BALANCE' AND ${active}), 0)::numeric(14,2)::text AS opening,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'IN' AND entry_type <> 'OPENING_BALANCE' AND ${active}), 0)::numeric(14,2)::text AS money_in,
-            COALESCE(sum(amount) FILTER (WHERE direction = 'OUT' AND ${active}), 0)::numeric(14,2)::text AS money_out
-     FROM cashbook_entries e`,
+async function expectBalanceCard(page: Page) {
+  const sql = await row<{ current: string; suppliers: string; expenses: string }>(
+    `SELECT ((SELECT COALESCE(sum(CASE WHEN direction = 'ADD' THEN amount ELSE -amount END), 0) FROM business_balance_entries)
+            - (SELECT COALESCE(sum(amount), 0) FROM supplier_payments WHERE status = 'POSTED')
+            - (SELECT COALESCE(sum(amount), 0) FROM expenses WHERE status = 'POSTED'))::numeric(14,2)::text AS current,
+            (SELECT COALESCE(sum(amount), 0) FROM supplier_payments WHERE status = 'POSTED')::numeric(14,2)::text AS suppliers,
+            (SELECT COALESCE(sum(amount), 0) FROM expenses WHERE status = 'POSTED')::numeric(14,2)::text AS expenses`,
   );
   await page.goto("/purchases");
-  const card = v(page.getByTestId("cash-position"));
-  await expect(card.getByTestId("cash-available")).toHaveText(rs(sql.available));
-  await expect(card.getByTestId("cash-opening")).toHaveText(rs(sql.opening));
-  await expect(card.getByTestId("cash-money-in")).toHaveText(rs(sql.money_in));
-  await expect(card.getByTestId("cash-money-out")).toHaveText(rs(sql.money_out));
-  await expect(card).toContainText("Updated");
-  // Opening + money in - money out = available, exactly.
-  expect((Number(sql.opening) + Number(sql.money_in) - Number(sql.money_out)).toFixed(2)).toBe(Number(sql.available).toFixed(2));
-  return Number(sql.available);
+  const card = v(page.getByTestId("business-balance-card"));
+  await expect(card.getByTestId("bb-card-current")).toHaveText(rs(sql.current));
+  const out = (value: string) => (Number(value) === 0 ? rs(0) : `−${rs(value)}`);
+  await expect(card.getByTestId("bb-card-suppliers")).toHaveText(out(sql.suppliers));
+  await expect(card.getByTestId("bb-card-expenses")).toHaveText(out(sql.expenses));
+  return Number(sql.current);
 }
 
 const supplier = () =>
@@ -121,23 +126,23 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     await login(page);
     const start = await cashbook();
     base = { cash: Number(start.cash), in: Number(start.money_in), out: Number(start.money_out) };
-    await page.goto("/payments/cashbook/new");
-    await v(page.getByLabel("Kind of entry")).selectOption({ label: "Opening balance" });
-    await v(page.getByLabel("Amount")).fill("500000");
-    await v(page.getByLabel("Description")).fill("Starting cash (scenario A-F)");
-    await v(page.getByRole("button", { name: "Save entry" })).click();
-    await expect(toast(page, "Cashbook entry recorded.")).toBeVisible();
+    await withTestDb((c) =>
+      c.query(
+        "INSERT INTO cashbook_entries (id, entry_date, direction, entry_type, amount, method, description, created_by_id) VALUES (gen_random_uuid(), CURRENT_DATE, 'IN', 'OPENING_BALANCE', 500000, 'CASH', 'Starting cash (scenario A-F)', (SELECT id FROM users LIMIT 1))",
+      ),
+    );
+    balanceBase = await expectBalanceCard(page);
     // The opening balance is cash in hand, not Money In from trading: measure from here.
     const opened = await cashbook();
     base = { cash: Number(opened.cash) - 500000, in: Number(opened.money_in), out: Number(opened.money_out) };
     expect(await scenario()).toEqual({ cash: 500000, moneyIn: 0, moneyOut: 0 });
-    expect((await expectCashCard(page)) - base.cash).toBe(500000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(0); // opening cash isn't the business balance
 
     ids.a = await buyAndReceive(page, "Scenario Rice", "900", "200", /^Already paid \(Paid before ERP\)/);
     expect(await purchaseRow(ids.a)).toEqual({ payment: "PAID", paid: "0.00", adjusted: "180000.00", grns: 1 });
     expect(await supplier()).toEqual({ owed: "0.00", stock_value: "180000.00", payments: 0 });
     expect(await scenario()).toEqual({ cash: 500000, moneyIn: 0, moneyOut: 0 });
-    expect((await expectCashCard(page)) - base.cash).toBe(500000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(0); // already paid before the ERP: no money paid now
   });
 
   test("B: pay now Rs. 100,000 - Money Out +100,000, cash Rs. 400,000", async ({ page }) => {
@@ -146,7 +151,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(await purchaseRow(ids.b)).toEqual({ payment: "PAID", paid: "100000.00", adjusted: "0.00", grns: 1 });
     expect(await supplier()).toEqual({ owed: "0.00", stock_value: "280000.00", payments: 1 });
     expect(await scenario()).toEqual({ cash: 400000, moneyIn: 0, moneyOut: 100000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(400000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-100000); // paid to the supplier now
   });
 
   test("C: partially paid Rs. 40,000 of Rs. 100,000 - Money Out +40,000, cash Rs. 360,000, owed Rs. 60,000", async ({ page }) => {
@@ -155,7 +160,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(await purchaseRow(ids.c)).toEqual({ payment: "PARTIALLY_PAID", paid: "40000.00", adjusted: "0.00", grns: 1 });
     expect(await supplier()).toEqual({ owed: "60000.00", stock_value: "380000.00", payments: 2 });
     expect(await scenario()).toEqual({ cash: 360000, moneyIn: 0, moneyOut: 140000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(360000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-140000); // 40,000 more paid now
   });
 
   test("D: credit Rs. 50,000 - no Money Out, cash Rs. 360,000, owed +50,000", async ({ page }) => {
@@ -164,7 +169,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(await purchaseRow(ids.d)).toEqual({ payment: "UNPAID", paid: "0.00", adjusted: "0.00", grns: 1 });
     expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "430000.00", payments: 2 });
     expect(await scenario()).toEqual({ cash: 360000, moneyIn: 0, moneyOut: 140000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(360000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-140000); // credit: nothing paid
   });
 
   test("E: a cash sale of Rs. 150,000 from the already paid stock - Money In +150,000, cash Rs. 510,000, COGS and profit from its batch cost", async ({ page }) => {
@@ -197,7 +202,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(await remaining(batch.number)).toBe("400.000"); // 900 - 500
     expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "330000.00", payments: 2 });
     expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(510000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-140000); // a sale never moves it
   });
 
   test("F: another already paid Rs. 50,000 - stock in, cash Rs. 510,000, Money In / Out and the supplier's balance unchanged; every rule holds", async ({ page }) => {
@@ -206,7 +211,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     expect(await purchaseRow(ids.f)).toEqual({ payment: "PAID", paid: "0.00", adjusted: "50000.00", grns: 1 });
     expect(await supplier()).toEqual({ owed: "110000.00", stock_value: "380000.00", payments: 2 });
     expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(510000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-140000); // already paid: no money paid now
 
     // Purchase history tells the payment types apart.
     await page.goto(`/purchases?supplier=${ids.supplier}&payment=already-paid`);
@@ -242,7 +247,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     await login(page);
     ids.g = await buyAndReceive(page, "Scenario Sugar", "10", "200", /^Pay now/);
     expect(await scenario()).toEqual({ cash: 508000, moneyIn: 150000, moneyOut: 142000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(508000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-142000); // 2,000 paid now
 
     // Void its payment (the owner's first step) ...
     const payment = await row<{ id: string }>("SELECT supplier_payment_id::text AS id FROM supplier_payment_allocations WHERE purchase_id = $1", [ids.g]);
@@ -260,7 +265,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
 
     // The voided payment and its reversal are neither Money out nor Money in: back to F's figures.
     expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
-    expect((await expectCashCard(page)) - base.cash).toBe(510000); // the Purchases page card shows it
+    expect((await expectBalanceCard(page)) - balanceBase).toBe(-140000); // the voided payment no longer counts
     // The Payments overview (cash flow) and the cashbook show the same active figures.
     const today = calendarDateIn("Asia/Colombo");
     const active = "entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id)";
@@ -273,14 +278,14 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     await page.goto(`/payments?from=${today}&to=${today}`);
     await expect(v(page.getByTestId("fin-cash-in"))).toHaveText(rs(day.money_in));
     await expect(v(page.getByTestId("fin-cash-out"))).toHaveText(rs(day.money_out));
-    await page.goto(`/payments/cashbook?from=${today}&to=${today}`);
-    await expect(v(page.getByTestId("cash-in"))).toHaveText(rs(day.money_in));
-    await expect(v(page.getByTestId("cash-out"))).toHaveText(rs(day.money_out));
+    await page.goto(`/reports/view?report=cashbook&period=custom&from=${today}&to=${today}`);
+    await expect(v(page.getByTestId("report-total-in")).first()).toHaveText(rs(day.money_in));
+    await expect(v(page.getByTestId("report-total-out")).first()).toHaveText(rs(day.money_out));
   });
 
-  test("H: an expense lowers the available cash on the Purchases page; voiding it restores it (and Money out)", async ({ page }) => {
+  test("H: an expense lowers the business balance on the Purchases page; voiding it restores it (and Money out)", async ({ page }) => {
     await login(page);
-    const before = await expectCashCard(page);
+    const before = await expectBalanceCard(page);
     await page.goto("/expenses/new");
     await v(page.getByLabel("Category")).selectOption({ label: "Scenario Transport" });
     await v(page.getByLabel("Amount")).fill("10000");
@@ -288,7 +293,7 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     await v(page.getByRole("button", { name: "Save expense" })).click();
     await expect(toast(page, "Expense recorded")).toBeVisible();
     const expense = page.url().match(/expenses\/([0-9a-f-]{36})/)![1];
-    expect((await expectCashCard(page)) - before).toBe(-10000);
+    expect((await expectBalanceCard(page)) - before).toBe(-10000);
     expect(await scenario()).toEqual({ cash: 500000, moneyIn: 150000, moneyOut: 150000 });
 
     await page.goto(`/expenses/${expense}`);
@@ -296,12 +301,13 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
     await page.getByRole("dialog").getByLabel("Reason").fill("Hired by mistake");
     await page.getByRole("dialog").getByRole("button", { name: "Void expense" }).click();
     await expect(toast(page, /voided and reversed in the cashbook/)).toBeVisible();
-    expect(await expectCashCard(page)).toBe(before);
+    expect(await expectBalanceCard(page)).toBe(before);
     expect(await scenario()).toEqual({ cash: 510000, moneyIn: 150000, moneyOut: 140000 });
 
-    // The Cashbook's closing balance is the same figure.
-    await page.goto("/payments/cashbook");
-    await expect(v(page.getByTestId("cash-closing"))).toHaveText(rs(before));
+    // The cashbook (now a report) still balances: its closing balance is every entry, in minus out.
+    const cash = await cashbook();
+    await page.goto(`/reports/view?report=cashbook&period=custom&from=2020-01-01&to=${calendarDateIn("Asia/Colombo")}`);
+    await expect(v(page.getByTestId("report-summary-line")).filter({ hasText: "Balance at end" }).first()).toContainText(rs(cash.cash));
   });
 });
 

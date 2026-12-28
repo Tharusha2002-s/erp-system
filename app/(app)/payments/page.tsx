@@ -156,9 +156,9 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/payments">
               <Line label="Expenses paid" value={o.expenses.total} currency={currency} />
             </dl>
             <div className="mt-4 flex flex-wrap gap-3 text-sm">
-              <Link href="/payments/cashbook" className="inline-flex items-center gap-1 font-medium hover:underline">
+              <Link href={`/reports/view?report=cashbook&period=custom&from=${period.from}&to=${period.to}`} className="inline-flex items-center gap-1 font-medium hover:underline">
                 <ArrowUpRight className="size-4" aria-hidden />
-                Cashbook
+                Cashbook report
               </Link>
               <Link href="/expenses" className="inline-flex items-center gap-1 font-medium hover:underline">
                 <Receipt className="size-4" aria-hidden />

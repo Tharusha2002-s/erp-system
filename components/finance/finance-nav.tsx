@@ -11,7 +11,6 @@ const ITEMS = [
   { key: "adjustments", href: "/payments/adjustments", label: "Balance adjustments" },
   { key: "payables", href: "/payments/payables", label: "Supplier balances" },
   { key: "supplier-payments", href: "/payments/supplier-payments", label: "Supplier payments" },
-  { key: "cashbook", href: "/payments/cashbook", label: "Cashbook" },
   { key: "business-balance", href: "/payments/business-balance", label: "Business balance" },
 ] as const;
 

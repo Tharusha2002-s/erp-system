@@ -1108,68 +1108,8 @@ export async function listExpenseCategories() {
 // ============================================================= cashbook ===
 
 export type CashbookParams = { q: string; direction: "IN" | "OUT" | ""; type: CashbookEntryType | ""; method: PaymentMethod | ""; from: string; to: string; page: number };
-const CASH_TYPES: CashbookEntryType[] = ["CUSTOMER_PAYMENT", "SUPPLIER_PAYMENT", "EXPENSE", "OPENING_BALANCE", "OWNER_CONTRIBUTION", "OWNER_DRAWING", "REVERSAL"];
-
-export function parseCashbookParams(raw: RawSearchParams): CashbookParams {
-  const direction = first(raw, "direction");
-  const type = first(raw, "type") as CashbookEntryType;
-  return {
-    q: searchParam(raw),
-    direction: direction === "IN" || direction === "OUT" ? direction : "",
-    type: CASH_TYPES.includes(type) ? type : "",
-    method: methodParam(raw),
-    from: dayParam(raw, "from"),
-    to: dayParam(raw, "to"),
-    page: pageParam(raw),
-  };
-}
 
 type CashRow = { id: string; balance: unknown; total_count: number };
-
-export type CashPosition = {
-  /** Cash and bank the business holds now: every cashbook entry, IN minus OUT (= the cashbook's closing balance). */
-  available: string;
-  /** Opening balances recorded (active). */
-  opening: string;
-  /** Money that came in (active entries, opening balances excluded): customer payments, owner contributions... */
-  moneyIn: string;
-  /** Money that went out (active entries): supplier payments, expenses, drawings. */
-  moneyOut: string;
-  /** Creation time (ISO) of the newest cashbook entry, null when there is none. */
-  lastEntryAt: string | null;
-  entries: number;
-  /** When these figures were read (ISO). */
-  asOf: string;
-};
-
-/**
- * The business's cash position, all time, from the cashbook (the one record of
- * real money). available = opening + moneyIn - moneyOut: a voided payment or
- * expense and its reversal are in neither in nor out (they cancel), and an
- * "Already paid" purchase (T122) never writes a cashbook entry, so it can't move it.
- */
-export async function getCashPosition(): Promise<CashPosition> {
-  await verifySession();
-  const E = sqlTable("cashbook_entries");
-  const active = Prisma.sql`e.entry_type <> 'REVERSAL' AND NOT EXISTS (SELECT 1 FROM ${E} r WHERE r.reversal_of_id = e.id)`;
-  const [row] = await prisma.$queryRaw<{ available: unknown; opening: unknown; money_in: unknown; money_out: unknown; last_at: Date | null; entries: number }[]>`
-    SELECT COALESCE(SUM(CASE WHEN e.direction = 'IN' THEN e.amount ELSE -e.amount END), 0) AS available,
-           COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'IN' AND e.entry_type = 'OPENING_BALANCE' AND ${active}), 0) AS opening,
-           COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'IN' AND e.entry_type <> 'OPENING_BALANCE' AND ${active}), 0) AS money_in,
-           COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'OUT' AND ${active}), 0) AS money_out,
-           MAX(e.created_at) AS last_at,
-           COUNT(*)::int AS entries
-    FROM ${E} e`;
-  return {
-    available: m2(row?.available),
-    opening: m2(row?.opening),
-    moneyIn: m2(row?.money_in),
-    moneyOut: m2(row?.money_out),
-    lastEntryAt: row?.last_at ? row.last_at.toISOString() : null,
-    entries: row?.entries ?? 0,
-    asOf: new Date().toISOString(),
-  };
-}
 
 /**
  * The cashbook: every money-in and money-out entry with a running balance

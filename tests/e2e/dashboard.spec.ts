@@ -105,7 +105,7 @@ test.describe("dashboard with recorded transactions", () => {
       await expect(page.getByTestId("kpi-deliveries-delta")).toContainText("+1");
     }
     await expect(page.getByTestId("kpi-sales").getByRole("img", { name: /Sales by month, last 12 months/ })).toBeVisible();
-    await expect(page.getByTestId("kpi-cash")).toHaveAttribute("href", "/payments/cashbook");
+    await expect(page.getByTestId("kpi-cash")).toHaveAttribute("href", "/reports/view?report=cashbook"); // the cashbook page was removed (T130)
   });
 
   test("business overview matches hand-calculated totals", async ({ page }) => {

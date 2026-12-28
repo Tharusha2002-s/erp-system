@@ -29,7 +29,6 @@ const NOTICES: Record<string, string> = {
   "opening-balance-saved": "Opening balance saved. No cash, sale or purchase was recorded.",
   "supplier-payment-recorded": "Supplier payment recorded, with one money-out cashbook entry.",
   "expense-recorded": "Expense recorded, with one money-out cashbook entry.",
-  "cash-entry-recorded": "Cashbook entry recorded.",
   "balance-entry-recorded": "Business balance entry recorded. No cash, sale or payment was recorded with it.",
   "balance-opening-set": "Opening business balance set. No cash, sale or payment was recorded with it.",
   "delivery-created": "Delivery confirmed. Stock was taken from the chosen batches and the invoice is ready to print.",

@@ -186,7 +186,7 @@ test.describe("stage 11 integrity audit", () => {
         `/payments/adjustments/${r.shopAdjustment}`, `/payments/adjustments/${r.shopAdjustment}/note`,
         "/payments/payables", `/payments/suppliers/${r.supplier}`, "/payments/pay-supplier", "/payments/supplier-payments",
         `/payments/supplier-payments/${r.supplierPayment}`, `/payments/supplier-payments/${r.supplierPayment}/voucher`,
-        "/payments/cashbook", "/payments/cashbook/new",
+        "/payments/business-balance",
         "/expenses", "/expenses/new", "/expenses/categories", `/expenses/${r.expense}`,
         "/reports", "/reports/view?report=sales-lines&period=this-year", "/reports/view?report=batch-stock",
       ];
