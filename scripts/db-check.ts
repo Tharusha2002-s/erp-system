@@ -7,9 +7,15 @@
 import "./lib/env";
 
 import { createPrismaClient } from "@/lib/db/create-client";
+import { Prisma } from "@/lib/generated/prisma/client";
+import { DocumentType } from "@/lib/generated/prisma/enums";
 
 const prisma = createPrismaClient();
 const schema = process.env.DATABASE_SCHEMA || "public";
+// Expected counts come from the schema itself (one table per model, one numbering
+// series per document type), so a new model or series never makes this check stale.
+const EXPECTED_TABLES = Object.keys(Prisma.ModelName).length;
+const EXPECTED_SERIES = Object.keys(DocumentType).length;
 
 async function main() {
   let failed = false;
@@ -35,14 +41,14 @@ async function main() {
   const [{ count }] = await prisma.$queryRaw<{ count: number }[]>`
     select count(*)::int as count from information_schema.tables
     where table_schema = ${schema} and table_name <> '_prisma_migrations'`;
-  check("tables", count === 32, `${count} of 32 expected`);
+  check("tables", count === EXPECTED_TABLES, `${count} of ${EXPECTED_TABLES} expected`);
 
   const [units, series, owners] = await Promise.all([
     prisma.unit.count(),
     prisma.documentNumberSeries.count(),
     prisma.user.count(),
   ]);
-  check("reference data", units >= 4 && series === 9, `${units} units, ${series} numbering series (run \`npx prisma db seed\` if missing)`);
+  check("reference data", units >= 4 && series === EXPECTED_SERIES, `${units} units, ${series} of ${EXPECTED_SERIES} numbering series (run \`npx prisma db seed\` if missing)`);
   // Informational only: a fresh database legitimately has no owner yet.
   console.log(
     `${owners === 1 ? "OK  " : "WARN"}  ${"owner account".padEnd(22)} ${owners === 0 ? "none yet: run `npm run owner:create`" : `${owners} account(s)`}`,
