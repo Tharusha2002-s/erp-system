@@ -23,6 +23,8 @@ export type ReceiptData = {
   paymentStatus: string;
   shop: { name: string; owner: string | null; address: string | null; phone: string | null };
   rows: { name: string; qty: string; unit: string; unitPrice: string; retailPrice: string; total: string }[];
+  /** "Total Products": the product lines on the invoice (each row once, never the quantities). */
+  productCount: number;
   total: string;
   paid: string;
   outstanding: string;
@@ -52,6 +54,7 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
   const [y, m, d] = invoice.date.split("-");
   const money = (v: string) => formatMoney(v, invoice.currency);
   const voided = invoice.status === "VOIDED";
+  const rows = customerInvoiceRows(invoice.lines);
   return {
     business: {
       name: invoice.business.name,
@@ -68,7 +71,7 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
     voided,
     paymentStatus: voided ? "Void" : PAYMENT_LABEL[invoice.paymentStatus],
     shop: { name: invoice.shop.name, owner: invoice.shop.ownerName, address: invoice.shop.address, phone: invoice.shop.phone },
-    rows: customerInvoiceRows(invoice.lines).map((r) => ({
+    rows: rows.map((r) => ({
       name: r.displayName,
       qty: formatQuantity(r.quantity),
       unit: r.unitSymbol,
@@ -76,6 +79,7 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
       retailPrice: formatUnitPrice(r.retailPrice),
       total: formatUnitPrice(r.lineTotal),
     })),
+    productCount: rows.length,
     total: money(invoice.total),
     paid: money(invoice.paid),
     outstanding: money(invoice.outstanding),

@@ -93,6 +93,13 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
               </tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-[#1f3864] font-semibold break-inside-avoid">
+              <td className="py-2 pr-2 pl-2" colSpan={showMargin ? 7 : 6}>
+                Total products: <span data-testid="invoice-product-count">{rows.length}</span>
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
 

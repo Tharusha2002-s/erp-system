@@ -271,6 +271,7 @@ test.describe("editing a delivery invoice", () => {
     await expect(doc.getByTestId("invoice-number")).toHaveText(ids.number);
     await expect(doc.getByTestId("invoice-line-name")).toHaveText(["කිතුල් සබන්", "Dust Tea"]);
     await expect(doc.getByTestId("invoice-total")).toHaveText(rs(3600));
+    await expect(doc.getByTestId("invoice-product-count")).toHaveText("2"); // recalculated by the edits (2 -> 1 -> 2 lines)
     await expect(doc).not.toContainText(/revis/i);
     await page.goto(`/deliveries/${ids.a}/receipt`);
     await expect(v(page.getByTestId("receipt-total"))).toHaveText(rs(3600));

@@ -221,6 +221,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
       }
     }
 
+    pair("Total Products", String(data.productCount), size.base, 600, 700);
     line(4, 4);
     pair("TOTAL", data.total, size.total, 800, 800);
     line(8, 3);

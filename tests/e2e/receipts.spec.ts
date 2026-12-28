@@ -268,6 +268,7 @@ test.describe("business profile and shop receipt", () => {
     await expect(receipt.getByTestId("receipt-item").first()).toContainText("12 pcs");
     await expect(receipt.getByTestId("receipt-item-total")).toHaveText(["5,400.00", "1,330.00"]);
     await expect(receipt.getByTestId("receipt-total")).toHaveText(formatMoney("6730"));
+    await expect(receipt.getByTestId("receipt-product-count")).toHaveText("2"); // two product lines (12 + 3.5 units: never the quantities)
     await expect(receipt.getByTestId("receipt-paid")).toHaveText(formatMoney("0"));
     await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney("6730"));
     // The footer prints as two lines: thank-you, then the number.
@@ -498,6 +499,7 @@ test.describe("RawBT on Android (58 mm HPRT HM-A200U)", () => {
       if (n > 1) await expect(receipt.getByTestId("receipt-item-name").nth(1)).toHaveText("Full Cream Milk Powder Family Pack 400 g, item number 2"); // English fallback
       await expect(receipt.getByTestId("receipt-item-total").last()).toHaveText(`${prices[n - 1]}.00`);
       await expect(receipt.getByTestId("receipt-total")).toHaveText(formatMoney(String(total)));
+      await expect(receipt.getByTestId("receipt-product-count")).toHaveText(String(n)); // one per line
       await expect(receipt.getByTestId("receipt-outstanding")).toHaveText(formatMoney(String(total)));
       await expect(receipt.getByTestId("receipt-payment-status")).toHaveText("Unpaid");
       await expect(receipt.getByTestId("receipt-shop-margin")).toContainText(formatMoney(String(20 * n)));

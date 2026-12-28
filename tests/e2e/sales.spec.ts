@@ -325,6 +325,7 @@ test.describe("new delivery", () => {
     await expect(lines.nth(2).getByTestId("invoice-line-qty")).toHaveText("2.5");
     await expect(lines.nth(2).getByTestId("invoice-line-total")).toHaveText(rs("833.33"));
     await expect(doc.getByTestId("invoice-total")).toHaveText(rs("5918.33"));
+    await expect(doc.getByTestId("invoice-product-count")).toHaveText("5"); // the five lines above, never the quantities
     await expect(doc.getByTestId("invoice-paid")).toHaveText(rs("2000"));
     await expect(doc.getByTestId("invoice-outstanding")).toHaveText(rs("3918.33"));
     await expect(doc.getByTestId("invoice-payment-status")).toHaveText("Partially paid");
