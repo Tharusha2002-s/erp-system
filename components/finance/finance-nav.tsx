@@ -12,6 +12,7 @@ const ITEMS = [
   { key: "payables", href: "/payments/payables", label: "Supplier balances" },
   { key: "supplier-payments", href: "/payments/supplier-payments", label: "Supplier payments" },
   { key: "cashbook", href: "/payments/cashbook", label: "Cashbook" },
+  { key: "business-balance", href: "/payments/business-balance", label: "Business balance" },
 ] as const;
 
 const ALIASES: Record<string, string> = { "/payments/shops": "receivables", "/payments/collect": "received", "/payments/suppliers": "payables", "/payments/pay-supplier": "supplier-payments" };

@@ -9,7 +9,7 @@
  * e2e suite (tests/e2e/zz-integrity.spec.ts) over everything the suite created.
  */
 
-export type IntegrityCheck = { id: string; area: "stock" | "sales" | "receivables" | "purchases" | "cash"; rule: string; sql: string };
+export type IntegrityCheck = { id: string; area: "stock" | "sales" | "receivables" | "purchases" | "cash" | "business balance"; rule: string; sql: string };
 
 /** Reductions still in force: not a reversal themselves and not reversed. */
 const ACTIVE_REDUCTIONS = `
@@ -233,6 +233,33 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
     sql: `SELECT r.id::text AS reversal, o.direction::text AS original, r.direction::text AS reversed, o.amount::text AS amount, r.amount::text AS reversed_amount
           FROM cashbook_entries r JOIN cashbook_entries o ON o.id = r.reversal_of_id
           WHERE r.entry_type <> 'REVERSAL' OR r.amount <> o.amount OR r.direction = o.direction OR o.entry_type = 'REVERSAL'`,
+  },
+  {
+    id: "R7",
+    area: "receivables",
+    rule: "A replacement shop receipt (T129) replaces a voided receipt of the same shop and method, for a smaller amount",
+    sql: `SELECT n.receipt_number AS replacement, o.receipt_number AS replaces, o.status::text AS replaced_status, n.amount::text AS amount, o.amount::text AS replaced_amount
+          FROM customer_payments n JOIN customer_payments o ON o.id = n.replaces_payment_id
+          WHERE o.status <> 'VOIDED' OR o.shop_id <> n.shop_id OR o.method <> n.method OR n.amount >= o.amount`,
+  },
+  // ------------------------------------------------------- business balance
+  {
+    id: "B1",
+    area: "business balance",
+    rule: "A business balance reversal reverses an ordinary entry once, with the same source and amount in the opposite direction",
+    sql: `SELECT r.entry_number AS reversal, o.entry_number AS original, r.source::text AS source, o.source::text AS original_source, r.amount::text AS amount, o.amount::text AS original_amount
+          FROM business_balance_entries r JOIN business_balance_entries o ON o.id = r.reversal_of_id
+          WHERE r.source <> o.source OR r.amount <> o.amount OR r.direction = o.direction OR o.reversal_of_id IS NOT NULL`,
+  },
+  {
+    id: "B2",
+    area: "business balance",
+    rule: "At most one opening business balance is in force (a different one is set only after reversing it)",
+    sql: `SELECT COUNT(*)::int AS openings, string_agg(e.entry_number, ', ') AS entries
+          FROM business_balance_entries e
+          WHERE e.source = 'OPENING' AND e.reversal_of_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM business_balance_entries r WHERE r.reversal_of_id = e.id)
+          HAVING COUNT(*) > 1`,
   },
 ];
 

@@ -182,8 +182,25 @@ enum DocumentType {
   STOCK_ADJUSTMENT
   SHOP_ADJUSTMENT // manual shop balance adjustment (SBA-), Stage 9
   SUPPLIER_OPENING_BALANCE // what was owed to a supplier before the ERP (SOB-), T124
+  BUSINESS_BALANCE_ENTRY // manual business balance entry (BAL-), T129
 
   @@map("document_type")
+}
+
+/// Business balance (T129): where a manual entry's money comes from.
+enum BusinessBalanceSource {
+  OPENING // the opening business balance (at most one in force)
+  CASH // cash moved into / out of the business balance by the owner
+  SALES_REVENUE // sales revenue moved into / out of the business balance by the owner
+
+  @@map("business_balance_source")
+}
+
+enum BusinessBalanceDirection {
+  ADD
+  DEDUCT
+
+  @@map("business_balance_direction")
 }
 
 enum NumberResetPolicy {
@@ -234,6 +251,7 @@ model User {
   supplierOpeningsVoided     SupplierOpeningBalance[] @relation("SupplierOpeningVoidedBy")
   stockMovementsCreated      StockMovement[]
   cashbookEntriesCreated     CashbookEntry[]
+  businessBalanceEntries     BusinessBalanceEntry[]
   auditLogs                  AuditLog[]
 
   @@map("users")
@@ -797,25 +815,30 @@ model DeliveryLine {
 /// A payment received from a shop - at delivery time or later.
 /// amount = SUM(allocations.amount) (no unallocated advances in this release).
 model CustomerPayment {
-  id            String        @id @default(uuid(7)) @db.Uuid
-  receiptNumber String        @unique @map("receipt_number")
-  shopId        String        @map("shop_id") @db.Uuid
-  paymentDate   DateTime      @map("payment_date") @db.Date
-  amount        Decimal       @db.Decimal(14, 2)
-  method        PaymentMethod
-  reference     String?
-  notes         String?
-  status        RecordStatus  @default(POSTED)
-  createdById   String        @map("created_by_id") @db.Uuid
-  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(6)
-  voidedById    String?       @map("voided_by_id") @db.Uuid
-  voidReason    String?       @map("void_reason")
-  requestId     String?       @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't record twice
+  id                String        @id @default(uuid(7)) @db.Uuid
+  receiptNumber     String        @unique @map("receipt_number")
+  shopId            String        @map("shop_id") @db.Uuid
+  paymentDate       DateTime      @map("payment_date") @db.Date
+  amount            Decimal       @db.Decimal(14, 2)
+  method            PaymentMethod
+  reference         String?
+  notes             String?
+  status            RecordStatus  @default(POSTED)
+  createdById       String        @map("created_by_id") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  voidedAt          DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById        String?       @map("voided_by_id") @db.Uuid
+  voidReason        String?       @map("void_reason")
+  requestId         String?       @unique @map("request_id") @db.Uuid /// one per form submission: a resubmission can't record twice
+  /// T129: issued when an invoice edit cut the invoice below what this shop had paid on it: the
+  /// voided receipt this one replaces (same shop, method and reference, the smaller amount).
+  replacesPaymentId String?       @unique @map("replaces_payment_id") @db.Uuid
 
   shop          Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
   createdBy     User                        @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   voidedBy      User?                       @relation("CustomerPaymentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  replaces      CustomerPayment?            @relation("PaymentReplacement", fields: [replacesPaymentId], references: [id], onDelete: Restrict)
+  replacedBy    CustomerPayment?            @relation("PaymentReplacement")
   allocations   CustomerPaymentAllocation[]
   cashbookEntry CashbookEntry?
 
@@ -1096,6 +1119,39 @@ model Expense {
   @@index([categoryId, expenseDate])
   @@index([expenseDate])
   @@map("expenses")
+}
+
+/// Business balance (T129, owner's decisions 28 Dec 2026): a manually controlled
+/// balance, separate from the cashbook. Append-only (trigger); a mistake is
+/// corrected by a REVERSAL entry (reversal_of_id UNIQUE: once), never an edit.
+///   Business balance = opening in force + Σ CASH (add - deduct) + Σ SALES_REVENUE (add - deduct)
+///                      - posted supplier payments - posted expenses
+/// Sales revenue, shop payments and invoices never change it on their own; a
+/// SALES_REVENUE entry moves an amount the owner chooses out of the sales
+/// revenue not yet moved (total valid invoices - net SALES_REVENUE entries).
+/// No cashbook entry is ever written for it (cash is not received twice).
+model BusinessBalanceEntry {
+  id           String                   @id @default(uuid(7)) @db.Uuid
+  entryNumber  String                   @unique @map("entry_number") /// BAL-YYYY-NNNNNN
+  entryDate    DateTime                 @map("entry_date") @db.Date
+  direction    BusinessBalanceDirection
+  source       BusinessBalanceSource
+  amount       Decimal                  @db.Decimal(14, 2) /// always positive; direction gives the sign
+  description  String
+  reference    String?
+  notes        String?
+  reversalOfId String?                  @unique @map("reversal_of_id") @db.Uuid
+  requestId    String?                  @unique @map("request_id") @db.Uuid /// one per form submission
+  createdById  String                   @map("created_by_id") @db.Uuid
+  createdAt    DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reversalOf BusinessBalanceEntry? @relation("BusinessBalanceReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy BusinessBalanceEntry? @relation("BusinessBalanceReversal")
+  createdBy  User                  @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([entryDate])
+  @@index([source, entryDate])
+  @@map("business_balance_entries")
 }
 
 /// Cash movement ledger. Duplicate posting is impossible because each source

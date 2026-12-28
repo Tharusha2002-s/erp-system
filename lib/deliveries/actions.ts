@@ -17,9 +17,9 @@ import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
 import { paymentStatusFor } from "@/lib/purchases/posting";
 import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
-import { DeliveryRuleError, recordPaymentAtDelivery, voidDeliveryPayments } from "./posting";
+import { DeliveryRuleError, recordPaymentAtDelivery, replaceInvoicePayments, voidDeliveryPayments } from "./posting";
 import { type DeliveryProductOption, type DeliveryShopOption, searchProductsForDelivery, searchShopsForDelivery } from "./queries";
-import { availableForEdit, deliveryEditBlock, deliveryVoidBlock, heldByBatch, invoiceDisplayName, sameInvoiceContent } from "./rules";
+import { availableForEdit, deliveryEditBlock, deliveryVoidBlock, heldByBatch, invoiceDisplayName, paymentExcess, sameInvoiceContent } from "./rules";
 import { type DeliveryBatchInfo, parseDeliveryLines, submittedBatchIds, validateDelivery } from "./validation";
 
 export type DeliveryFormState = FormState<string>;
@@ -318,7 +318,7 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
   if (!isUuid(id)) return { error: "This delivery no longer exists." };
   const expectedRevision = Number(formData.get("revision"));
   const submitted = parseDeliveryLines(String(formData.get("lines") ?? "")) ?? [];
-  let saved: { shopIds: string[]; productIds: string[] };
+  let saved: { shopIds: string[]; productIds: string[]; receiptsReplaced: boolean };
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -350,6 +350,7 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             shopPotentialProfit: true,
             paidAmount: true,
             adjustedAmount: true,
+            paymentStatus: true,
             invoiceNote: true,
             internalNotes: true,
             lines: {
@@ -438,6 +439,9 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           adjusted: current.adjustedAmount.toFixed(2),
         });
         if (block) throw new DeliveryRuleError(block);
+        // Below what was paid (T129): that much paid money comes off the invoice (receipts replaced below).
+        const excess = D(paymentExcess({ newTotal: edit.total, paid: current.paidAmount.toFixed(2), adjusted: current.adjustedAmount.toFixed(2) }));
+        const paidAfter = current.paidAmount.minus(excess);
         const before = {
           shopId: current.shopId,
           deliveryDate: fromDbDate(current.deliveryDate),
@@ -529,7 +533,19 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           });
         }
 
-        // 3. The invoice: new figures, payments untouched (status follows the new total).
+        // 3. Paid above the new total: the latest receipts give up the excess (voided and
+        //    replaced by smaller ones, cashbook reversed); otherwise payments stay untouched.
+        const replaced = excess.greaterThan(0)
+          ? await replaceInvoicePayments(tx, { deliveryId: id, invoiceNumber: number, excess: excess.toFixed(2), reason: edit.reason ?? "invoice edited", day: today, userId: user.id })
+          : [];
+        for (const r of replaced) {
+          await writeAuditLog(
+            { actorId: user.id, action: "payment.replace", entityType: "customer_payment", entityId: r.voidedId, reason: edit.reason ?? undefined, before: { receipt: r.voided }, after: { replacement: r.replacement, keptAmount: r.kept, offInvoice: r.take, invoice: number, revision }, ...meta },
+            tx,
+          );
+        }
+
+        // 4. The invoice: new figures; paid follows the new total only when it was above it.
         const address = [shop.address, shop.city].map((part) => part?.trim()).filter(Boolean).join(", ") || null;
         await tx.delivery.update({
           where: { id },
@@ -544,13 +560,14 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             totalAmount: edit.total,
             cogsAmount: edit.cogs,
             shopPotentialProfit: edit.shopProfit,
-            paymentStatus: paymentStatusFor(D(edit.total), current.paidAmount, current.adjustedAmount),
+            paidAmount: paidAfter,
+            paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
             invoiceNote: edit.invoiceNote,
             internalNotes: edit.internalNotes,
           },
         });
 
-        // 4. Audit: who, when, why, and the invoice before and after.
+        // 5. Audit: who, when, why, and the invoice before and after.
         await writeAuditLog(
           {
             actorId: user.id,
@@ -564,6 +581,8 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
               date: before.deliveryDate,
               total: current.totalAmount.toFixed(2),
               cogs: current.cogsAmount.toFixed(2),
+              paid: current.paidAmount.toFixed(2),
+              paymentStatus: current.paymentStatus,
               invoiceNote: current.invoiceNote,
               lines: current.lines.map((l) => ({
                 batch: l.batch.batchNumber,
@@ -580,8 +599,10 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
               total: edit.total,
               cogs: edit.cogs,
               invoiceNote: edit.invoiceNote,
-              paid: current.paidAmount.toFixed(2),
+              paid: paidAfter.toFixed(2),
+              paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
               adjusted: current.adjustedAmount.toFixed(2),
+              ...(replaced.length > 0 ? { receiptsReplaced: replaced.map(({ voided, replacement, take, kept }) => ({ voided, replacement, take, kept })) } : {}),
               lines: edit.lines.map((l) => ({ batch: batches.get(l.batchId)?.number, quantity: l.quantity, distributorPrice: l.distributorPrice, retailPrice: l.retailPrice, unitCost: l.unitCost })),
             },
             ...meta,
@@ -591,6 +612,7 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
         return {
           shopIds,
           productIds: [...new Set([...current.lines.map((l) => l.productId), ...edit.lines.map((l) => l.productId)])],
+          receiptsReplaced: replaced.length > 0,
         };
       },
       { timeout: 30_000 },
@@ -610,7 +632,8 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
 
   revalidateDeliveries({ deliveryId: id, productIds: saved.productIds });
   for (const shopId of saved.shopIds) revalidatePath(`/shops/${shopId}`);
-  redirect(`/deliveries/${id}?notice=delivery-updated`);
+  if (saved.receiptsReplaced) revalidatePath("/(app)/payments", "layout");
+  redirect(`/deliveries/${id}?notice=${saved.receiptsReplaced ? "delivery-updated-paid-reduced" : "delivery-updated"}`);
 }
 
 // ------------------------------------------------------------------ void ---

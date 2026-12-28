@@ -261,9 +261,10 @@ export function sameInvoiceContent(a: InvoiceContent, b: InvoiceContent): boolea
  * Why these changes can't be saved, or null:
  *  - a voided invoice is never edited;
  *  - its payments and balance reductions belong to its shop, so with any of
- *    them in force the shop can't change;
- *  - the new total can't be below what is already paid and reduced (the
- *    money is never silently dropped: void or reduce the payment first).
+ *    them in force the shop can't change (payments are never moved silently);
+ *  - the new total can't be below the balance reductions applied to it
+ *    (reverse the reduction first). Below what was PAID is allowed (T129):
+ *    the paid amount follows the new total, see paymentExcess.
  */
 export function deliveryEditBlock(input: {
   status: RecordStatus;
@@ -278,11 +279,45 @@ export function deliveryEditBlock(input: {
   if (input.shopChanged && (input.postedPayments > 0 || input.reductions > 0)) {
     return "Payments or balance reductions are recorded on this invoice for its shop, so the shop can't be changed. Keep the shop, or void them in Payments first.";
   }
-  const settled = add(parseFixed(input.paid, 2, 12) ?? zero(2), parseFixed(input.adjusted, 2, 12) ?? zero(2));
+  const adjusted = parseFixed(input.adjusted, 2, 12) ?? zero(2);
   const total = parseFixed(input.newTotal, 2, 12) ?? zero(2);
-  if (compare(total, settled) < 0) {
-    return `The new total (${formatMoney(toPlainString(total))}) is less than what is already paid or reduced on this invoice (${formatMoney(toPlainString(settled))}). Void or reduce the payment in Payments first, then edit.`;
+  if (compare(total, adjusted) < 0) {
+    return `The new total (${formatMoney(toPlainString(total))}) is less than the balance reductions applied to this invoice (${formatMoney(toPlainString(adjusted))}). Reverse the reduction in Payments first, then edit.`;
   }
   return null;
+}
+
+/**
+ * Editing a paid invoice below what was paid (T129, owner's decision): the paid
+ * amount follows the new total. Returns how much paid money comes off the
+ * invoice: paid + reduced − new total, when that is more than 0 (never more
+ * than what was paid), else "0.00".
+ */
+export function paymentExcess(input: { newTotal: string; paid: string; adjusted: string }): string {
+  const paid = parseFixed(input.paid, 2, 12) ?? zero(2);
+  const settled = add(paid, parseFixed(input.adjusted, 2, 12) ?? zero(2));
+  const total = parseFixed(input.newTotal, 2, 12) ?? zero(2);
+  if (compare(settled, total) <= 0) return "0.00";
+  const excess = subtract(settled, total);
+  return toPlainString(add(compare(excess, paid) > 0 ? paid : excess, zero(2)));
+}
+
+/**
+ * Which receipts give up the excess: the latest first (by payment date, then
+ * the order recorded), each by at most what it put on this invoice. Every
+ * receipt touched is replaced by a smaller one (receipts are never edited).
+ */
+export function paymentReductionPlan(payments: { id: string; onInvoice: string }[], excess: string): { id: string; take: string }[] {
+  let left = parseFixed(excess, 2, 12) ?? zero(2);
+  const plan: { id: string; take: string }[] = [];
+  for (const payment of payments) {
+    if (left.units <= 0n) break;
+    const onInvoice = parseFixed(payment.onInvoice, 2, 12) ?? zero(2);
+    if (onInvoice.units <= 0n) continue;
+    const take = compare(onInvoice, left) < 0 ? onInvoice : left;
+    plan.push({ id: payment.id, take: toPlainString(add(take, zero(2))) });
+    left = subtract(left, take);
+  }
+  return plan;
 }
 

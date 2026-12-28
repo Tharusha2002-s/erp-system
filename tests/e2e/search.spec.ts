@@ -363,12 +363,30 @@ test.describe("desktop header", () => {
     await expect(page.getByTestId("search-recent")).toHaveCount(0); // cleared for good
   });
 
-  test("records are only searched for a signed-in owner", async ({ page }) => {
+  test("records are only searched for a signed-in owner", async ({ page, playwright }) => {
     await login(page);
-    await page.context().clearCookies();
+    const sent = page.waitForRequest((r) => r.method() === "POST" && Boolean(r.headers()["next-action"]));
     await box(page).fill("Zephyr");
-    await expect(page).toHaveURL(/\/login/);
-    await expect(page.getByText("Zephyr Basmati Rice")).toHaveCount(0);
+    await expect(option(page, "products", /Zephyr Basmati Rice/)).toBeVisible(); // signed in: found
+    const request = await sent;
+
+    // The very same search call, sent without the session cookie: no records, only a way to the login page.
+    const headers = await request.allHeaders();
+    const anonymous = await playwright.request.newContext();
+    try {
+      const response = await anonymous.fetch(request.url(), {
+        method: "POST",
+        headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !["cookie", "content-length", "host"].includes(name.toLowerCase()))),
+        data: request.postDataBuffer() ?? undefined,
+        maxRedirects: 0,
+      });
+      const body = await response.text();
+      expect(body).not.toContain("Zephyr Basmati Rice");
+      expect(body).not.toContain("ZEP-BAS");
+      expect(`${response.headers()["x-action-redirect"] ?? ""} ${response.headers()["location"] ?? ""}`).toContain("/login");
+    } finally {
+      await anonymous.dispose();
+    }
   });
 });
 

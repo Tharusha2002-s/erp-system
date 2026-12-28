@@ -424,7 +424,10 @@ test.describe("references and integration", () => {
     await expect(v(page.getByLabel("Filter by supplier"))).toHaveValue(await supplierId("Lanka Wholesale"));
 
     await page.goto(`/suppliers/${await supplierId("Lanka Wholesale")}`);
-    await v(page.getByRole("link", { name: "New purchase" })).click();
+    // The supplier page's own link (the sidebar's Purchasing group has a plain "New purchase" too).
+    await expect(history).toContainText(purchaseNumber);
+    await v(page.getByRole("main").getByRole("link", { name: "New purchase" })).click();
+    await expect(page).toHaveURL(/\/purchases\/new\?supplier=/);
     await expect(v(page.getByRole("combobox", { name: "Supplier", exact: true }))).toHaveValue(await supplierId("Lanka Wholesale"));
   });
 

@@ -9,6 +9,8 @@ import {
   deliveryTotals,
   deliveryVoidBlock,
   heldByBatch,
+  paymentExcess,
+  paymentReductionPlan,
   sameInvoiceContent,
   invoiceDisplayName,
   marginPercent,
@@ -274,19 +276,48 @@ describe("editing a posted invoice (T121)", () => {
     assert.equal(availableForEdit("7", undefined), "7.000"); // a batch it doesn't hold: only what is left
   });
 
-  it("refuses a voided invoice, a total below what is settled, and a new shop when money is on the invoice", () => {
+  it("refuses a voided invoice, a total below its balance reductions, and a new shop when money is on the invoice", () => {
     const base = { status: "POSTED" as const, shopChanged: false, postedPayments: 0, reductions: 0, newTotal: "1500.00", paid: "0.00", adjusted: "0.00" };
     assert.equal(deliveryEditBlock(base), null);
     assert.match(deliveryEditBlock({ ...base, status: "VOIDED" })!, /voided/);
-    // Partially paid: any total that still covers the 1,000 paid is fine (it stays partially paid or becomes paid).
+    // Paid or partly paid: any total is allowed (T129); below what was paid, the paid amount follows it.
     assert.equal(deliveryEditBlock({ ...base, paid: "1000.00", postedPayments: 1, newTotal: "1000.00" }), null);
-    assert.match(deliveryEditBlock({ ...base, paid: "1000.00", postedPayments: 1, newTotal: "999.99" })!, /less than what is already paid or reduced on this invoice \(Rs\. 1,000\.00\)/);
-    // Reductions count as settled too.
-    assert.ok(deliveryEditBlock({ ...base, paid: "600.00", adjusted: "500.00", postedPayments: 1, reductions: 1, newTotal: "1000.00" }));
+    assert.equal(deliveryEditBlock({ ...base, paid: "1000.00", postedPayments: 1, newTotal: "999.99" }), null);
+    assert.equal(deliveryEditBlock({ ...base, paid: "600.00", adjusted: "500.00", postedPayments: 1, reductions: 1, newTotal: "500.00" }), null);
+    // Balance reductions can't be undone by an edit: the total must still cover them.
+    assert.match(deliveryEditBlock({ ...base, paid: "600.00", adjusted: "500.00", postedPayments: 1, reductions: 1, newTotal: "499.99" })!, /less than the balance reductions applied to this invoice \(Rs\. 500\.00\)/);
     // The shop may change on an unpaid invoice, never while its payments or reductions are in force.
     assert.equal(deliveryEditBlock({ ...base, shopChanged: true }), null);
     assert.match(deliveryEditBlock({ ...base, shopChanged: true, postedPayments: 1, paid: "100.00" })!, /shop can't be changed/);
     assert.match(deliveryEditBlock({ ...base, shopChanged: true, reductions: 1, adjusted: "50.00" })!, /shop can't be changed/);
+  });
+
+  it("a paid invoice edited below what was paid: the paid amount follows the new total (T129 scenarios A-D)", () => {
+    // A: paid 50,000, raised to 60,000 -> nothing comes off; 10,000 outstanding.
+    assert.equal(paymentExcess({ newTotal: "60000.00", paid: "50000.00", adjusted: "0.00" }), "0.00");
+    // B: paid 50,000, cut to 40,000 -> 10,000 comes off (handed back); paid 40,000, outstanding 0.
+    assert.equal(paymentExcess({ newTotal: "40000.00", paid: "50000.00", adjusted: "0.00" }), "10000.00");
+    // C: paid 20,000, raised to 65,000; D: paid 20,000, cut to 35,000 -> nothing comes off.
+    assert.equal(paymentExcess({ newTotal: "65000.00", paid: "20000.00", adjusted: "0.00" }), "0.00");
+    assert.equal(paymentExcess({ newTotal: "35000.00", paid: "20000.00", adjusted: "0.00" }), "0.00");
+    // Reductions stay; only paid money comes off, never more than was paid.
+    assert.equal(paymentExcess({ newTotal: "900.00", paid: "600.00", adjusted: "500.00" }), "200.00");
+    assert.equal(paymentExcess({ newTotal: "500.00", paid: "600.00", adjusted: "500.00" }), "600.00");
+  });
+
+  it("takes the excess from the latest receipts first, each by at most its share of this invoice", () => {
+    const payments = [
+      { id: "latest", onInvoice: "3000.00" },
+      { id: "earlier", onInvoice: "5000.00" },
+      { id: "oldest", onInvoice: "2000.00" },
+    ];
+    assert.deepEqual(paymentReductionPlan(payments, "2500.00"), [{ id: "latest", take: "2500.00" }]);
+    assert.deepEqual(paymentReductionPlan(payments, "4000.00"), [
+      { id: "latest", take: "3000.00" },
+      { id: "earlier", take: "1000.00" },
+    ]);
+    assert.deepEqual(paymentReductionPlan(payments, "0.00"), []);
+    assert.deepEqual(paymentReductionPlan([{ id: "none", onInvoice: "0.00" }, ...payments], "100.00"), [{ id: "latest", take: "100.00" }]);
   });
 
   it("recognises an unchanged invoice whatever the number formatting or line order", () => {

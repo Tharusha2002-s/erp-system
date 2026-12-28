@@ -296,7 +296,7 @@ test.describe("editing a delivery invoice", () => {
     }
   });
 
-  test("partially and fully paid invoices keep their payments; the new total must cover them", async ({ page }) => {
+  test("partially and fully paid invoices keep their payments; below what is paid, the form shows what comes off", async ({ page }) => {
     await login(page);
     // A partial payment through Collect payment.
     await pay(page, ids.shopOne, ids.number, "1000");
@@ -318,13 +318,15 @@ test.describe("editing a delivery invoice", () => {
     );
     expect(cash.n).toBe(1); // no duplicate money
 
-    // A total below what is paid is refused (void or reduce the payment first).
+    // Below what is paid (T129): 1 soap @ 160 + 2 tea @ 300 = 760 against 1,000 paid. The form shows
+    // that 240 would come off the paid amount (handed back); leaving without saving changes nothing.
+    // (Saving such an edit is covered end to end by sales-edit-paid.spec.ts.)
     await openEdit(page, ids.a);
     await batchRow(page, "Kithul Soap", "B-EDT-001").getByLabel(/^Quantity/).fill("1");
-    await v(page.getByLabel("Reason for the change")).fill("Too low");
-    await v(page.getByRole("button", { name: "Review changes" })).click();
-    await expect(v(page.getByRole("alert")).first()).toContainText(`is less than what is already paid or reduced on this invoice (${rs(1000)})`);
-    expect((await invoice(ids.a)).revision).toBe(7);
+    await expect(v(page.getByTestId("edit-paid-excess"))).toHaveText(rs(240));
+    await expect(v(page.getByTestId("delivery-outstanding"))).toHaveText(rs(0));
+    await page.goto(`/deliveries/${ids.a}`);
+    expect(await invoice(ids.a)).toMatchObject({ revision: 7, total: "3000.00", paid: "1000.00", payments: 1 });
 
     // 8. Fully paid, then edited upwards: partially paid again, with just the difference outstanding.
     await pay(page, ids.shopOne, ids.number, "2000");

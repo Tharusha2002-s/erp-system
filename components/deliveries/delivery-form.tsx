@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { type DeliveryFormState, fetchDeliveryBatches, searchDeliveryProducts, searchDeliveryShops } from "@/lib/deliveries/actions";
 import type { DeliveryBatch, DeliveryEditInfo, DeliveryFormPrefill, DeliveryProductOption, DeliveryShopOption } from "@/lib/deliveries/queries";
 import { type AllocationFigures, PRICE_WARNING_TEXT, allocationFigures, deliveryTotals, marginPercent, priceWarnings } from "@/lib/deliveries/rules";
-import { type Fixed, add, compare, parseFixed, subtract, toPlainString } from "@/lib/fixed-decimal";
+import { type Fixed, add, compare, parseFixed, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
 
@@ -146,9 +146,12 @@ function DeliveryFormInner({
   const margin = marginPercent(totals.profit, totals.total);
   const received = editing ? null : parseFixed(amountReceived || "0", 2, 12);
   const outstandingAfter = received && compare(received, totals.total) <= 0 ? subtract(totals.total, received) : null;
-  // Editing: payments and reductions already on the invoice stay; the new total must cover them.
+  // Editing: payments and reductions already on the invoice stay. Below what was paid (T129),
+  // the paid amount follows the new total: the excess comes off the receipts (handed back).
   const settled = editing ? add(parseFixed(editing.paid, 2, 12)!, parseFixed(editing.adjusted, 2, 12)!) : null;
-  const outstandingAfterEdit = settled ? subtract(totals.total, settled) : null;
+  const adjustedOnInvoice = editing ? parseFixed(editing.adjusted, 2, 12)! : null;
+  const paidExcess = settled && compare(totals.total, settled) < 0 ? subtract(settled, totals.total) : null;
+  const outstandingAfterEdit = settled ? (paidExcess ? zero(2) : subtract(totals.total, settled)) : null;
   const productCount = groups.filter((g) => g.allocations.length > 0).length;
   const warningCount = checks.reduce((n, c) => n + c.warnings.length, 0);
 
@@ -165,8 +168,8 @@ function DeliveryFormInner({
       );
     }
     if (editing) {
-      if (settled && compare(totals.total, settled) < 0)
-        return setLocalError(`The new total (${money(totals.total)}) is less than what is already paid or reduced on this invoice (${money(settled)}). Void or reduce the payment in Payments first.`);
+      if (adjustedOnInvoice && compare(totals.total, adjustedOnInvoice) < 0)
+        return setLocalError(`The new total (${money(totals.total)}) is less than the balance reductions applied to this invoice (${money(adjustedOnInvoice)}). Reverse the reduction in Payments first.`);
       if (reason.trim().length < 3) return setLocalError("Say why the invoice is being changed (at least 3 characters).");
     } else {
       if (!received) return setLocalError("Enter the amount received now (0 if nothing was paid).");
@@ -376,7 +379,7 @@ function DeliveryFormInner({
             </Field>
           </FormSection>
           {editing ? (
-            <FormSection title="Change" description="Payments stay on the invoice exactly as they are. To take more money use Collect payment; to correct a payment, void it in Payments.">
+            <FormSection title="Change" description="Payments stay on the invoice as they are. If the new total is below what was paid, the paid amount comes down to the new total: the receipt is replaced by a smaller one and the difference is recorded as handed back to the shop.">
               <Field id={fid("editReason")} label="Reason for the change" required error={err("editReason")} hint="Kept in the invoice's edit history." className="sm:col-span-2">
                 <Textarea {...controlProps(fid("editReason"), err("editReason"), true, "editReason")} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} />
               </Field>
@@ -452,6 +455,14 @@ function DeliveryFormInner({
               <dd className={cn("text-right font-medium tabular-nums", outstandingAfterEdit && outstandingAfterEdit.units < 0n && "text-destructive")} data-testid="delivery-outstanding">
                 {outstandingAfterEdit ? money(outstandingAfterEdit) : "—"}
               </dd>
+              {paidExcess && (
+                <>
+                  <dt className="text-muted-foreground">Paid comes down by (handed back)</dt>
+                  <dd className="text-right font-medium tabular-nums" data-testid="edit-paid-excess">
+                    {money(paidExcess)}
+                  </dd>
+                </>
+              )}
             </>
           ) : (
             <>

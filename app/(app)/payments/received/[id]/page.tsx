@@ -69,6 +69,25 @@ async function Detail({ params }: { params: PageProps<"/payments/received/[id]">
       {p.voided && (
         <p className="rounded-xl border bg-muted/40 px-4 py-3 text-sm" data-testid="payment-voided">
           Voided {formatDateTime(p.voided.at, p.business.timezone)} by {p.voided.by}. Reason: {p.voided.reason}
+          {p.replacedBy && (
+            <>
+              {" "}
+              Replaced by{" "}
+              <Link href={`/payments/received/${p.replacedBy.id}`} className="font-medium underline underline-offset-2" data-testid="payment-replaced-by">
+                {p.replacedBy.number}
+              </Link>
+              .
+            </>
+          )}
+        </p>
+      )}
+      {p.replaces && (
+        <p className="rounded-xl border bg-muted/40 px-4 py-3 text-sm" data-testid="payment-replaces">
+          Replaces{" "}
+          <Link href={`/payments/received/${p.replaces.id}`} className="font-medium underline underline-offset-2">
+            {p.replaces.number}
+          </Link>
+          : the invoice was edited below what was paid, so this receipt keeps the smaller amount and the difference was handed back.
         </p>
       )}
       <div className="grid items-start gap-6 lg:grid-cols-3">

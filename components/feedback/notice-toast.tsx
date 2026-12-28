@@ -30,8 +30,12 @@ const NOTICES: Record<string, string> = {
   "supplier-payment-recorded": "Supplier payment recorded, with one money-out cashbook entry.",
   "expense-recorded": "Expense recorded, with one money-out cashbook entry.",
   "cash-entry-recorded": "Cashbook entry recorded.",
+  "balance-entry-recorded": "Business balance entry recorded. No cash, sale or payment was recorded with it.",
+  "balance-opening-set": "Opening business balance set. No cash, sale or payment was recorded with it.",
   "delivery-created": "Delivery confirmed. Stock was taken from the chosen batches and the invoice is ready to print.",
   "delivery-updated": "Invoice updated. Stock, totals and the shop's balance follow the new lines; the change is in the edit history.",
+  "delivery-updated-paid-reduced":
+    "Invoice updated below what was paid. The paid amount now matches the new total: the receipt was replaced by a smaller one and the difference is recorded as money handed back.",
   "grn-created-uncredited":
     "GRN confirmed. Part of the deduction for damaged/rejected or short goods exceeds what is still owed to the supplier; settle it with them (Payments stage).",
 };
