@@ -60,12 +60,21 @@ export function applyTheme(theme: Theme = readTheme()): void {
     .catch(() => undefined); // an older app build without the system-bars API keeps its icons
 }
 
+/** While <html> has this class the colours ease into the new theme (globals.css); never on page load. */
+export const THEME_TRANSITION_CLASS = "theme-transition";
+const TRANSITION_MS = 250;
+let transitionTimer: ReturnType<typeof setTimeout> | undefined;
+
 export function saveTheme(theme: Theme): void {
   try {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
     // storage unavailable: applies to this page only
   }
+  const root = document.documentElement;
+  root.classList.add(THEME_TRANSITION_CLASS);
+  clearTimeout(transitionTimer);
+  transitionTimer = setTimeout(() => root.classList.remove(THEME_TRANSITION_CLASS), TRANSITION_MS);
   applyTheme(theme);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

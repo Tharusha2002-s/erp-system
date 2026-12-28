@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth/dal";
+import { GlobalSearch } from "./global-search";
 import { MobileNav } from "./mobile-nav";
 import { PageTitle } from "./page-title";
+import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
 
 async function HeaderAccount() {
@@ -25,6 +27,8 @@ export function Header() {
       <div className="min-w-0 flex-1">
         <PageTitle />
       </div>
+      <GlobalSearch />
+      <ThemeToggle />
       {/* Reads the session, so it streams in behind its own boundary. */}
       <Suspense fallback={<AccountSkeleton />}>
         <HeaderAccount />

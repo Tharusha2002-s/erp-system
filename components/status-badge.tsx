@@ -16,7 +16,7 @@ const ICON_TONE: Record<Tone, string> = {
  * Status chip: the status colour is carried by the icon, and the label stays
  * in the normal text colour, so state is never communicated by colour alone.
  */
-function StatusBadge({ icon: Icon, tone, label, className }: { icon: LucideIcon; tone: Tone; label: string; className?: string }) {
+export function StatusBadge({ icon: Icon, tone, label, className }: { icon: LucideIcon; tone: Tone; label: string; className?: string }) {
   return (
     <span
       className={cn(
