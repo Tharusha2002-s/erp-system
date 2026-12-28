@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { deltaOf, deltaTone, sameDaysLastMonth, sparkline } from "../../lib/dashboard/kpi";
+import { deltaOf, deltaTone, previousDay, sameDaysLastMonth, sparkline } from "../../lib/dashboard/kpi";
 
 describe("dashboard KPI comparison period", () => {
   it("compares this month so far with the same days of last month", () => {
@@ -56,5 +56,19 @@ describe("dashboard KPI sparkline", () => {
   it("draws an all-zero year along the bottom, and nothing for fewer than 2 points", () => {
     assert.equal(sparkline([0, 0, 0])!.line, "M0 92 L50 92 L100 92");
     assert.equal(sparkline([5]), null);
+  });
+});
+
+describe("today vs yesterday (daily financial overview)", () => {
+  it("yesterday is the previous calendar day, across month and year ends and leap days", () => {
+    assert.equal(previousDay("2026-12-28"), "2026-12-27");
+    assert.equal(previousDay("2026-12-01"), "2026-11-30");
+    assert.equal(previousDay("2027-01-01"), "2026-12-31");
+    assert.equal(previousDay("2028-03-01"), "2028-02-29");
+    assert.equal(previousDay("2027-03-01"), "2027-02-28");
+  });
+  it("nothing yesterday: the change is the amount itself, never a percentage of zero", () => {
+    assert.deepEqual(deltaOf("2200.00", "0.00"), { direction: "up", percent: null, change: "2200.00" });
+    assert.equal(deltaOf("1500.00", "1000.00").percent, "+50.0%");
   });
 });

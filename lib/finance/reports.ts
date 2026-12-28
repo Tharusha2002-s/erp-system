@@ -70,6 +70,37 @@ async function salesTotals(range: Range) {
   return { sales: (s._sum.totalAmount ?? ZERO).toFixed(2), cogs: (s._sum.cogsAmount ?? ZERO).toFixed(2), invoices: s._count };
 }
 
+/**
+ * Sales, profit and expenses for a period, by transaction date, with the same
+ * calculation as the Profit and loss report and getFinanceOverview: revenue
+ * and cost of goods from valid invoices (their current lines; voided ones
+ * never count; what was collected doesn't matter), discounts and bad-debt
+ * write-offs from shop balance adjustments, expenses from posted expenses.
+ * Lighter than getFinanceOverview (no balances): the dashboard's daily cards.
+ */
+export async function getProfitSummary(range: Range) {
+  await verifySession();
+  const [sales, adjustments, expenses] = await Promise.all([
+    salesTotals(range),
+    adjustmentTotals(range),
+    prisma.expense.aggregate({ where: { status: "POSTED", expenseDate: { gte: toDbDate(range.from), lte: toDbDate(range.to) } }, _sum: { amount: true }, _count: true }),
+  ]);
+  const expenseTotal = (expenses._sum.amount ?? ZERO).toFixed(2);
+  const pnl = profitAndLoss({ sales: sales.sales, cogs: sales.cogs, discounts: adjustments.discounts, badDebts: adjustments.badDebts, expenses: expenseTotal });
+  return {
+    range,
+    sales: sales.sales,
+    invoices: sales.invoices,
+    cogs: sales.cogs,
+    discounts: adjustments.discounts,
+    badDebts: adjustments.badDebts,
+    expenses: expenseTotal,
+    expenseCount: expenses._count,
+    grossProfit: pnl.grossProfit,
+    netProfit: pnl.netProfit,
+  };
+}
+
 export async function getFinanceOverview(range: Range) {
   await verifySession();
   const inRange = { gte: toDbDate(range.from), lte: toDbDate(range.to) };

@@ -28,6 +28,13 @@ export function sameDaysLastMonth(today: string): { from: string; to: string; la
   };
 }
 
+/** The calendar day before `day` (YYYY-MM-DD), for "today vs yesterday" (month and year ends included). */
+export function previousDay(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1, date - 1));
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
 export type Delta = {
   direction: "up" | "down" | "flat";
   /** "+12.5%" when the previous figure is above zero; otherwise null (a percentage of 0 or of a loss means nothing). */

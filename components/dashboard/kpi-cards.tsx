@@ -30,18 +30,20 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
+import { RefreshWhenVisible } from "@/components/finance/refresh-when-visible";
 import { Card } from "@/components/ui/card";
-import { type Delta, type Polarity, deltaOf, deltaTone, sameDaysLastMonth, sparkline } from "@/lib/dashboard/kpi";
+import { type Delta, type Polarity, deltaOf, deltaTone, previousDay, sameDaysLastMonth, sparkline } from "@/lib/dashboard/kpi";
 import { getBusinessBalance } from "@/lib/business-balance/queries";
 import { getDashboardPeriod, getDashboardSummary, getMonthlySeries } from "@/lib/dashboard/queries";
-import { getFinanceOverview } from "@/lib/finance/reports";
-import { formatCount, formatMoney, formatMonthKey } from "@/lib/format";
+import { getFinanceOverview, getProfitSummary } from "@/lib/finance/reports";
+import { formatCalendarDate, formatCount, formatMoney, formatMonthKey } from "@/lib/format";
 import { getInventorySummary } from "@/lib/inventory/queries";
 
 /**
- * Dashboard KPI cards, in six groups: this month's results, the business
- * balance (T129), cash and sales revenue (all time), balances right now,
- * purchasing & sales activity, and inventory. Every figure comes from the
+ * Dashboard KPI cards, in six groups: today's results (compared with
+ * yesterday, owner's request 28 Dec 2026), the business balance (T129), cash
+ * and sales revenue (all time), balances right now, purchasing & sales
+ * activity this month, and inventory. Every figure comes from the
  * existing calculations (dashboard summary, the finance overview behind the
  * Profit and loss report, the inventory summary and the monthly series); this
  * file only arranges them. Month figures are compared with the same days of
@@ -70,13 +72,18 @@ export async function KpiCards() {
   const period = await getDashboardPeriod();
   const previous = sameDaysLastMonth(period.today);
   // The month figures use the same calculation as the Profit and loss report, so the two always agree.
-  const [s, now, before, series, stock, bb] = await Promise.all([
+  const yesterday = previousDay(period.today);
+  const range = (day: string) => `period=custom&from=${day}&to=${day}`;
+  const [s, now, before, series, stock, bb, today, prior] = await Promise.all([
     getDashboardSummary(),
     getFinanceOverview({ from: period.monthStart, to: period.today }),
     getFinanceOverview({ from: previous.from, to: previous.to }),
     getMonthlySeries(),
     getInventorySummary(),
     getBusinessBalance(),
+    // Today's results by transaction date, in the business's time zone, with the Profit and loss calculation.
+    getProfitSummary({ from: period.today, to: period.today }),
+    getProfitSummary({ from: yesterday, to: yesterday }),
   ]);
   const { currency } = s.period;
   const rs = (value: string) => formatMoney(value, currency);
@@ -85,56 +92,57 @@ export async function KpiCards() {
   const plural = (n: number, word: string, many = `${word}s`) => `${formatCount(n)} ${n === 1 ? word : many}`;
   const m = now.summary;
   const p = before.summary;
-  const sales = Number(m.sales);
-  const margin = sales > 0 ? `${((Number(m.grossProfit) / sales) * 100).toFixed(1)}% margin` : "No margin until there are sales";
-  const net = Number(m.netProfit);
+  const todaySales = Number(today.sales);
+  const margin = todaySales > 0 ? `${((Number(today.grossProfit) / todaySales) * 100).toFixed(1)}% margin` : "Margin shows once something is sold today";
+  const net = Number(today.netProfit);
+  const reductions = Number(today.discounts) + Number(today.badDebts);
   const vs = { money: (current: string, prior: string, polarity: Polarity) => ({ delta: deltaOf(current, prior), polarity, kind: "money" as const }) };
 
-  const groups: { id: string; title: string; subtitle: string; accent: Accent; kpis: Kpi[] }[] = [
+  const groups: { id: string; title: string; subtitle: string; accent: Accent; kpis: Kpi[]; vsLabel?: string }[] = [
     {
-      id: "month",
+      id: "today",
       title: "Financial overview",
-      subtitle: `${month} so far · ${days}`,
+      subtitle: `Today · ${formatCalendarDate(period.today)}`,
       accent: "month",
+      vsLabel: "yesterday",
       kpis: [
         {
           id: "sales",
-          label: "Sales revenue",
-          value: rs(s.sales.month),
-          detail: `${month} · ${plural(s.sales.monthInvoices, "invoice")} · Today ${rs(s.sales.today)}`,
+          label: "Today's revenue",
+          value: rs(today.sales),
+          detail: `${plural(today.invoices, "invoice")} today · voided ones excluded`,
           icon: TrendingUp,
-          href: "/invoices",
-          delta: vs.money(m.sales, p.sales, "up-good"),
-          trend: { values: series.sales.map((x) => x.value), label: "Sales by month, last 12 months (this month so far last)" },
+          href: `/reports/view?report=invoices&${range(period.today)}`,
+          delta: vs.money(today.sales, prior.sales, "up-good"),
         },
         {
           id: "gross-profit",
-          label: "Gross profit",
-          value: rs(m.grossProfit),
-          detail: `${margin} · sales − batch buying cost`,
+          label: "Today's profit",
+          value: rs(today.grossProfit),
+          detail: `${margin} · revenue − cost of goods (batch buying prices)`,
           icon: Coins,
-          href: "/reports/view?report=profit-by-product",
-          negative: Number(m.grossProfit) < 0,
-          delta: vs.money(m.grossProfit, p.grossProfit, "up-good"),
+          href: `/reports/view?report=profit-by-product&${range(period.today)}`,
+          negative: Number(today.grossProfit) < 0,
+          delta: vs.money(today.grossProfit, prior.grossProfit, "up-good"),
         },
         {
           id: "expenses",
-          label: "Expenses",
-          value: rs(now.expenses.total),
-          detail: `${plural(now.expenses.count, "expense")} · operating costs`,
+          label: "Today's expenses",
+          value: rs(today.expenses),
+          detail: `${plural(today.expenseCount, "expense")} dated today`,
           icon: ReceiptText,
-          href: "/expenses",
-          delta: vs.money(now.expenses.total, before.expenses.total, "up-bad"),
+          href: `/expenses?from=${period.today}&to=${period.today}`,
+          delta: vs.money(today.expenses, prior.expenses, "up-bad"),
         },
         {
           id: "profit",
-          label: net < 0 ? "Net profit (loss)" : "Net profit",
-          value: rs(m.netProfit),
-          detail: `${month} · after costs and expenses`,
+          label: net < 0 ? "Today's net profit (loss)" : "Today's net profit",
+          value: rs(today.netProfit),
+          detail: reductions > 0 ? `Profit − expenses − discounts and write-offs (${rs(String(reductions))})` : "Today's profit − today's expenses",
           icon: PiggyBank,
-          href: "/reports/view?report=profit-loss",
+          href: `/reports/view?report=profit-loss&${range(period.today)}`,
           negative: net < 0,
-          delta: vs.money(m.netProfit, p.netProfit, "up-good"),
+          delta: vs.money(today.netProfit, prior.netProfit, "up-good"),
         },
       ],
     },
@@ -355,6 +363,8 @@ export async function KpiCards() {
 
   return (
     <div className="flex flex-col gap-7" data-testid="kpi-groups">
+      {/* Fresh figures when the owner comes back to the dashboard (sales or expenses saved elsewhere). */}
+      <RefreshWhenVisible />
       {groups.map((group) => (
         <section
           key={group.id}
@@ -372,7 +382,7 @@ export async function KpiCards() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {group.kpis.map((kpi) => (
-              <KpiCard key={kpi.id} kpi={kpi} currency={currency} vsLabel={previous.label} />
+              <KpiCard key={kpi.id} kpi={kpi} currency={currency} vsLabel={group.vsLabel ?? previous.label} />
             ))}
           </div>
         </section>
