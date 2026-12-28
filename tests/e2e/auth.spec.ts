@@ -303,7 +303,8 @@ test.describe("appearance (dark mode)", () => {
     await expect(page.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-    expect(isDarkColor(await background(page))).toBe(true);
+    // The colours ease over 200 ms on a switch (T128), so wait for the background to arrive.
+    await expect.poll(async () => isDarkColor(await background(page))).toBe(true);
     expect(await mutedVar()).not.toBe(lightMuted);
 
     // Remembered, and already dark when the page is first parsed (no white flash).

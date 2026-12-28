@@ -216,3 +216,18 @@
     @apply font-sans;
   }
 }
+
+/* Theme switch (T128): for one switch, colours ease into the new theme while
+   <html> has .theme-transition (lib/theme.ts saveTheme). Never on page load,
+   never in print, and not for people who ask for reduced motion. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after {
+    transition-property: background-color, border-color, color, fill, stroke, outline-color !important;
+    transition-duration: 200ms !important;
+    transition-timing-function: ease !important;
+    transition-delay: 0s !important;
+  }
+}
