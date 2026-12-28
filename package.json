@@ -43,7 +43,7 @@
     "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
-    "@vercel/functions": "3.12.3",
+    "@vercel/functions": "4.0.7",
     "@vercel/speed-insights": "2.1.1",
     "class-variance-authority": "0.7.1",
     "cloudinary": "2.11.0",
