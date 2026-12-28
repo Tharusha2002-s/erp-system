@@ -187,6 +187,7 @@ describe("thermal receipt data", () => {
       { name: "Rice", qty: "2.5", unit: "kg", unitPrice: "333.33", retailPrice: "360.00", total: "833.33" },
     ]);
     assert.equal(r.total, "Rs. 3,833.33");
+    assert.equal(r.productCount, 2); // product lines on the invoice (two soap allocations are one line), never the quantity 22.5
     assert.equal(r.paid, "Rs. 1,000.00");
     assert.equal(r.outstanding, "Rs. 2,833.33");
     assert.equal(r.business.footer, "Thank you!");
@@ -210,7 +211,7 @@ describe("thermal receipt data", () => {
     for (const word of ["cost", "batch", "cogs", "gross", "supplier", "buying"]) assert.doesNotMatch(json, new RegExp(word, "i"));
     // The only profit-like figure is the shop's own estimated margin, exactly the invoice's shopProfit.
     // "balance" is the shop's own previous balance and total outstanding: shop-facing, not internal.
-    assert.deepEqual(Object.keys(r).sort(), ["balance", "business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "rows", "shop", "shopMargin", "time", "total", "voided"]);
+    assert.deepEqual(Object.keys(r).sort(), ["balance", "business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "productCount", "rows", "shop", "shopMargin", "time", "total", "voided"]);
   });
   it("refuses an empty or broken receipt", () => {
     const r = receiptDataOf(invoice);

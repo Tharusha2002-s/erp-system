@@ -121,6 +121,12 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
         </div>
       )}
 
+      <p className="flex justify-between gap-2 pt-[1.5mm] font-semibold">
+        <span>Total Products</span>
+        <span className="shrink-0 tabular-nums" data-testid="receipt-product-count">
+          {data.productCount}
+        </span>
+      </p>
       <div className={cn(rule, "mt-[2mm]")} />
       <p className={cn("flex items-baseline justify-between gap-2 py-[1.5mm] font-extrabold", wide ? "text-[21px]" : "text-[18px]")}>
         <span>TOTAL</span>
