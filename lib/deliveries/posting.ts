@@ -1,9 +1,11 @@
 import "server-only";
 
 import { nextDocumentNumber } from "@/lib/document-numbers";
-import type { Prisma } from "@/lib/generated/prisma/client";
+import { cashEntry, reverseCashEntry } from "@/lib/finance/posting";
+import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod } from "@/lib/generated/prisma/enums";
 import { toDbDate } from "@/lib/time";
+import { paymentReductionPlan } from "./rules";
 
 /**
  * Money side effects of a delivery, written in the caller's transaction so a
@@ -100,4 +102,92 @@ export async function voidDeliveryPayments(
     }
   }
   return input.payments.map((p) => p.receiptNumber);
+}
+
+/**
+ * An invoice edited below what its shop had paid on it (T129, owner's
+ * decision): the paid amount follows the new total. Receipts are never
+ * edited, so each receipt that gives up part of its money (latest first,
+ * paymentReductionPlan) is voided, its cashbook entry reversed, and a
+ * replacement receipt for what remains is issued with the same allocations
+ * (this invoice's share smaller), linked by replaces_payment_id, and one
+ * money-in cashbook entry. Net effect on cash: minus the excess (handed back
+ * to the shop). Other invoices keep exactly what they had. Runs inside the
+ * edit's transaction, under the shop and invoice locks.
+ */
+export async function replaceInvoicePayments(
+  tx: Tx,
+  input: { deliveryId: string; invoiceNumber: string; excess: string; reason: string; day: string; userId: string },
+): Promise<{ voidedId: string; voided: string; replacement: string | null; take: string; kept: string }[]> {
+  const payments = await tx.customerPayment.findMany({
+    where: { status: "POSTED", allocations: { some: { deliveryId: input.deliveryId } } },
+    orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+    select: {
+      id: true,
+      receiptNumber: true,
+      shopId: true,
+      paymentDate: true,
+      amount: true,
+      method: true,
+      reference: true,
+      allocations: { select: { deliveryId: true, balanceAdjustmentId: true, amount: true } },
+      cashbookEntry: { select: { id: true } },
+    },
+  });
+  const onInvoice = (p: (typeof payments)[number]) => p.allocations.find((a) => a.deliveryId === input.deliveryId)?.amount.toFixed(2) ?? "0.00";
+  const plan = paymentReductionPlan(payments.map((p) => ({ id: p.id, onInvoice: onInvoice(p) })), input.excess);
+  const results: { voidedId: string; voided: string; replacement: string | null; take: string; kept: string }[] = [];
+  for (const step of plan) {
+    const p = payments.find((x) => x.id === step.id)!;
+    const take = new Prisma.Decimal(step.take);
+    const kept = p.amount.minus(take);
+    await tx.customerPayment.update({
+      where: { id: p.id },
+      data: {
+        status: "VOIDED",
+        voidedAt: new Date(),
+        voidedById: input.userId,
+        voidReason: `${input.invoiceNumber} edited below what was paid; replaced${kept.greaterThan(0) ? "" : " (nothing left)"}: ${input.reason}`.slice(0, 500),
+      },
+    });
+    if (p.cashbookEntry) {
+      await reverseCashEntry(tx, p.cashbookEntry.id, { day: input.day, description: `Reversal of ${p.receiptNumber}: ${input.invoiceNumber} edited below what was paid`, userId: input.userId });
+    }
+    let replacement: string | null = null;
+    if (kept.greaterThan(0)) {
+      replacement = await nextDocumentNumber(tx, "CUSTOMER_RECEIPT", input.day);
+      const created = await tx.customerPayment.create({
+        data: {
+          receiptNumber: replacement,
+          shopId: p.shopId,
+          paymentDate: p.paymentDate, // the money was received then; only the amount kept changes
+          amount: kept,
+          method: p.method,
+          reference: p.reference,
+          notes: `Replaces ${p.receiptNumber}: ${input.invoiceNumber} edited below what was paid (${input.reason})`.slice(0, 1000),
+          replacesPaymentId: p.id,
+          createdById: input.userId,
+        },
+        select: { id: true },
+      });
+      for (const a of p.allocations) {
+        const amount = a.deliveryId === input.deliveryId ? a.amount.minus(take) : a.amount;
+        if (amount.greaterThan(0)) {
+          await tx.customerPaymentAllocation.create({ data: { paymentId: created.id, deliveryId: a.deliveryId, balanceAdjustmentId: a.balanceAdjustmentId, amount } });
+        }
+      }
+      await cashEntry(tx, {
+        day: input.day,
+        direction: "IN",
+        type: "CUSTOMER_PAYMENT",
+        amount: kept,
+        method: p.method,
+        description: `${replacement} replaces ${p.receiptNumber} (${input.invoiceNumber} edited)`,
+        customerPaymentId: created.id,
+        userId: input.userId,
+      });
+    }
+    results.push({ voidedId: p.id, voided: p.receiptNumber, replacement, take: step.take, kept: kept.toFixed(2) });
+  }
+  return results;
 }

@@ -449,6 +449,8 @@ export async function getShopPayment(id: string) {
       voidedBy: { select: { name: true } },
       shop: { select: SHOP_INFO },
       cashbookEntry: { select: { id: true, reversedBy: { select: { id: true } } } },
+      replaces: { select: { id: true, receiptNumber: true } },
+      replacedBy: { select: { id: true, receiptNumber: true } },
       allocations: {
         select: {
           amount: true,
@@ -472,6 +474,9 @@ export async function getShopPayment(id: string) {
     notes: p.notes,
     status: p.status,
     voided: p.voidedAt ? { at: p.voidedAt.toISOString(), by: p.voidedBy?.name ?? "", reason: p.voidReason ?? "" } : null,
+    /** T129: the receipt this one replaces / the one that replaced it (an invoice edited below what was paid). */
+    replaces: p.replaces ? { id: p.replaces.id, number: p.replaces.receiptNumber } : null,
+    replacedBy: p.replacedBy ? { id: p.replacedBy.id, number: p.replacedBy.receiptNumber } : null,
     shop: p.shop,
     shopOutstanding: balance.get(p.shop.id)?.outstanding ?? "0.00",
     items: p.allocations.map((a) =>

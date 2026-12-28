@@ -18,7 +18,7 @@ npm run test:unit           # node:test unit tests
 npm run test:e2e            # production build + Playwright on a DISPOSABLE e2e_ schema (needs .env.local)
 npm run build               # production build
 npm run db:check            # read-only database health check
-npm run db:integrity        # read-only reconciliation of stock / money caches (23 rules)
+npm run db:integrity        # read-only reconciliation of stock / money caches (26 rules)
 npm run android:debug       # debug APK (local test server via adb reverse)
 npm run brand:icons         # favicon + web + Android icons (-- --logo file.png for the business logo)
 ```
@@ -28,7 +28,8 @@ npm run brand:icons         # favicon + web + Android icons (-- --logo file.png 
 - Ask the owner before: database migrations, starting a new stage/module, pushing or merging (the GitHub repo is PUBLIC), deploying, creating/deleting Neon branches or databases.
 - Never reset the database, delete business records, edit applied migrations, or print/commit secrets (`.env*` except `.env.example`, keystores).
 - Money is `NUMERIC(14,2)`, unit cost `(14,4)`, quantity `(14,3)`; never floats. Totals, costs, profit and balances are always computed on the server.
-- Stock only comes from ACCEPTED GRN quantities; batches are never merged or averaged; deliveries take from the batch the owner chose; voids and reversals are new records, never edits. A posted delivery invoice is edited only as a new revision (T121): same number, old lines kept as replaced history, their stock returned and the new lines' stock taken in one transaction, payments untouched; every reader counts current lines only (`replaced_at IS NULL`).
+- Stock only comes from ACCEPTED GRN quantities; batches are never merged or averaged; deliveries take from the batch the owner chose; voids and reversals are new records, never edits. A posted delivery invoice is edited only as a new revision (T121): same number, old lines kept as replaced history, their stock returned and the new lines' stock taken in one transaction, payments untouched unless the new total is below what was paid (T129: the latest receipts are voided and replaced by smaller ones in the same transaction, cashbook reversed, never edited); every reader counts current lines only (`replaced_at IS NULL`).
+- The business balance (T129, `business_balance_entries`) changes only through the owner's manual entries (opening, Add / Deduct with source Cash or Sales revenue) and money paid out (posted supplier payments and expenses); never from sales, invoices or shop payments, and an entry never writes to the cashbook.
 - Customer-facing documents never show buying prices, batch costs, COGS or profit.
 - Every server action / route checks the session (`verifySession` in `lib/auth/dal.ts`).
 - Tests never touch real data: e2e uses a disposable `e2e_*` schema.

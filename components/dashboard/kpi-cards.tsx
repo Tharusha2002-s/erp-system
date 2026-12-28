@@ -2,12 +2,18 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import {
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   Banknote,
+  BanknoteArrowDown,
   BanknoteArrowUp,
   Boxes,
+  ChartLine,
+  CircleDollarSign,
   Coins,
+  Flag,
   HandCoins,
+  Landmark,
   Minus,
   Package,
   PackageX,
@@ -19,20 +25,23 @@ import {
   TrendingUp,
   TriangleAlert,
   Truck,
+  Vault,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
 import { Card } from "@/components/ui/card";
 import { type Delta, type Polarity, deltaOf, deltaTone, sameDaysLastMonth, sparkline } from "@/lib/dashboard/kpi";
+import { getBusinessBalance } from "@/lib/business-balance/queries";
 import { getDashboardPeriod, getDashboardSummary, getMonthlySeries } from "@/lib/dashboard/queries";
 import { getFinanceOverview } from "@/lib/finance/reports";
 import { formatCount, formatMoney, formatMonthKey } from "@/lib/format";
 import { getInventorySummary } from "@/lib/inventory/queries";
 
 /**
- * Dashboard KPI cards, in four groups: this month's results, balances right
- * now, purchasing & sales activity, and inventory. Every figure comes from the
+ * Dashboard KPI cards, in six groups: this month's results, the business
+ * balance (T129), cash and sales revenue (all time), balances right now,
+ * purchasing & sales activity, and inventory. Every figure comes from the
  * existing calculations (dashboard summary, the finance overview behind the
  * Profit and loss report, the inventory summary and the monthly series); this
  * file only arranges them. Month figures are compared with the same days of
@@ -61,12 +70,13 @@ export async function KpiCards() {
   const period = await getDashboardPeriod();
   const previous = sameDaysLastMonth(period.today);
   // The month figures use the same calculation as the Profit and loss report, so the two always agree.
-  const [s, now, before, series, stock] = await Promise.all([
+  const [s, now, before, series, stock, bb] = await Promise.all([
     getDashboardSummary(),
     getFinanceOverview({ from: period.monthStart, to: period.today }),
     getFinanceOverview({ from: previous.from, to: previous.to }),
     getMonthlySeries(),
     getInventorySummary(),
+    getBusinessBalance(),
   ]);
   const { currency } = s.period;
   const rs = (value: string) => formatMoney(value, currency);
@@ -125,6 +135,90 @@ export async function KpiCards() {
           href: "/reports/view?report=profit-loss",
           negative: net < 0,
           delta: vs.money(m.netProfit, p.netProfit, "up-good"),
+        },
+      ],
+    },
+    {
+      id: "business",
+      title: "Business balance",
+      subtitle: "Right now · changed only by your entries, supplier payments and expenses",
+      accent: "balance",
+      kpis: [
+        {
+          id: "business-balance",
+          label: "Business balance",
+          value: rs(bb.current),
+          detail: "Opening + your entries − paid to suppliers − expenses",
+          icon: Landmark,
+          href: "/payments/business-balance",
+          negative: Number(bb.current) < 0,
+        },
+        {
+          id: "business-opening",
+          label: "Opening business balance",
+          value: rs(bb.opening),
+          detail: bb.openingEntry ? `${bb.openingEntry.number} · set by you, never changed by sales` : "Not set yet: set it on Business balance",
+          icon: Flag,
+          href: "/payments/business-balance",
+        },
+        {
+          id: "sales-moved",
+          label: "Sales revenue moved in",
+          value: rs(bb.salesMoved),
+          detail: `Your Sales revenue entries · ${rs(bb.salesNotMoved)} not yet moved`,
+          icon: ArrowLeftRight,
+          href: "/payments/business-balance",
+          negative: Number(bb.salesMoved) < 0,
+        },
+        {
+          id: "cash-moved",
+          label: "Cash moved in",
+          value: rs(bb.cashMoved),
+          detail: "Your Cash entries (add − deduct)",
+          icon: BanknoteArrowDown,
+          href: "/payments/business-balance",
+          negative: Number(bb.cashMoved) < 0,
+        },
+      ],
+    },
+    {
+      id: "cash-sales",
+      title: "Cash & sales revenue",
+      subtitle: "All time · revenue is not cash",
+      accent: "month",
+      kpis: [
+        {
+          id: "opening-cash",
+          label: "Opening cash balance",
+          value: rs(bb.openingCash),
+          detail: "Cashbook opening balance · never changed by sales",
+          icon: Vault,
+          href: "/payments/cashbook",
+        },
+        {
+          id: "money-received",
+          label: "Money received from shops",
+          value: rs(bb.moneyReceived),
+          detail: `${plural(bb.moneyReceivedCount, "payment")} · actual money in`,
+          icon: HandCoins,
+          href: "/payments/received",
+        },
+        {
+          id: "total-sales",
+          label: "Total sales revenue",
+          value: rs(bb.totalSales),
+          detail: `${plural(bb.invoiceCount, "valid invoice")} · paid or not`,
+          icon: ChartLine,
+          href: "/invoices",
+        },
+        {
+          id: "sales-not-moved",
+          label: "Sales revenue not yet moved",
+          value: rs(bb.salesNotMoved),
+          detail: "Total sales revenue − sales revenue moved in",
+          icon: CircleDollarSign,
+          href: "/payments/business-balance",
+          negative: Number(bb.salesNotMoved) < 0,
         },
       ],
     },

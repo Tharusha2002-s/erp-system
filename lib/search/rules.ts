@@ -196,6 +196,7 @@ const KEYWORDS: Record<string, string[]> = {
   "/payments/supplier-payments": ["vouchers", "paid suppliers"],
   "/payments/adjustments": ["balance adjustments", "discount", "write off"],
   "/payments/cashbook": ["cash", "money in", "money out", "cash flow"],
+  "/payments/business-balance": ["business net balance", "opening balance", "balance management", "sales revenue allocation", "add balance"],
   "/expenses": ["spending", "costs", "bills paid"],
   "/expenses/new": ["new expense", "record expense"],
   "/expenses/categories": ["expense types"],

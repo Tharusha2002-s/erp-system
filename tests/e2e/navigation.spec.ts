@@ -95,7 +95,7 @@ test.describe("desktop sidebar, collapsed", () => {
     await group(page, "Payments").click();
     const panel = page.getByRole("dialog");
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole("link")).toHaveCount(5);
+    await expect(panel.getByRole("link")).toHaveCount(6); // overview, shop payments, supplier payments, adjustments, cashbook, business balance (T129)
     await shot(page, "collapsed-panel");
     await panel.getByRole("link", { name: "Cashbook", exact: true }).click();
     await expect(page).toHaveURL(/\/payments\/cashbook$/);
