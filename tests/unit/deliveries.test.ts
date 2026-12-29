@@ -16,7 +16,7 @@ import {
   marginPercent,
   priceWarnings,
 } from "../../lib/deliveries/rules";
-import { type DeliveryBatchInfo, validateDelivery } from "../../lib/deliveries/validation";
+import { type DeliveryBatchInfo, validateCompletion, validateDelivery } from "../../lib/deliveries/validation";
 import { parseFixed, parseSignedFixed, rescale, toPlainString as s } from "../../lib/fixed-decimal";
 
 const REQUEST = "0190a000-0000-7000-8000-00000000d001";
@@ -171,7 +171,17 @@ describe("customer invoice rows", () => {
   });
   it("customer rows carry no cost fields", () => {
     const [row] = customerInvoiceRows([cl(SOAP, "1.000", "150.00", "150.00", "25.00")]);
-    assert.deepEqual(Object.keys(row).sort(), ["displayName", "distributorPrice", "lineTotal", "nameEn", "productId", "quantity", "retailPrice", "shopProfit", "shopProfitPerUnit", "unit", "unitSymbol"]);
+    assert.deepEqual(Object.keys(row).sort(), ["batches", "displayName", "distributorPrice", "lineTotal", "nameEn", "productId", "quantity", "retailPrice", "shopProfit", "shopProfitPerUnit", "unit", "unitSymbol"]);
+  });
+  it("merged customer rows list each batch number once (T134)", () => {
+    const rows = customerInvoiceRows([
+      { ...cl(SOAP, "1.000", "150.00", "150.00", "25.00"), batch: "B-2026-000001" },
+      { ...cl(SOAP, "2.000", "150.00", "300.00", "50.00"), batch: "B-2026-000002" },
+      { ...cl(SOAP, "1.000", "150.00", "150.00", "25.00"), batch: "B-2026-000001" },
+    ]);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].batches, ["B-2026-000001", "B-2026-000002"]);
+    assert.equal(rows[0].quantity, "4.000");
   });
 });
 
@@ -190,7 +200,8 @@ describe("delivery validation (server recomputes everything)", () => {
     assert.equal(r.value.total, "3050.00");
     assert.equal(r.value.cogs, "2200.00");
     assert.equal(r.value.shopProfit, "500.00");
-    assert.deepEqual(r.value.payment, { amount: "1000.00", method: "CASH", reference: null });
+    // T134: collecting an order never takes money (it is received when the order is delivered).
+    assert.equal("payment" in r.value, false);
   });
 
   it("ignores any totals the browser sends", () => {
@@ -226,7 +237,7 @@ describe("delivery validation (server recomputes everything)", () => {
     const r = deliver([line("not-a-uuid", "1"), line(B1, "1"), line(B1, "2"), line(pending, "1"), line(inactive, "1")], {}, { batches });
     assert.ok(!r.ok);
     assert.match(r.errors["lines.0.batchId"][0], /Choose a batch/);
-    assert.match(r.errors["lines.2.batchId"][0], /already on this delivery/);
+    assert.match(r.errors["lines.2.batchId"][0], /already on this order/);
     assert.match(r.errors["lines.3.batchId"][0], /no received stock/);
     assert.match(r.errors["lines.4.batchId"][0], /inactive/);
   });
@@ -243,17 +254,48 @@ describe("delivery validation (server recomputes everything)", () => {
     assert.match((deliver([line(B1, "1")], { requestId: "x" }) as { errors: Record<string, string[]> }).errors.form[0], /expired/);
   });
 
-  it("amount received now: 0 to the total, with a method", () => {
-    assert.ok(deliver([line(B1, "2")], { amountReceived: "300" }).ok);
-    const over = deliver([line(B1, "2")], { amountReceived: "300.01" });
+  it("collecting an order ignores any payment fields (T134)", () => {
+    const r = deliver([line(B1, "2")], { amountReceived: "999999", paymentMethod: "" });
+    assert.ok(r.ok);
+    assert.equal(r.value.total, "300.00");
+  });
+});
+
+describe("completing an order's delivery (T134)", () => {
+  function complete(fields: Record<string, string>, context: { orderDay?: string; previousOutstanding?: string; total?: string } = {}) {
+    const data = new FormData();
+    for (const [k, v] of Object.entries({ deliveredOn: TODAY, amountReceived: "0", paymentMethod: "CASH", ...fields })) data.set(k, v);
+    return validateCompletion(data, { orderDay: "2026-12-20", previousOutstanding: "0.00", total: "1520.00", ...context });
+  }
+  it("full, part or no payment, never more than the shop owes with the order", () => {
+    const none = complete({ amountReceived: "" });
+    assert.ok(none.ok);
+    assert.deepEqual(none.value, { deliveredOn: TODAY, amount: "0.00", method: null, reference: null });
+    const part = complete({ amountReceived: "1000", paymentReference: "CHQ-1", paymentMethod: "CHEQUE" });
+    assert.ok(part.ok);
+    assert.deepEqual(part.value, { deliveredOn: TODAY, amount: "1000.00", method: "CHEQUE", reference: "CHQ-1" });
+    assert.ok(complete({ amountReceived: "1520" }).ok);
+    const over = complete({ amountReceived: "1520.01" });
     assert.ok(!over.ok);
-    assert.match(over.errors.amountReceived[0], /more than the invoice total/);
-    const noMethod = deliver([line(B1, "2")], { amountReceived: "10", paymentMethod: "" });
+    assert.match(over.errors.amountReceived[0], /more than the order total/);
+    // With 5,000 owed before: up to 6,520 (this order, then the older items).
+    assert.ok(complete({ amountReceived: "6520" }, { previousOutstanding: "5000.00" }).ok);
+    const tooMuch = complete({ amountReceived: "6520.01" }, { previousOutstanding: "5000.00" });
+    assert.ok(!tooMuch.ok);
+    assert.match(tooMuch.errors.amountReceived[0], /more than the shop owes with this order/);
+  });
+  it("needs a method for money, a delivery date on or after the order date", () => {
+    const noMethod = complete({ amountReceived: "10", paymentMethod: "" });
     assert.ok(!noMethod.ok);
     assert.match(noMethod.errors.paymentMethod[0], /how the shop paid/);
-    const zero = deliver([line(B1, "2")], { amountReceived: "", paymentMethod: "" });
-    assert.ok(zero.ok);
-    assert.deepEqual(zero.value.payment, { amount: "0.00", method: null, reference: null });
+    const early = complete({ deliveredOn: "2026-12-19" });
+    assert.ok(!early.ok);
+    assert.match(early.errors.deliveredOn[0], /before the order date/);
+    assert.ok(complete({ deliveredOn: "2026-12-20" }).ok);
+    const bad = complete({ deliveredOn: "2100-01-01", amountReceived: "-1" });
+    assert.ok(!bad.ok);
+    assert.match(bad.errors.deliveredOn[0], /realistic date/);
+    assert.match(bad.errors.amountReceived[0], /0 or more/);
   });
 });
 
@@ -343,7 +385,11 @@ describe("editing a posted invoice (T121)", () => {
     const ok = deliver([line(B1, "5")], { requestId: "", amountReceived: "999", editReason: "Wrong quantity" }, { edit });
     assert.ok(ok.ok);
     assert.equal(ok.ok && ok.value.reason, "Wrong quantity");
-    assert.deepEqual(ok.ok && ok.value.payment, { amount: "0.00", method: null, reference: null }); // an edit never takes money
+    // T134: an order still waiting for delivery can be changed without a reason.
+    assert.ok(deliver([line(B1, "5")], { requestId: "" }, { edit: { ...edit, pending: true } }).ok);
+    // A delivered order's date can't move past the day it was delivered.
+    const late = deliver([line(B1, "5")], { requestId: "", editReason: "Fix", deliveryDate: "2026-12-24" }, { edit: { ...edit, deliveredOn: "2026-12-23" } });
+    assert.match(!late.ok ? late.errors.deliveryDate[0] : "", /after the day it was delivered/);
     // The invoice's own shop may have been deactivated since; another inactive shop is refused.
     assert.ok(deliver([line(B1, "5")], { editReason: "Fix" }, { edit, shop: { isActive: false } }).ok);
     assert.equal(deliver([line(B1, "5")], { editReason: "Fix" }, { edit: { ...edit, shopUnchanged: false }, shop: { isActive: false } }).ok, false);

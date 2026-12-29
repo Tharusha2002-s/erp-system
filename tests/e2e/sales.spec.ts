@@ -1,10 +1,12 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { formatMoney } from "../../lib/format";
 import { queryOne, withTestDb } from "./fixtures/db";
-import { OWNER, expect, fillLogin, login, test } from "./helpers";
+import { OWNER, completeDelivery, expect, fillLogin, login, test } from "./helpers";
 
 /**
- * Stage 8: shop deliveries and invoices. Runs after the GRN spec (file order)
+ * Stage 8: shop deliveries and invoices; T134: every sale is collected as an
+ * order (stock, sales and profit at once) and then delivered (the shop's
+ * balance and the payment). Runs after the GRN spec (file order)
  * with its own suppliers, shops and products; stock is RECEIVED through real
  * GRN rows (purchase -> batch -> GRN line -> GRN_RECEIPT movement).
  *
@@ -50,7 +52,7 @@ async function chooseShop(page: Page, search: string, name: string) {
 }
 
 async function addProduct(page: Page, search: string, name: string): Promise<Locator> {
-  const box = v(page.getByRole("combobox", { name: "Search products to deliver" }));
+  const box = v(page.getByRole("combobox", { name: "Search products" }));
   await box.fill(search);
   await v(page.getByRole("option", { name: new RegExp(name) })).first().click();
   const group = v(page.getByTestId("delivery-product")).filter({ hasText: name });
@@ -60,7 +62,7 @@ async function addProduct(page: Page, search: string, name: string): Promise<Loc
 
 async function allocate(group: Locator, a: Allocation) {
   const batch = group.getByTestId("delivery-batch").filter({ hasText: a.batch });
-  await batch.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${a.batch}\\b`) }).check();
+  await batch.getByRole("checkbox", { name: new RegExp(`Take from batch ${a.batch}\\b`) }).check();
   await batch.getByLabel(/^Quantity/).fill(a.quantity);
   await batch.getByLabel("Your price / unit").fill(a.price);
   await batch.getByLabel("Shop retail price / unit").fill(a.retail);
@@ -68,12 +70,12 @@ async function allocate(group: Locator, a: Allocation) {
 }
 
 async function review(page: Page) {
-  await v(page.getByRole("button", { name: "Review delivery" })).click();
+  await v(page.getByRole("button", { name: "Review order" })).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
 }
 
 async function confirm(page: Page) {
-  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
   await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
   return page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
 }
@@ -163,10 +165,10 @@ test.beforeAll(async () => {
 
 // ------------------------------------------------------------------- tests ---
 
-test.describe("new delivery", () => {
+test.describe("collect order and deliver", () => {
   test("shops and products are searchable; only active products with stock are offered", async ({ page }) => {
     await login(page);
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     const shops = v(page.getByRole("combobox", { name: "Search shops" }));
     await shops.fill("Closed");
     await expect(v(page.getByText("No active shops match"))).toBeVisible(); // inactive shops aren't offered
@@ -175,7 +177,7 @@ test.describe("new delivery", () => {
     for (const text of ["Saman Perera", "077 123 4567", "12 Main Street, Kandy"]) await expect(shop).toContainText(text);
     await expect(v(page.getByTestId("delivery-shop-outstanding"))).toHaveText(rs("0"));
 
-    const products = v(page.getByRole("combobox", { name: "Search products to deliver" }));
+    const products = v(page.getByRole("combobox", { name: "Search products" }));
     await products.fill("සබන්"); // Sinhala search: Sunlight yes, inactive Old Soap no
     await expect(v(page.getByRole("option", { name: /Sunlight Soap/ }))).toContainText("80 pcs");
     await expect(v(page.getByRole("option", { name: /Old Soap/ }))).toHaveCount(0);
@@ -187,7 +189,7 @@ test.describe("new delivery", () => {
 
   test("one invoice with two batches of the same product at different buying prices, and three other products", async ({ page }) => {
     await login(page);
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     await chooseShop(page, "Saman", "Saman Stores");
 
     const sunlight = await addProduct(page, "sunlight", "Sunlight Soap");
@@ -202,10 +204,10 @@ test.describe("new delivery", () => {
     const a1 = await allocate(sunlight, { batch: "B-DLV-0001", quantity: "10", price: "150", retail: "175" });
     await expect(a1.getByTestId("allocation-total")).toHaveText(rs("1500"));
     await expect(a1.getByTestId("allocation-cost")).toHaveText(rs("1000"));
-    await expect(a1.getByTestId("allocation-profit")).toHaveText(`${rs("500")} (33.3%)`);
+    await expect(a1.getByTestId("allocation-profit")).toHaveText(`${rs("500")} (33.33%)`);
     const a2 = await allocate(sunlight, { batch: "B-DLV-0002", quantity: "10", price: "155", retail: "180" });
     await expect(a2.getByTestId("allocation-cost")).toHaveText(rs("1200")); // its own batch price, never an average
-    await expect(a2.getByTestId("allocation-profit")).toHaveText(`${rs("350")} (22.6%)`);
+    await expect(a2.getByTestId("allocation-profit")).toHaveText(`${rs("350")} (22.58%)`);
 
     const rice = await addProduct(page, "සහල්", "Red Rice");
     const r = await allocate(rice, { batch: "B-DLV-0004", quantity: "2.5", price: "333.33", retail: "360" });
@@ -222,17 +224,17 @@ test.describe("new delivery", () => {
     await m.getByLabel(/^Quantity/).fill("1.5");
     await expect(m.getByText("This product's unit only allows whole numbers.")).toBeVisible();
     await m.getByLabel(/^Quantity/).fill("5");
-    await expect(m.getByText("35 pcs left in this batch after delivery")).toBeVisible();
+    await expect(m.getByText("35 pcs left in this batch after this order")).toBeVisible();
 
     // 1500 + 1550 + 833.33 + 1560 + 475; cost 1000 + 1200 + 451.25 + 1350 + 400
     const summary = v(page.getByTestId("delivery-summary"));
     await expect(summary.getByTestId("delivery-total")).toHaveText(rs("5918.33"));
     await expect(summary.getByTestId("delivery-cogs")).toHaveText(rs("4401.25"));
-    await expect(summary.getByTestId("delivery-profit")).toHaveText(`${rs("1517.08")} (25.6%)`);
+    await expect(summary.getByTestId("delivery-profit")).toHaveText(`${rs("1517.08")} (25.63%)`);
+    await expect(summary.getByTestId("delivery-profit-percent")).toHaveText("25.63%");
     await expect(summary.getByTestId("delivery-shop-profit")).toHaveText(rs("881.68"));
     await expect(summary.getByTestId("delivery-quantity")).toHaveText("30.5");
-    await v(page.getByLabel("Amount received now")).fill("2000");
-    await expect(summary.getByTestId("delivery-outstanding")).toHaveText(rs("3918.33"));
+    await expect(v(page.getByLabel("Amount received now"))).toHaveCount(0); // collecting an order takes no money
     await v(page.getByLabel("Note on the invoice")).fill("Thank you for your business");
     await v(page.getByLabel("Internal note")).fill("SECRET-INTERNAL-NOTE");
 
@@ -242,7 +244,28 @@ test.describe("new delivery", () => {
     await expect(dialog.getByTestId("review-line")).toHaveCount(5);
     await expect(dialog.getByTestId("review-total")).toHaveText(rs("5918.33"));
     ids.inv1 = await confirm(page);
-    await expect(toast(page, "Delivery confirmed.")).toBeVisible();
+    await expect(toast(page, "Order saved: pending delivery.")).toBeVisible();
+
+    // Pending delivery: already a sale (stock taken, profit counted), not yet owed by the shop.
+    await expect(v(page.getByTestId("order-pending"))).toBeVisible();
+    await expect(v(page.getByTestId("order-shop-outstanding"))).toHaveText(rs("0"));
+    await expect(v(page.getByTestId("detail-payment-pending"))).toBeVisible();
+    expect(await remaining("B-DLV-0001")).toBe("40.000");
+    const pending = await row<Record<string, string>>(
+      `SELECT order_number, fulfilment_status::text AS fulfilment, paid_amount::text AS paid, total_amount::text AS total FROM deliveries WHERE id = $1`,
+      [ids.inv1],
+    );
+    expect(pending).toMatchObject({ fulfilment: "PENDING_DELIVERY", paid: "0.00", total: "5918.33" });
+    expect(pending.order_number).toMatch(/^ORD-\d{4}-\d{6}$/);
+    ids.order1 = pending.order_number;
+    await page.goto(`/shops/${ids.saman}`);
+    await expect(v(page.getByTestId("shop-outstanding"))).toHaveText(rs("0")); // not owed until delivered
+    await expect(v(page.getByTestId("shop-open-order"))).toContainText(ids.order1);
+
+    // Second visit: deliver it with Rs. 2,000 received.
+    await completeDelivery(page, ids.inv1, { amount: "2000" });
+    await expect(toast(page, "Delivery completed.")).toBeVisible();
+    await expect(v(page.getByTestId("order-delivered"))).toBeVisible();
 
     // Owner view: one line per batch allocation with its own cost and profit.
     const rows = v(page.getByTestId("allocation-row"));
@@ -298,10 +321,18 @@ test.describe("new delivery", () => {
               (SELECT string_agg(m.balance_after::text, ',' ORDER BY l.line_no) FROM stock_movements m JOIN delivery_lines l ON l.id = m.delivery_line_id WHERE l.delivery_id = $1) AS balances,
               (SELECT p.amount::text FROM customer_payment_allocations a JOIN customer_payments p ON p.id = a.payment_id WHERE a.delivery_id = $1) AS payment,
               (SELECT e.amount::text || ' ' || e.direction FROM cashbook_entries e JOIN customer_payment_allocations a ON a.payment_id = e.customer_payment_id WHERE a.delivery_id = $1) AS cashbook,
-              (SELECT count(*)::text FROM audit_logs WHERE entity_id = $1::text AND action = 'delivery.create') AS audits`,
+              (SELECT count(*)::text FROM audit_logs WHERE entity_id = $1::text AND action = 'order.collect') AS audits`,
       [ids.inv1],
     );
     expect(money).toEqual({ movements: "5", balances: "40.000,20.000,22.500,7.000,35.000", payment: "2000.00", cashbook: "2000.00 IN", audits: "1" });
+    // Delivered once: the stock wasn't taken again; the visit's payment summary is kept.
+    const visit = await row<Record<string, string>>(
+      `SELECT fulfilment_status::text AS fulfilment, previous_balance::text AS previous, received_at_delivery::text AS received, delivered_on IS NOT NULL AS dated,
+              (SELECT count(*)::text FROM audit_logs WHERE entity_id = $1::text AND action = 'order.deliver') AS delivered
+       FROM deliveries WHERE id = $1::uuid`,
+      [ids.inv1],
+    );
+    expect(visit).toEqual({ fulfilment: "DELIVERED", previous: "0.00", received: "2000.00", dated: true, delivered: "1" });
 
     // The inventory ledger links the delivery.
     await page.goto(`/inventory/movements?q=B-DLV-0002`);
@@ -332,12 +363,20 @@ test.describe("new delivery", () => {
     await expect(doc.getByTestId("invoice-shop-profit")).toContainText(rs("881.68"));
     await expect(doc.getByTestId("invoice-shop-profit")).toContainText("estimate");
 
+    // T134: the batch numbers are printed on the A4 invoice (two batches of Sunlight at one price would share a row).
+    await expect(lines.first().getByTestId("invoice-line-batch")).toContainText("B-DLV-0001");
+    await expect(doc.getByTestId("invoice-order")).toHaveText(ids.order1);
+    await expect(doc.getByTestId("invoice-delivered-on")).toBeVisible();
+    await expect(doc.getByTestId("invoice-summary-received")).toHaveText(rs("2000"));
+    await expect(doc.getByTestId("invoice-summary-method")).toHaveText("Cash");
+
     // Privacy (FR-INV-04, SRS 5.3): neither the page nor its page data carry internal figures.
-    const forbidden = ["B-DLV-", "Ceylon Traders", "Lanka Soap", "PUR-DLV", "4,401.25", "4401.25", "1,517.08", "1517.08", "180.5", "100.0000", "120.0000", "SECRET-INTERNAL-NOTE", "unit_cost", "unitCost", "cogs", "lineCost", "Gross profit", "Buying"];
+    const forbidden = ["Ceylon Traders", "Lanka Soap", "PUR-DLV", "4,401.25", "4401.25", "1,517.08", "1517.08", "180.5", "100.0000", "120.0000", "SECRET-INTERNAL-NOTE", "unit_cost", "unitCost", "cogs", "lineCost", "Gross profit", "Buying"];
     const html = await (await page.request.get(`/deliveries/${ids.inv1}/invoice`)).text();
     const text = await doc.innerText();
     // The 58 mm thermal receipt is built from the same shop-facing data: no internal figures either.
     const receiptHtml = await (await page.request.get(`/deliveries/${ids.inv1}/receipt`)).text();
+    expect(receiptHtml).not.toContain("B-DLV-"); // the thermal receipt keeps one row per product and price
     for (const value of forbidden) {
       expect(html, `invoice HTML must not contain ${value}`).not.toContain(value);
       expect(receiptHtml, `receipt HTML must not contain ${value}`).not.toContain(value);
@@ -406,14 +445,14 @@ test.describe("new delivery", () => {
 
   test("the server re-validates every line: a tampered quantity is refused", async ({ page }) => {
     await login(page);
-    await page.goto("/deliveries/new");
-    await v(page.getByRole("button", { name: "Review delivery" })).click();
-    await expect(v(page.getByText("Choose the shop you're delivering to."))).toBeVisible();
+    await page.goto("/orders/new");
+    await v(page.getByRole("button", { name: "Review order" })).click();
+    await expect(v(page.getByText("Choose the shop."))).toBeVisible();
     await chooseShop(page, "Nimal", "Nimal Grocery");
     const marie = await addProduct(page, "biscuit", "Marie Biscuit");
     await allocate(marie, { batch: "B-DLV-0003", quantity: "5", price: "95", retail: "110" });
     // Change what the browser sends behind the form's back (35 left in the batch).
-    await page.route("**/deliveries/new**", async (route) => {
+    await page.route("**/orders/new**", async (route) => {
       const request = route.request();
       if (request.method() !== "POST" || !request.headers()["next-action"]) return route.continue();
       const body = request.postDataBuffer()!.toString("utf8").replace('\\"quantity\\":\\"5\\"', '\\"quantity\\":\\"999\\"').replace('"quantity":"5"', '"quantity":"999"');
@@ -421,15 +460,15 @@ test.describe("new delivery", () => {
       return route.continue({ postData: body });
     });
     await review(page);
-    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
     await expect(v(page.getByText("Only 35 available in batch B-DLV-0003."))).toBeVisible({ timeout: 30_000 });
-    await expect(page).toHaveURL(/\/deliveries\/new/);
+    await expect(page).toHaveURL(/\/orders\/new/);
     expect(await remaining("B-DLV-0003")).toBe("35.000");
   });
 
   test("a resubmitted delivery form never delivers twice", async ({ page }) => {
     await login(page);
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     await chooseShop(page, "Nimal", "Nimal Grocery");
     const marie = await addProduct(page, "biscuit", "Marie Biscuit");
     await allocate(marie, { batch: "B-DLV-0003", quantity: "5", price: "95", retail: "110" });
@@ -442,18 +481,26 @@ test.describe("new delivery", () => {
     const counts = await row<Record<string, string>>(`SELECT count(*)::text AS n, max(payment_status::text) AS payment FROM deliveries WHERE shop_id = $1`, [ids.nimal]);
     expect(counts).toEqual({ n: "1", payment: "UNPAID" });
     expect(await remaining("B-DLV-0003")).toBe("30.000");
+
+    // Delivered with no payment: all of it is owed now; completing it again only opens the invoice.
+    await completeDelivery(page, ids.inv2);
+    const done = await row<Record<string, string>>(`SELECT fulfilment_status::text AS f, paid_amount::text AS paid, received_at_delivery::text AS received FROM deliveries WHERE id = $1`, [ids.inv2]);
+    expect(done).toEqual({ f: "DELIVERED", paid: "0.00", received: "0.00" });
+    expect(await remaining("B-DLV-0003")).toBe("30.000"); // never taken twice
+    await page.goto(`/shops/${ids.nimal}`);
+    await expect(v(page.getByTestId("shop-outstanding"))).toHaveText(rs("475"));
   });
 
   test("two people delivering from the same batch at once can't oversell it", async ({ browser }) => {
     const [a, b] = await Promise.all([signedIn(browser), signedIn(browser)]);
     for (const { page } of [a, b]) {
-      await page.goto("/deliveries/new");
+      await page.goto("/orders/new");
       await chooseShop(page, "Saman", "Saman");
       const sunlight = await addProduct(page, "sunlight", "Sunlight Soap");
       await allocate(sunlight, { batch: "B-DLV-0002", quantity: "15", price: "155", retail: "180" }); // 20 left
       await review(page);
     }
-    await Promise.all([a, b].map(({ page }) => page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click()));
+    await Promise.all([a, b].map(({ page }) => page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click()));
     const outcomes = await Promise.all(
       [a.page, b.page].map(async (p) => {
         const saved = v(p.getByTestId("allocation-row"));
@@ -477,14 +524,14 @@ test.describe("corrections", () => {
     const [a, b] = await Promise.all([signedIn(browser), signedIn(browser)]);
     for (const { page } of [a, b]) {
       await page.goto(`/deliveries/${ids.inv1}`);
-      await v(page.getByRole("button", { name: "Void delivery" })).click();
+      await v(page.getByRole("button", { name: "Cancel order" })).click();
       await page.getByRole("dialog").getByLabel("Reason").fill("Wrong shop selected");
     }
-    await Promise.all([a, b].map(({ page }) => page.getByRole("dialog").getByRole("button", { name: "Void delivery" }).click()));
+    await Promise.all([a, b].map(({ page }) => page.getByRole("dialog").getByRole("button", { name: "Cancel order" }).click()));
     const outcomes = await Promise.all(
       [a.page, b.page].map(async (p) => {
-        const done = toast(p, /voided\. Its stock went back to the original batches/);
-        const refused = p.getByRole("dialog").getByText("This delivery has already been voided.");
+        const done = toast(p, /cancelled\. Its stock went back to the original batches and the sale was reversed/);
+        const refused = p.getByRole("dialog").getByText("This order has already been cancelled.");
         await expect(done.or(refused)).toBeVisible({ timeout: 30_000 });
         return (await done.count()) > 0 ? "voided" : "refused";
       }),
@@ -527,12 +574,12 @@ test.describe("corrections", () => {
     await login(page);
     await page.goto(`/deliveries/${ids.inv1}`);
     await expect(v(page.getByTestId("delivery-voided"))).toContainText("Wrong shop selected");
-    await expect(v(page.getByRole("button", { name: "Void delivery" }))).toHaveCount(0);
+    await expect(v(page.getByRole("button", { name: "Cancel order" }))).toHaveCount(0);
     await page.goto(`/deliveries/${ids.inv1}/invoice`);
     await expect(v(page.getByTestId("invoice-void"))).toHaveText("VOID");
 
     await page.goto(`/deliveries/${ids.inv1}`);
-    await v(page.getByRole("link", { name: "Copy to new delivery" })).click();
+    await v(page.getByRole("link", { name: "Copy to new order" })).click();
     await expect(v(page.getByTestId("copied-from"))).toContainText(ids.inv1Number);
     await expect(v(page.getByTestId("delivery-shop"))).toContainText("Saman Super Stores"); // current shop details for the new invoice
     await expect(v(page.getByTestId("delivery-product"))).toHaveCount(4);
@@ -540,7 +587,7 @@ test.describe("corrections", () => {
     await review(page);
     ids.inv3 = await confirm(page);
     await expect(v(page.getByTestId("detail-total"))).toHaveText(rs("5918.33"));
-    await expect(v(page.getByTestId("detail-outstanding"))).toHaveText(rs("5918.33"));
+    await expect(v(page.getByTestId("detail-payment-pending"))).toBeVisible(); // a new order: nothing owed until delivered
     expect(await remaining("B-DLV-0002")).toBe("5.000");
   });
 });
@@ -551,7 +598,7 @@ test.describe("lists and history", () => {
     const facts = await row<Record<string, string>>(
       `SELECT (SELECT invoice_number FROM deliveries WHERE id = $1) AS inv3,
               (SELECT invoice_number FROM deliveries WHERE id = $2) AS inv2,
-              (SELECT (sum(total_amount - paid_amount - adjusted_amount))::text FROM deliveries WHERE shop_id = $3 AND status = 'POSTED') AS saman_due`,
+              (SELECT coalesce(sum(total_amount - paid_amount - adjusted_amount), 0)::text FROM deliveries WHERE shop_id = $3 AND status = 'POSTED' AND fulfilment_status = 'DELIVERED') AS saman_due`,
       [ids.inv3, ids.inv2, ids.saman],
     );
     await page.goto(`/deliveries?shop=${ids.saman}`);
@@ -599,30 +646,30 @@ test.describe("lists and history", () => {
 
   test("a new shop can be added from the delivery form", async ({ page }) => {
     await login(page);
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     await v(page.getByRole("link", { name: "+ New shop" })).click();
-    await expect(page).toHaveURL(/\/shops\/new\?then=delivery/);
+    await expect(page).toHaveURL(/\/shops\/new\?then=order/);
     await v(page.getByLabel("Shop name")).fill("Kumara Mini Mart");
     await v(page.getByRole("button", { name: "Create shop and continue" })).click();
-    await expect(page).toHaveURL(/\/deliveries\/new\?shop=/);
+    await expect(page).toHaveURL(/\/orders\/new\?shop=/);
     await expect(v(page.getByTestId("delivery-shop"))).toContainText("Kumara Mini Mart");
   });
 
   test("delivery pages require login and fit on a phone", async ({ page }) => {
-    await page.goto("/deliveries/new");
-    await expect(page).toHaveURL(/\/login\?next=%2Fdeliveries%2Fnew/);
+    await page.goto("/orders/new");
+    await expect(page).toHaveURL(/\/login\?next=%2Forders%2Fnew/);
     await page.goto(`/deliveries/${ids.inv3}/invoice`);
     await expect(page).toHaveURL(/\/login/);
     await login(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ["/deliveries", "/invoices", "/deliveries/new", `/deliveries/${ids.inv3}`, `/deliveries/${ids.inv3}/invoice`]) {
+    for (const path of ["/deliveries", "/invoices", "/orders", "/orders/new", `/deliveries/${ids.inv3}`, `/deliveries/${ids.inv3}/edit`, `/deliveries/${ids.inv3}/confirmation`, `/deliveries/${ids.inv1}/invoice`]) {
       await page.goto(path);
       await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, path).toBeLessThanOrEqual(0);
     }
     if (process.env.E2E_SCREENSHOTS) {
-      await page.goto("/deliveries/new");
+      await page.goto("/orders/new");
       await chooseShop(page, "Saman", "Saman");
       const sunlight = await addProduct(page, "sunlight", "Sunlight Soap");
       await allocate(sunlight, { batch: "B-DLV-0001", quantity: "2", price: "150", retail: "175" });

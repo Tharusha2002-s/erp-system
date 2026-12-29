@@ -220,7 +220,9 @@ test.describe("business profile and shop receipt", () => {
     await expect(invoice.getByTestId("invoice-number")).toHaveText("INV-RCP-0001");
     await expect(invoice.getByTestId("invoice-signatory")).toHaveText("Tharidu abeysekara, Warehouse Manager");
     const html = await (await page.request.get(`/deliveries/${ids.delivery}/invoice`)).text();
-    for (const secret of ["B-RCP-", "401.25", "333.75", "4815", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
+    // T134: batch numbers are printed on the final invoice; buying prices, costs and suppliers never are.
+    await expect(invoice.getByTestId("invoice-line-batch").first()).toContainText("B-RCP-");
+    for (const secret of ["401.25", "333.75", "4815", "Receipt Test Supplier"]) expect(html, secret).not.toContain(secret);
     if (process.env.E2E_SCREENSHOTS) {
       await page.emulateMedia({ media: "print" });
       writeFileSync(`${process.env.E2E_SCREENSHOTS}/invoice-a4.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
@@ -616,7 +618,7 @@ test.describe("Excel export", () => {
     await login(page);
     await page.goto("/reports?report=receivables");
     const owed = await queryOne<{ total: string }>(
-      `SELECT (COALESCE((SELECT sum(total_amount - paid_amount - adjusted_amount) FROM deliveries WHERE status = 'POSTED'), 0)
+      `SELECT (COALESCE((SELECT sum(total_amount - paid_amount - adjusted_amount) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED'), 0)
              + COALESCE((SELECT sum(amount - paid_amount - adjusted_amount) FROM shop_balance_adjustments a WHERE direction = 'INCREASE' AND type <> 'REVERSAL'
                          AND NOT EXISTS (SELECT 1 FROM shop_balance_adjustments r WHERE r.reversal_of_id = a.id)), 0))::text AS total`,
     );

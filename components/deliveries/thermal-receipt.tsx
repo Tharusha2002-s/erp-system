@@ -35,7 +35,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
       {isOrder ? (
         <div className="my-[2mm] text-center" data-testid="receipt-title">
           <p className={cn("font-extrabold", wide ? "text-[18px]" : "text-[15px]")}>ORDER CONFIRMATION</p>
-          <p className="font-bold">NOT A SALES INVOICE</p>
+          <p className="font-bold">PENDING DELIVERY</p>
         </div>
       ) : (
         <p className={cn("my-[2mm] text-center font-bold", wide ? "text-[19px] tracking-[0.45em]" : "text-[16px] tracking-[0.35em]")}>INVOICE</p>
@@ -73,17 +73,17 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
         <table className="w-full table-fixed border-collapse text-[12.5px]" data-testid="receipt-items">
           <colgroup>
             <col />
-            <col className={isOrder ? "w-[16%]" : "w-[14%]"} />
-            <col className={isOrder ? "w-[20%]" : "w-[17%]"} />
-            {!isOrder && <col className="w-[17%]" />}
-            <col className={isOrder ? "w-[22%]" : "w-[21%]"} />
+            <col className="w-[14%]" />
+            <col className="w-[17%]" />
+            <col className="w-[17%]" />
+            <col className="w-[21%]" />
           </colgroup>
           <thead>
             <tr className="border-b-[2px] border-black text-left font-bold">
               <th className="py-[1.2mm] pr-1">Item</th>
               <th className="py-[1.2mm] pr-1">Qty / Unit</th>
               <th className="py-[1.2mm] pr-1 text-right">Unit Price</th>
-              {!isOrder && <th className="py-[1.2mm] pr-1 text-right">Retail Price</th>}
+              <th className="py-[1.2mm] pr-1 text-right">Retail Price</th>
               <th className="py-[1.2mm] text-right">Total</th>
             </tr>
           </thead>
@@ -97,7 +97,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
                   {r.qty} {r.unit}
                 </td>
                 <td className="py-[1.2mm] pr-1 text-right tabular-nums [overflow-wrap:anywhere]">{r.unitPrice}</td>
-                {!isOrder && <td className="py-[1.2mm] pr-1 text-right tabular-nums [overflow-wrap:anywhere]">{r.retailPrice}</td>}
+                <td className="py-[1.2mm] pr-1 text-right tabular-nums [overflow-wrap:anywhere]">{r.retailPrice}</td>
                 <td className="py-[1.2mm] text-right tabular-nums [overflow-wrap:anywhere]" data-testid="receipt-item-total">
                   {r.total}
                 </td>
@@ -108,7 +108,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
       ) : (
         <div data-testid="receipt-items">
           <div className="flex justify-between border-b-[2px] border-black py-[1mm] font-bold">
-            <span>{isOrder ? "Item / Qty × Price" : "Item / Qty × Price (Retail)"}</span>
+            <span>Item / Qty × Price (Retail)</span>
             <span>Total</span>
           </div>
           {data.rows.map((r, i) => (
@@ -118,8 +118,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
               </p>
               <p className="flex justify-between gap-2 tabular-nums">
                 <span>
-                  {r.qty} {r.unit} × {r.unitPrice}
-                  {!isOrder && ` (${r.retailPrice})`}
+                  {r.qty} {r.unit} × {r.unitPrice} ({r.retailPrice})
                 </span>
                 <span className="shrink-0" data-testid="receipt-item-total">
                   {r.total}
@@ -136,9 +135,17 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
           {data.productCount}
         </span>
       </p>
+      {data.quantityTotal && (
+        <p className="flex justify-between gap-2 font-semibold">
+          <span>Total Quantity</span>
+          <span className="shrink-0 tabular-nums" data-testid="receipt-quantity">
+            {data.quantityTotal}
+          </span>
+        </p>
+      )}
       <div className={cn(rule, "mt-[2mm]")} />
       <p className={cn("flex items-baseline justify-between gap-2 py-[1.5mm] font-extrabold", wide ? "text-[21px]" : "text-[18px]")}>
-        <span>{isOrder ? "EXPECTED TOTAL" : "TOTAL"}</span>
+        <span>{isOrder ? "ORDER TOTAL" : "TOTAL"}</span>
         <span className="shrink-0 tabular-nums" data-testid="receipt-total">
           {data.total}
         </span>
@@ -176,6 +183,7 @@ export function ThermalReceipt({ data, paper }: { data: ReceiptData; paper: 58 |
               ["This Delivery", data.summary.total, "receipt-summary-total", false],
               ["Total Payable", data.summary.payable, "receipt-summary-payable", true],
               ["Received Today", data.summary.received, "receipt-summary-received", false],
+              ...(data.summary.method ? ([["Payment Method", data.summary.method, "receipt-summary-method", false]] as const) : []),
               ["This Delivery Unpaid", data.summary.unpaid, "receipt-summary-unpaid", false],
             ] as const
           ).map(([label, value, testId, strong]) => (

@@ -103,14 +103,14 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/orders",
     label: "Orders",
     icon: ClipboardList,
-    description: "Shop orders collected on a visit, delivered on a later one (T132).",
-    planned: ["Collect an order without taking stock or money", "Print an order confirmation", "Deliver it with the actual quantities and payment"],
+    description: "Orders collected from shops: sales from the order date, delivered on a later visit (T134).",
+    planned: ["Collect an order from exact batches", "Print the order confirmation", "Change it, then complete the delivery with payment"],
   },
   {
     href: "/deliveries",
     label: "Deliveries",
     icon: Truck,
-    description: "Deliveries to shops with manual batch selection.",
+    description: "Delivery history: orders delivered to shops, with their invoices and payments.",
     planned: [
       "Exact batch selection per line",
       "Distributor and shop retail prices",
@@ -238,8 +238,7 @@ export const NAV_TREE: NavEntry[] = [
     children: [
       { href: "/orders/new", label: "Collect order" },
       { href: "/orders", label: "Pending orders" },
-      { href: "/deliveries/new", label: "New delivery" },
-      { href: "/deliveries", label: "Deliveries" },
+      { href: "/deliveries", label: "Delivery history" },
       { href: "/invoices", label: "Invoices" },
     ],
   },

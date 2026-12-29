@@ -22,6 +22,13 @@ const D = (value: string | number | Prisma.Decimal) => new Prisma.Decimal(value)
 
 export class FinanceRuleError extends Error {}
 
+/**
+ * Invoices that count in what shops owe (T134): posted and delivered. An order
+ * collected but not yet delivered is already a sale (stock, revenue, profit),
+ * but it is not owed and can't be paid until it is delivered.
+ */
+export const RECEIVABLE_INVOICE = { status: "POSTED", fulfilmentStatus: "DELIVERED" } as const;
+
 export async function lockShop(tx: Tx, shopId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM ${sqlTable("shops")} WHERE id = ${shopId}::uuid FOR UPDATE`;
   if (rows.length === 0) return null;
@@ -36,11 +43,14 @@ export async function lockSupplier(tx: Tx, supplierId: string) {
 
 // ------------------------------------------------------- shop open items ---
 
-/** Every receivable item of a shop with its outstanding (0 included). */
+/**
+ * Every receivable item of a shop with its outstanding (0 included). An order
+ * waiting for delivery (T134) is not one yet: it joins when it is delivered.
+ */
 export async function shopItems(tx: Tx, shopId: string): Promise<OpenItem[]> {
   const [invoices, increases] = await Promise.all([
     tx.delivery.findMany({
-      where: { shopId, status: "POSTED" },
+      where: { shopId, ...RECEIVABLE_INVOICE },
       select: { id: true, invoiceNumber: true, deliveryDate: true, createdAt: true, totalAmount: true, paidAmount: true, adjustedAmount: true },
     }),
     tx.shopBalanceAdjustment.findMany({
@@ -77,8 +87,9 @@ export function balanceOf(items: OpenItem[]): Prisma.Decimal {
 /** Adds to (or, negative, takes from) an item's paid or adjusted amount and refreshes its status. */
 export async function changeItem(tx: Tx, kind: ItemKind, id: string, change: { paid?: Prisma.Decimal; adjusted?: Prisma.Decimal }) {
   if (kind === "invoice") {
-    const d = await tx.delivery.findUniqueOrThrow({ where: { id }, select: { totalAmount: true, paidAmount: true, adjustedAmount: true, status: true } });
+    const d = await tx.delivery.findUniqueOrThrow({ where: { id }, select: { totalAmount: true, paidAmount: true, adjustedAmount: true, status: true, fulfilmentStatus: true } });
     if (d.status !== "POSTED") throw new FinanceRuleError("This invoice has been voided.");
+    if (d.fulfilmentStatus !== "DELIVERED") throw new FinanceRuleError("This order hasn't been delivered yet, so nothing can be paid on it.");
     const paid = d.paidAmount.plus(change.paid ?? 0);
     const adjusted = d.adjustedAmount.plus(change.adjusted ?? 0);
     await tx.delivery.update({ where: { id }, data: { paidAmount: paid, adjustedAmount: adjusted, paymentStatus: paymentStatusFor(d.totalAmount, paid, adjusted) } });

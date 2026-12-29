@@ -3,7 +3,7 @@ import { formatMoney } from "../../lib/format";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
 import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
-import { expect, login, test } from "./helpers";
+import { completeDelivery, expect, login, test } from "./helpers";
 
 /**
  * Editing a posted delivery invoice (T121), end to end through the real form,
@@ -60,7 +60,7 @@ const invoice = (id: string) =>
     [id],
   );
 const outstanding = async (shopId: string) =>
-  (await row<{ o: string }>("SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0)::numeric(14,2)::text AS o FROM deliveries WHERE shop_id = $1 AND status = 'POSTED'", [shopId])).o;
+  (await row<{ o: string }>("SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0)::numeric(14,2)::text AS o FROM deliveries WHERE shop_id = $1 AND status = 'POSTED' AND fulfilment_status = 'DELIVERED'", [shopId])).o;
 
 // ------------------------------------------------------------- form helpers ---
 
@@ -74,7 +74,7 @@ async function chooseShop(page: Page, name: string) {
 }
 
 async function addProduct(page: Page, name: string): Promise<Locator> {
-  await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill(name);
+  await v(page.getByRole("combobox", { name: "Search products" })).fill(name);
   await v(page.getByRole("option", { name: new RegExp(name) })).first().click();
   const group = productGroup(page, name);
   await expect(group.getByTestId("delivery-batch").first()).toBeVisible();
@@ -83,20 +83,23 @@ async function addProduct(page: Page, name: string): Promise<Locator> {
 
 async function allocate(group: Locator, a: { batch: string; quantity: string; price: string; retail: string }) {
   const batch = group.getByTestId("delivery-batch").filter({ hasText: a.batch });
-  await batch.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${a.batch}\\b`) }).check();
+  await batch.getByRole("checkbox", { name: new RegExp(`Take from batch ${a.batch}\\b`) }).check();
   await batch.getByLabel(/^Quantity/).fill(a.quantity);
   await batch.getByLabel("Your price / unit").fill(a.price);
   await batch.getByLabel("Shop retail price / unit").fill(a.retail);
 }
 
 async function deliver(page: Page, shop: string, lines: { product: string; batch: string; quantity: string; price: string; retail: string }[]) {
-  await page.goto("/deliveries/new");
+  await page.goto("/orders/new");
   await chooseShop(page, shop);
   for (const line of lines) await allocate(await addProduct(page, line.product), line);
-  await v(page.getByRole("button", { name: "Review delivery" })).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+  await v(page.getByRole("button", { name: "Review order" })).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
   await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
-  return page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
+  const id = page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
+  // T134: collected, then delivered (no payment): the invoice joins the shop's balance.
+  await completeDelivery(page, id);
+  return id;
 }
 
 async function openEdit(page: Page, id: string) {
@@ -377,10 +380,10 @@ test.describe("editing a delivery invoice", () => {
   test("voiding an edited invoice returns only its current lines; the database refuses direct changes; every rule holds", async ({ page }) => {
     await login(page);
     await page.goto(`/deliveries/${ids.b}`);
-    await v(page.getByRole("button", { name: "Void delivery" })).click();
+    await v(page.getByRole("button", { name: "Cancel order" })).click();
     await page.getByRole("dialog").getByLabel("Reason").fill("Not delivered after all");
-    await page.getByRole("dialog").getByRole("button", { name: "Void delivery" }).click();
-    await expect(page.locator("[data-sonner-toast]").filter({ hasText: /voided\. Its stock went back to the original batches/ })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel order" }).click();
+    await expect(page.locator("[data-sonner-toast]").filter({ hasText: /cancelled\. Its stock went back to the original batches/ })).toBeVisible({ timeout: 30_000 });
     expect((await invoice(ids.b)).status).toBe("VOIDED");
     await page.goto(`/deliveries/${ids.b}`);
     await expect(v(page.getByTestId("delivery-voided"))).toBeVisible();

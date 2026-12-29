@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronRight, FileText, PencilLine, Printer, Truck, X } from "lucide-react";
 import { ClearFilters, DateFilter, FilterSelect, SearchInput } from "@/components/list/list-controls";
 import { ListCard, ListEmpty, Pagination } from "@/components/list/list-parts";
-import { DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
+import { DeliveryStatusBadge, OrderStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
 import { getDeliveryFilterNames, listDeliveredProductOptions, listDeliveries, listShopFilterOptions, parseDeliveryListParams } from "@/lib/deliveries/queries";
@@ -24,14 +24,14 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
     getDeliveryFilterNames(params),
     getBusinessContext(),
   ]);
-  const filtered = Boolean(params.q || params.shop || params.product || params.status || params.payment || params.from || params.to);
+  const filtered = Boolean(params.q || params.shop || params.product || params.stage || params.status || params.payment || params.from || params.to);
   const money = (value: string) => formatMoney(value, currency);
 
   return (
     <ListCard
       toolbar={
         <>
-          <SearchInput label={mode === "deliveries" ? "Search deliveries" : "Search invoices"} placeholder="Invoice number or shop name" />
+          <SearchInput label={mode === "deliveries" ? "Search deliveries" : "Search invoices"} placeholder="Invoice, order or shop" />
           <FilterSelect
             param="shop"
             label="Filter by shop"
@@ -45,12 +45,21 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
             />
           )}
           <FilterSelect
+            param="stage"
+            label="Filter by delivery stage"
+            options={[
+              { value: "", label: "Delivered and pending" },
+              { value: "delivered", label: "Delivered" },
+              { value: "pending", label: "Pending delivery" },
+            ]}
+          />
+          <FilterSelect
             param="status"
             label="Filter by delivery status"
             options={[
               { value: "", label: "All statuses" },
-              { value: "POSTED", label: "Delivered" },
-              { value: "VOIDED", label: "Voided" },
+              { value: "POSTED", label: "Valid" },
+              { value: "VOIDED", label: "Voided / cancelled" },
             ]}
           />
           <FilterSelect
@@ -70,7 +79,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
             </span>
             <DateFilter param="to" label="Delivered to" />
           </div>
-          <ClearFilters params={["q", "shop", "product", "status", "payment", "from", "to"]} />
+          <ClearFilters params={["q", "shop", "product", "stage", "status", "payment", "from", "to"]} />
           {names.product && mode === "deliveries" && (
             <Link href={listHref(pathname, raw, { product: null, page: null })} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs" aria-label={`Remove product filter ${names.product}`}>
               Product: {names.product}
@@ -85,7 +94,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
           filtered={filtered}
           icon={mode === "deliveries" ? Truck : FileText}
           noun={mode === "deliveries" ? "deliveries" : "invoices"}
-          createHint="Deliver products to a shop with “New delivery”; its invoice is created automatically."
+          createHint="Collect an order from a shop; its invoice is created with it and it is delivered from Pending orders."
         />
       ) : (
         <>
@@ -95,7 +104,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                 <TableRow>
                   <TableHead className="pl-4">Invoice</TableHead>
                   <TableHead>Shop</TableHead>
-                  <TableHead>Delivery date</TableHead>
+                  <TableHead>Date</TableHead>
                   {mode === "deliveries" ? (
                     <>
                       <TableHead className="text-right">Products</TableHead>
@@ -123,6 +132,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                       <Link href={`/deliveries/${row.id}`} className="font-medium hover:underline">
                         {row.number}
                       </Link>
+                      {row.orderNumber && <span className="block text-xs text-muted-foreground">{row.orderNumber}</span>}
                     </TableCell>
                     <TableCell className="max-w-56">
                       <Link href={`/shops/${row.shop.id}`} className="block truncate hover:underline">
@@ -149,9 +159,15 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                         </TableCell>
                       </>
                     )}
-                    <TableCell>{row.status === "VOIDED" ? <span className="text-xs text-muted-foreground">—</span> : <PaymentStatusBadge status={row.paymentStatus} />}</TableCell>
                     <TableCell>
-                      <DeliveryStatusBadge status={row.status} />
+                      {row.status === "VOIDED" || row.fulfilment === "PENDING_DELIVERY" ? (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      ) : (
+                        <PaymentStatusBadge status={row.paymentStatus} />
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {row.status === "POSTED" && row.fulfilment === "PENDING_DELIVERY" ? <OrderStatusBadge status="PENDING_DELIVERY" /> : <DeliveryStatusBadge status={row.status} />}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end">
@@ -160,7 +176,7 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                             href={`/deliveries/${row.id}/edit`}
                             className="flex size-8 items-center justify-center rounded-lg hover:bg-muted"
                             aria-label={`Edit ${row.number}`}
-                            title="Edit invoice"
+                            title={row.fulfilment === "PENDING_DELIVERY" ? "Edit order" : "Edit invoice"}
                           >
                             <PencilLine className="size-4" aria-hidden />
                           </Link>
@@ -196,7 +212,13 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1 text-sm">
                     <span className="font-medium tabular-nums">{money(row.total)}</span>
-                    {row.status === "VOIDED" ? <DeliveryStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={row.paymentStatus} />}
+                    {row.status === "VOIDED" ? (
+                      <DeliveryStatusBadge status="VOIDED" />
+                    ) : row.fulfilment === "PENDING_DELIVERY" ? (
+                      <OrderStatusBadge status="PENDING_DELIVERY" />
+                    ) : (
+                      <PaymentStatusBadge status={row.paymentStatus} />
+                    )}
                   </div>
                 </Link>
               </li>

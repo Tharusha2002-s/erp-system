@@ -81,3 +81,24 @@ export async function logoutViaHeader(page: Page) {
 export function pageHeading(page: Page, name: string) {
   return page.getByRole("banner").getByRole("heading", { level: 1, name, exact: true });
 }
+
+/**
+ * T134: completes a pending order's delivery from its page (the payment
+ * collection section), with the money received (0 or nothing = no payment).
+ */
+export async function completeDelivery(page: Page, id: string, input: { amount?: string; method?: string; reference?: string; day?: string } = {}) {
+  await page.goto(`/deliveries/${id}/edit`);
+  const section = page.getByTestId("payment-collection").filter({ visible: true });
+  await expect(section).toBeVisible();
+  if (input.day) await section.getByLabel("Delivery date").fill(input.day);
+  await section.getByLabel("Payment received").fill(input.amount ?? "0");
+  if (input.method) await section.getByLabel("Payment method").selectOption({ label: input.method });
+  if (input.reference) await section.getByLabel("Payment reference").fill(input.reference);
+  await section.getByTestId("complete-delivery").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Complete delivery" }).click();
+  // Back on the order's page (the notice toast removes ?notice=… from the address once shown).
+  await expect(page).toHaveURL(new RegExp(`/deliveries/${id}(\\?|$)`), { timeout: 30_000 });
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Delivery completed." })).toBeVisible({ timeout: 30_000 });
+}

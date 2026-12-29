@@ -108,7 +108,7 @@ export async function getFinanceOverview(range: Range) {
     await Promise.all([
       shopBalances(),
       supplierBalances(),
-      prisma.delivery.groupBy({ by: ["paymentStatus"], where: { status: "POSTED" }, _count: true, _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true } }),
+      prisma.delivery.groupBy({ by: ["paymentStatus"], where: { status: "POSTED", fulfilmentStatus: "DELIVERED" }, _count: true, _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true } }),
       prisma.customerPayment.aggregate({ where: { status: "POSTED", paymentDate: inRange }, _sum: { amount: true }, _count: true }),
       adjustmentTotals(range),
       prisma.supplierPayment.aggregate({ where: { status: "POSTED", paymentDate: inRange }, _sum: { amount: true }, _count: true }),

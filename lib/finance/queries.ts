@@ -87,7 +87,7 @@ function balanceSql(where: Prisma.Sql, order: Prisma.Sql, limit: Prisma.Sql) {
     WITH inv AS (
       SELECT shop_id, SUM(total_amount) AS invoiced, SUM(total_amount - paid_amount - adjusted_amount) AS outstanding,
              COUNT(*) FILTER (WHERE payment_status <> 'PAID') AS open_items, COUNT(*) AS invoices
-      FROM ${D} WHERE status = 'POSTED' GROUP BY shop_id),
+      FROM ${D} WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' GROUP BY shop_id),
     adj AS (
       SELECT a.shop_id,
              SUM(a.amount) FILTER (WHERE a.direction = 'INCREASE') AS increases,
@@ -168,11 +168,11 @@ export async function listReceivables(params: ReceivablesParams) {
   return { rows: rows.map(toBalance), total, pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)), totalOutstanding: m2(totals[0]?.outstanding), shopsOwing: totals[0]?.shops ?? 0 };
 }
 
-/** Open receivable items of a shop (invoices and balance increases), oldest first. */
+/** Open receivable items of a shop (delivered invoices and balance increases), oldest first. */
 export async function openShopItems(shopId: string): Promise<OpenItem[]> {
   const [invoices, increases] = await Promise.all([
     prisma.delivery.findMany({
-      where: { shopId, status: "POSTED", paymentStatus: { not: "PAID" } },
+      where: { shopId, status: "POSTED", fulfilmentStatus: "DELIVERED", paymentStatus: { not: "PAID" } },
       select: { id: true, invoiceNumber: true, deliveryDate: true, createdAt: true, totalAmount: true, paidAmount: true, adjustedAmount: true },
     }),
     prisma.shopBalanceAdjustment.findMany({
@@ -253,7 +253,7 @@ export async function getShopAccount(shopId: string) {
       where: { shopId },
       orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
       take: 100,
-      select: { id: true, invoiceNumber: true, deliveryDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, paymentStatus: true, status: true },
+      select: { id: true, invoiceNumber: true, deliveryDate: true, totalAmount: true, paidAmount: true, adjustedAmount: true, paymentStatus: true, status: true, fulfilmentStatus: true },
     }),
     prisma.customerPayment.findMany({
       where: { shopId },
@@ -281,9 +281,11 @@ export async function getShopAccount(shopId: string) {
       total: d.totalAmount.toFixed(2),
       paid: d.paidAmount.toFixed(2),
       adjusted: d.adjustedAmount.toFixed(2),
-      outstanding: d.status === "VOIDED" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
+      // An order waiting for delivery is not owed yet (T134).
+      outstanding: d.status === "VOIDED" || d.fulfilmentStatus === "PENDING_DELIVERY" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
       paymentStatus: d.paymentStatus,
       status: d.status,
+      pending: d.status === "POSTED" && d.fulfilmentStatus === "PENDING_DELIVERY",
     })),
     payments: payments.map((p) => ({
       id: p.id,
@@ -299,14 +301,14 @@ export async function getShopAccount(shopId: string) {
   };
 }
 
-/** Statement events for a shop: posted invoices (+), posted payments (-), every adjustment (±, reversals included). */
+/** Statement events for a shop: posted delivered invoices (+), posted payments (-), every adjustment (±, reversals included). Orders join when delivered (T134). */
 export async function getShopStatement(shopId: string, from: string, to: string) {
   await verifySession();
   if (!UUID_RE.test(shopId)) return null;
   const shop = await prisma.shop.findUnique({ where: { id: shopId }, select: SHOP_INFO });
   if (!shop) return null;
   const [invoices, payments, adjustments, business] = await Promise.all([
-    prisma.delivery.findMany({ where: { shopId, status: "POSTED" }, select: { id: true, invoiceNumber: true, deliveryDate: true, createdAt: true, totalAmount: true } }),
+    prisma.delivery.findMany({ where: { shopId, status: "POSTED", fulfilmentStatus: "DELIVERED" }, select: { id: true, invoiceNumber: true, deliveryDate: true, createdAt: true, totalAmount: true } }),
     prisma.customerPayment.findMany({
       where: { shopId, status: "POSTED" },
       select: { id: true, receiptNumber: true, paymentDate: true, createdAt: true, amount: true, method: true, reference: true },

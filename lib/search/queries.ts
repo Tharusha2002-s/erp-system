@@ -4,7 +4,8 @@ import { verifySession } from "@/lib/auth/dal";
 import { sqlTable } from "@/lib/db/sql";
 import { ADJUSTMENT_TYPE_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/finance/rules";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
-import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus, ShopOrderStatus } from "@/lib/generated/prisma/enums";
+import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import { type OrderState, orderStateOf } from "@/lib/orders/rules";
 import { ADJUSTMENT_REASON_LABEL, BATCH_STATE_LABEL, type BatchState, batchStateOf } from "@/lib/inventory/rules";
 import { prisma } from "@/lib/prisma";
 import { fromDbDate } from "@/lib/time";
@@ -54,9 +55,8 @@ const GRN_STATUS: Record<GrnStatus, SearchStatus> = {
   CONFIRMED: { label: "Confirmed", tone: "good" },
   VOIDED,
 };
-const ORDER_STATUS: Record<ShopOrderStatus, SearchStatus> = {
-  PENDING: { label: "Pending delivery", tone: "warning" },
-  PARTIALLY_DELIVERED: { label: "Partially delivered", tone: "warning" },
+const ORDER_STATUS: Record<OrderState, SearchStatus> = {
+  PENDING_DELIVERY: { label: "Pending delivery", tone: "warning" },
   DELIVERED: { label: "Delivered", tone: "good" },
   CANCELLED: { label: "Cancelled", tone: "void" },
 };
@@ -217,11 +217,11 @@ export async function searchRecords(query: string): Promise<SearchGroup[]> {
         take: TAKE,
         select: { id: true, expenseNumber: true, description: true, payee: true, reference: true, expenseDate: true, amount: true, status: true, category: { select: { name: true } } },
       }),
-      prisma.shopOrder.findMany({
+      prisma.delivery.findMany({
         where: { orderNumber: ci(like) },
-        orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
+        orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
         take: TAKE,
-        select: { id: true, orderNumber: true, shopNameSnapshot: true, orderDate: true, expectedTotal: true, status: true },
+        select: { id: true, orderNumber: true, invoiceNumber: true, shopNameSnapshot: true, deliveryDate: true, totalAmount: true, status: true, fulfilmentStatus: true },
       }),
     ]);
 
@@ -332,12 +332,12 @@ export async function searchRecords(query: string): Promise<SearchGroup[]> {
     group(
       "orders",
       orders.length,
-      rankBy(orders, (o) => [o.orderNumber], q).map((o) => ({
+      rankBy(orders, (o) => [o.orderNumber ?? ""], q).map((o) => ({
         key: `order:${o.id}`,
-        title: o.orderNumber,
-        subtitle: join(o.shopNameSnapshot, date(o.orderDate), `expected ${formatMoney(o.expectedTotal)}`),
-        status: ORDER_STATUS[o.status],
-        href: `/orders/${o.id}`,
+        title: o.orderNumber ?? o.invoiceNumber,
+        subtitle: join(o.shopNameSnapshot, date(o.deliveryDate), o.invoiceNumber, formatMoney(o.totalAmount)),
+        status: ORDER_STATUS[orderStateOf(o.status, o.fulfilmentStatus)],
+        href: `/deliveries/${o.id}`,
       })),
       `/orders?status=all&q=${encodeURIComponent(q)}`,
     ),

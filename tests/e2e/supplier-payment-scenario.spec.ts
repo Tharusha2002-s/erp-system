@@ -3,7 +3,7 @@ import { formatMoney } from "../../lib/format";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
 import { calendarDateIn } from "../../lib/time";
 import { queryOne, withTestDb } from "./fixtures/db";
-import { expect, login, test } from "./helpers";
+import { completeDelivery, expect, login, test } from "./helpers";
 
 /**
  * The owner's test cases A-F for purchase payment options (T122), end to end:
@@ -175,21 +175,22 @@ test.describe("purchase payment options: the owner's test cases A-F", () => {
   test("E: a cash sale of Rs. 150,000 from the already paid stock - Money In +150,000, cash Rs. 510,000, COGS and profit from its batch cost", async ({ page }) => {
     await login(page);
     const batch = await row<{ number: string }>("SELECT b.batch_number AS number FROM stock_batches b JOIN purchase_lines pl ON pl.id = b.purchase_line_id WHERE pl.purchase_id = $1", [ids.a]);
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     await v(page.getByRole("combobox", { name: "Search shops" })).fill("Scenario Shop");
     await v(page.getByRole("option", { name: /Scenario Shop/ })).first().click();
-    await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill("Scenario Rice");
+    await v(page.getByRole("combobox", { name: "Search products" })).fill("Scenario Rice");
     await v(page.getByRole("option", { name: /Scenario Rice/ })).first().click();
     const allocation = v(page.getByTestId("delivery-batch")).filter({ hasText: batch.number });
-    await allocation.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${batch.number}\\b`) }).check();
+    await allocation.getByRole("checkbox", { name: new RegExp(`Take from batch ${batch.number}\\b`) }).check();
     await allocation.getByLabel(/^Quantity/).fill("500");
     await allocation.getByLabel("Your price / unit").fill("300");
     await allocation.getByLabel("Shop retail price / unit").fill("340");
-    await v(page.getByLabel("Amount received now")).fill("150000");
-    await v(page.getByRole("button", { name: "Review delivery" })).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+    await v(page.getByRole("button", { name: "Review order" })).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
     await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
     ids.sale = page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
+    // T134: collected, then delivered with the cash received.
+    await completeDelivery(page, ids.sale, { amount: "150000" });
 
     // 500 kg from the already paid batch (cost 200): COGS 100,000, gross profit 50,000; paid in full.
     const sale = await row<Record<string, string>>(

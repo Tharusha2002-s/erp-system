@@ -3,10 +3,10 @@ import "server-only";
 import { verifySession } from "@/lib/auth/dal";
 import { getBusinessContext } from "@/lib/business-context";
 import { Prisma } from "@/lib/generated/prisma/client";
-import type { PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
+import type { FulfilmentStatus, PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
 import { openShopItems, shopBalances } from "@/lib/finance/queries";
 import { balanceBefore } from "@/lib/finance/rules";
-import { deliveryPaymentSummary } from "@/lib/orders/rules";
+import { type OrderState, deliveryPaymentSummary, orderStateOf } from "@/lib/orders/rules";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +36,8 @@ export type DeliveryListParams = {
   q: string;
   shop: string;
   product: string;
+  /** T134: delivered (the delivery history) or orders still waiting for delivery. */
+  stage: "delivered" | "pending" | "";
   status: RecordStatus | "";
   payment: PaymentStatus | "";
   from: string;
@@ -50,6 +52,7 @@ export function parseDeliveryListParams(raw: RawSearchParams): DeliveryListParam
     q: first(raw, "q").normalize("NFC").trim().slice(0, 100),
     shop: idParam(raw, "shop"),
     product: idParam(raw, "product"),
+    stage: first(raw, "stage") === "delivered" || first(raw, "stage") === "pending" ? (first(raw, "stage") as "delivered" | "pending") : "",
     status: status === "POSTED" || status === "VOIDED" ? status : "",
     payment: PAYMENT_STATUSES.includes(payment) ? payment : "",
     from: dayParam(raw, "from"),
@@ -61,6 +64,9 @@ export function parseDeliveryListParams(raw: RawSearchParams): DeliveryListParam
 export type DeliveryRow = {
   id: string;
   number: string;
+  orderNumber: string | null;
+  fulfilment: FulfilmentStatus;
+  deliveredOn: string | null;
   shop: { id: string; name: string };
   date: string;
   createdAt: string;
@@ -79,6 +85,7 @@ function deliveryWhere(params: DeliveryListParams): Prisma.DeliveryWhereInput {
     and.push({
       OR: [
         { invoiceNumber: { contains: params.q, mode: "insensitive" } },
+        { orderNumber: { contains: params.q, mode: "insensitive" } },
         { shopNameSnapshot: { contains: params.q, mode: "insensitive" } },
         { shop: { name: { contains: params.q, mode: "insensitive" } } },
       ],
@@ -87,6 +94,8 @@ function deliveryWhere(params: DeliveryListParams): Prisma.DeliveryWhereInput {
   if (params.shop) and.push({ shopId: params.shop });
   if (params.product) and.push({ lines: { some: { productId: params.product, replacedAt: null } } });
   if (params.status) and.push({ status: params.status });
+  if (params.stage === "delivered") and.push({ fulfilmentStatus: "DELIVERED" });
+  if (params.stage === "pending") and.push({ fulfilmentStatus: "PENDING_DELIVERY" });
   if (params.payment) and.push({ paymentStatus: params.payment, status: "POSTED" });
   if (params.from) and.push({ deliveryDate: { gte: toDbDate(params.from) } });
   if (params.to) and.push({ deliveryDate: { lte: toDbDate(params.to) } });
@@ -107,6 +116,9 @@ export async function listDeliveries(params: DeliveryListParams) {
     select: {
       id: true,
       invoiceNumber: true,
+      orderNumber: true,
+      fulfilmentStatus: true,
+      deliveredOn: true,
       shopId: true,
       shopNameSnapshot: true,
       deliveryDate: true,
@@ -134,6 +146,9 @@ export async function listDeliveries(params: DeliveryListParams) {
     return {
       id: d.id,
       number: d.invoiceNumber,
+      orderNumber: d.orderNumber,
+      fulfilment: d.fulfilmentStatus,
+      deliveredOn: d.deliveredOn ? fromDbDate(d.deliveredOn) : null,
       shop: { id: d.shopId, name: d.shopNameSnapshot },
       date: fromDbDate(d.deliveryDate),
       createdAt: d.createdAt.toISOString(),
@@ -141,7 +156,8 @@ export async function listDeliveries(params: DeliveryListParams) {
       quantity: (agg?.quantity ?? ZERO).toString(),
       total: d.totalAmount.toFixed(2),
       paid: d.paidAmount.toFixed(2),
-      outstanding: d.status === "VOIDED" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
+      // An order waiting for delivery is not owed yet (T134).
+      outstanding: d.status === "VOIDED" || d.fulfilmentStatus === "PENDING_DELIVERY" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
       paymentStatus: d.paymentStatus,
       status: d.status,
     };
@@ -177,7 +193,7 @@ export async function getDeliverySummary() {
       _sum: { totalAmount: true, cogsAmount: true },
     }),
     prisma.delivery.aggregate({
-      where: { status: "POSTED", paymentStatus: { not: "PAID" } },
+      where: { status: "POSTED", fulfilmentStatus: "DELIVERED", paymentStatus: { not: "PAID" } },
       _count: true,
       _sum: { totalAmount: true, paidAmount: true, adjustedAmount: true },
     }),
@@ -449,6 +465,12 @@ async function productOptions(ids: string[], scope: "deliverable" | "any" = "del
 export type DeliveryEditInfo = {
   id: string;
   number: string;
+  /** T134: the order number (null on invoices delivered directly before T134). */
+  orderNumber: string | null;
+  /** T134: an order waiting for delivery: it can be changed (no reason needed) and delivered. */
+  pending: boolean;
+  /** A delivered order: the day it was delivered (its order date can't move past it). */
+  deliveredOn: string | null;
   revision: number;
   date: string;
   invoiceNote: string;
@@ -476,6 +498,9 @@ export async function getDeliveryEditContext(id: string) {
     select: {
       id: true,
       invoiceNumber: true,
+      orderNumber: true,
+      fulfilmentStatus: true,
+      deliveredOn: true,
       status: true,
       revision: true,
       shopId: true,
@@ -499,7 +524,7 @@ export async function getDeliveryEditContext(id: string) {
     },
   });
   if (!d) return null;
-  if (d.status !== "POSTED") return { voided: true as const, number: d.invoiceNumber, id: d.id };
+  if (d.status !== "POSTED") return { voided: true as const, number: d.orderNumber ?? d.invoiceNumber, order: Boolean(d.orderNumber), id: d.id };
 
   const productIds = [...new Set(d.lines.map((l) => l.productId))];
   const options = await productOptions(productIds, "any");
@@ -533,6 +558,9 @@ export async function getDeliveryEditContext(id: string) {
   const invoice: DeliveryEditInfo = {
     id: d.id,
     number: d.invoiceNumber,
+    orderNumber: d.orderNumber,
+    pending: d.fulfilmentStatus === "PENDING_DELIVERY",
+    deliveredOn: d.deliveredOn ? fromDbDate(d.deliveredOn) : null,
     revision: d.revision,
     date: fromDbDate(d.deliveryDate),
     invoiceNote: d.invoiceNote ?? "",
@@ -558,7 +586,7 @@ export async function getDelivery(id: string) {
       createdBy: { select: { name: true } },
       voidedBy: { select: { name: true } },
       editedBy: { select: { name: true } },
-      order: { select: { id: true, orderNumber: true } },
+      deliveredBy: { select: { name: true } },
       // Every revision's lines: the current ones are shown, all of them carry the stock history.
       lines: {
         orderBy: { lineNo: "asc" },
@@ -622,9 +650,20 @@ export async function getDelivery(id: string) {
 
   const cogs = delivery.cogsAmount;
   const profit = delivery.totalAmount.minus(cogs);
+  const pending = delivery.status === "POSTED" && delivery.fulfilmentStatus === "PENDING_DELIVERY";
+  // A pending order: what the shop owes now, before this order joins its balance (internal only).
+  const shopOutstanding = pending ? ((await shopBalances([delivery.shopId])).get(delivery.shopId)?.outstanding ?? "0.00") : null;
   return {
     id: delivery.id,
     number: delivery.invoiceNumber,
+    /** T134: the order number (null: delivered directly before T134). */
+    orderNumber: delivery.orderNumber,
+    state: (delivery.orderNumber ? orderStateOf(delivery.status, delivery.fulfilmentStatus) : null) as OrderState | null,
+    pending,
+    delivered: delivery.deliveredAt
+      ? { on: delivery.deliveredOn ? fromDbDate(delivery.deliveredOn) : "", at: delivery.deliveredAt.toISOString(), by: delivery.deliveredBy?.name ?? "" }
+      : null,
+    shopOutstanding,
     status: delivery.status,
     date: fromDbDate(delivery.deliveryDate),
     createdAt: delivery.createdAt.toISOString(),
@@ -647,8 +686,9 @@ export async function getDelivery(id: string) {
       shopProfit: delivery.shopPotentialProfit.toFixed(2),
       paid: delivery.paidAmount.toFixed(2),
       adjusted: delivery.adjustedAmount.toFixed(2),
-      outstanding: delivery.status === "VOIDED" ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
+      outstanding: delivery.status === "VOIDED" || pending ? "0.00" : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount).toFixed(2),
       quantity: currentLines.reduce((sum, l) => sum.plus(l.quantity), ZERO).toString(),
+      products: new Set(currentLines.map((l) => l.productId)).size,
     },
     paymentStatus: delivery.paymentStatus,
     lines: currentLines.map((l) => ({
@@ -684,8 +724,6 @@ export async function getDelivery(id: string) {
     movements,
     revision: delivery.revision,
     edited: delivery.editedAt ? { at: delivery.editedAt.toISOString(), by: delivery.editedBy?.name ?? "" } : null,
-    /** T132: the shop order this delivery fulfils. */
-    order: delivery.order ? { id: delivery.order.id, number: delivery.order.orderNumber } : null,
     history: edits.map((e) => ({
       id: e.id,
       at: e.occurredAt.toISOString(),
@@ -752,8 +790,14 @@ export type CustomerInvoice = {
    * older invoices (they print previousBalance / balanceDue) and when voided.
    */
   paymentSummary: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string } | null;
-  /** T132: the shop order this delivery fulfils, if any (its number only). */
+  /** T134: the order number (null: delivered directly before T134). */
   orderNumber: string | null;
+  /** T134: an order not yet delivered has no sales invoice to hand over (its confirmation is printed instead). */
+  pending: boolean;
+  /** The day it was delivered (T134 orders), else null. */
+  deliveredOn: string | null;
+  /** How the money received at delivery was paid (T134), null when nothing was received. */
+  paymentMethod: PaymentMethod | null;
   paymentStatus: PaymentStatus;
   note: string | null;
   currency: string;
@@ -778,7 +822,10 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
         status: true,
         previousBalance: true,
         receivedAtDelivery: true,
-        order: { select: { orderNumber: true } },
+        orderNumber: true,
+        fulfilmentStatus: true,
+        deliveredOn: true,
+        allocations: { orderBy: { payment: { createdAt: "asc" } }, select: { payment: { select: { method: true, paymentDate: true } } } },
         shopNameSnapshot: true,
         shopOwnerNameSnapshot: true,
         shopPhoneSnapshot: true,
@@ -802,6 +849,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
             shopRetailUnitPrice: true,
             lineTotal: true,
             shopPotentialProfit: true,
+            batch: { select: { batchNumber: true } },
             product: { select: { unit: { select: { symbol: true } } } },
           },
         },
@@ -827,8 +875,12 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
   ]);
   if (!delivery) return null;
   const voided = delivery.status === "VOIDED";
+  const pending = delivery.fulfilmentStatus === "PENDING_DELIVERY";
   const outstanding = voided ? new Prisma.Decimal(0) : delivery.totalAmount.minus(delivery.paidAmount).minus(delivery.adjustedAmount);
-  const previousBalance = voided
+  // The receipt taken when it was delivered (the first one dated that day).
+  const deliveredDay = delivery.deliveredOn ?? delivery.deliveryDate;
+  const visitPayment = delivery.allocations.find((a) => a.payment.paymentDate.getTime() === deliveredDay.getTime())?.payment ?? null;
+  const previousBalance = voided || pending
     ? null
     : balanceBefore(await openShopItems(delivery.shopId), {
         day: fromDbDate(delivery.deliveryDate),
@@ -866,6 +918,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
       retailPrice: l.shopRetailUnitPrice.toFixed(2),
       lineTotal: l.lineTotal.toFixed(2),
       shopProfit: l.shopPotentialProfit.toFixed(2),
+      batch: l.batch.batchNumber,
     })),
     total: delivery.totalAmount.toFixed(2),
     shopProfit: delivery.shopPotentialProfit.toFixed(2),
@@ -878,7 +931,10 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
       voided || delivery.previousBalance === null || delivery.receivedAtDelivery === null
         ? null
         : deliveryPaymentSummary({ previous: delivery.previousBalance.toFixed(2), total: delivery.totalAmount.toFixed(2), received: delivery.receivedAtDelivery.toFixed(2) }),
-    orderNumber: delivery.order?.orderNumber ?? null,
+    orderNumber: delivery.orderNumber,
+    pending,
+    deliveredOn: delivery.deliveredOn ? fromDbDate(delivery.deliveredOn) : null,
+    paymentMethod: delivery.receivedAtDelivery && delivery.receivedAtDelivery.greaterThan(0) ? (visitPayment?.method ?? null) : null,
     paymentStatus: delivery.paymentStatus,
     note: delivery.invoiceNote,
     currency,
@@ -899,6 +955,8 @@ export async function getShopDeliveryHistory(shopId: string, take = 10) {
       select: {
         id: true,
         invoiceNumber: true,
+        orderNumber: true,
+        fulfilmentStatus: true,
         deliveryDate: true,
         totalAmount: true,
         paidAmount: true,
@@ -924,10 +982,12 @@ export async function getShopDeliveryHistory(shopId: string, take = 10) {
     return {
       id: d.id,
       number: d.invoiceNumber,
+      orderNumber: d.orderNumber,
+      pending: d.status === "POSTED" && d.fulfilmentStatus === "PENDING_DELIVERY",
       date: fromDbDate(d.deliveryDate),
       products: [...products.values()].map((p) => ({ name: p.name, quantity: p.quantity.toString(), unit: p.unit })),
       total: d.totalAmount.toFixed(2),
-      outstanding: d.status === "VOIDED" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
+      outstanding: d.status === "VOIDED" || d.fulfilmentStatus === "PENDING_DELIVERY" ? "0.00" : d.totalAmount.minus(d.paidAmount).minus(d.adjustedAmount).toFixed(2),
       paymentStatus: d.paymentStatus,
       status: d.status,
     };

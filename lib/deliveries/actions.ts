@@ -10,9 +10,10 @@ import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { balanceOf, lockShop, shopItems } from "@/lib/finance/posting";
+import { balanceOf, changeItem, lockShop, shopItems } from "@/lib/finance/posting";
 import { allocateOldestFirst } from "@/lib/finance/rules";
-import { deliveredByProduct, orderProgress, splitDeliveryPayment, statusAfterDelivery, statusAfterVoid } from "@/lib/orders/rules";
+import { completeBlock, splitDeliveryPayment } from "@/lib/orders/rules";
+import { listShopPendingOrders } from "@/lib/orders/queries";
 import { InsufficientStockError, InventoryRuleError, moveStock } from "@/lib/inventory/posting";
 import { type DeliveryBatch, listDeliveryBatches } from "./queries";
 import { isUuid } from "@/lib/master-data/validation";
@@ -22,9 +23,11 @@ import { calendarDateIn, fromDbDate, toDbDate } from "@/lib/time";
 import { DeliveryRuleError, recordPaymentAtDelivery, replaceInvoicePayments, voidDeliveryPayments } from "./posting";
 import { type DeliveryProductOption, type DeliveryShopOption, searchProductsForDelivery, searchShopsForDelivery } from "./queries";
 import { availableForEdit, deliveryEditBlock, deliveryVoidBlock, heldByBatch, invoiceDisplayName, paymentExcess, sameInvoiceContent } from "./rules";
-import { type DeliveryBatchInfo, parseDeliveryLines, submittedBatchIds, validateDelivery } from "./validation";
+import { type DeliveryBatchInfo, type ValidDeliveryLine, parseDeliveryLines, submittedBatchIds, validateCompletion, validateDelivery } from "./validation";
 
 export type DeliveryFormState = FormState<string>;
+
+type Tx = Prisma.TransactionClient;
 
 const D = (value: string | number | Prisma.Decimal) => new Prisma.Decimal(value);
 
@@ -34,10 +37,14 @@ class FieldErrors extends Error {
   }
 }
 
+/** A second "Complete delivery" of the same order (double click, retry): it opens the delivered invoice. */
+class AlreadyDelivered extends Error {}
+
 function revalidateDeliveries(ids: { deliveryId?: string; shopId?: string; productIds?: string[] }) {
   revalidatePath("/deliveries");
   if (ids.deliveryId) revalidatePath(`/(app)/deliveries/[id]`, "layout");
   revalidatePath("/invoices");
+  revalidatePath("/orders");
   revalidatePath("/shops");
   if (ids.shopId) revalidatePath(`/shops/${ids.shopId}`);
   revalidatePath("/(app)/inventory", "layout");
@@ -68,29 +75,146 @@ export async function fetchDeliveryBatches(productId: string, editingId?: string
   return listDeliveryBatches(typeof productId === "string" ? productId : "", typeof editingId === "string" ? editingId : undefined);
 }
 
-// ---------------------------------------------------------------- create ---
+/** The chosen shop's orders already waiting for delivery (collect form). */
+export async function fetchShopPendingOrders(shopId: string) {
+  await verifySession();
+  return listShopPendingOrders(typeof shopId === "string" ? shopId : "");
+}
+
+// ----------------------------------------------------------------- lines ---
+
+type BatchRow = Awaited<ReturnType<typeof loadBatches>>[number];
+
+/** The submitted (and held) batches, read under their locks. */
+async function loadBatches(tx: Tx, batchIds: string[]) {
+  return tx.stockBatch.findMany({
+    where: { id: { in: batchIds } },
+    select: {
+      id: true,
+      batchNumber: true,
+      productId: true,
+      status: true,
+      remainingQuantity: true,
+      unitCost: true,
+      recommendedUnitPrice: true,
+      recommendedRetailPrice: true,
+      firstReceivedAt: true,
+      product: { select: { nameEn: true, nameSi: true, sku: true, isActive: true, unit: { select: { name: true, allowsDecimal: true } } } },
+    },
+  });
+}
+
+function batchInfo(rows: BatchRow[], timezone: string, held?: Map<string, string>): Map<string, DeliveryBatchInfo> {
+  return new Map(
+    rows.map((b) => [
+      b.id,
+      {
+        id: b.id,
+        number: b.batchNumber,
+        productId: b.productId,
+        status: b.status,
+        available: held ? availableForEdit(b.remainingQuantity.toString(), held.get(b.id)) : b.remainingQuantity.toString(),
+        unitCost: b.unitCost.toFixed(4),
+        recommendedPrice: b.recommendedUnitPrice.toFixed(2),
+        receivedDay: b.firstReceivedAt ? calendarDateIn(timezone, b.firstReceivedAt) : null,
+        product: { nameEn: b.product.nameEn, isActive: b.product.isActive, allowsDecimal: b.product.unit.allowsDecimal },
+      },
+    ]),
+  );
+}
 
 /**
- * Confirms a delivery (SRS 7.4 step 12). In ONE transaction: lock the chosen
- * batches, validate everything against their current quantities, number the
- * invoice, save the invoice with shop/product/price/cost snapshots and one
- * line per batch allocation, take each quantity out of exactly its batch
- * (DELIVERY_OUT movement), record any payment received now, and audit it.
- * Any failure rolls the whole delivery back: stock never moves without an
- * invoice, and an invoice never exists without its stock movements.
+ * Saves an invoice's lines (one per batch allocation, with name, price and
+ * cost snapshots) and takes each quantity out of exactly its batch
+ * (DELIVERY_OUT). Refuses (and so rolls back) a batch that no longer holds
+ * enough. "Use this shop retail price for future sales" updates the batch's
+ * default; invoices keep their own price snapshots.
  */
-export async function createDelivery(_prev: DeliveryFormState, formData: FormData): Promise<DeliveryFormState> {
+async function saveLines(
+  tx: Tx,
+  input: { deliveryId: string; firstLineNo: number; revision: number; lines: ValidDeliveryLine[]; rows: BatchRow[]; day: string; number: string; reason: string; userId: string },
+  meta: Awaited<ReturnType<typeof getRequestMeta>>,
+) {
+  let lineNo = input.firstLineNo;
+  for (const line of input.lines) {
+    const batch = input.rows.find((b) => b.id === line.batchId)!;
+    const savedLine = await tx.deliveryLine.create({
+      data: {
+        deliveryId: input.deliveryId,
+        lineNo: ++lineNo,
+        revision: input.revision,
+        productId: line.productId,
+        batchId: line.batchId,
+        quantity: line.quantity,
+        productNameEnSnapshot: batch.product.nameEn,
+        productNameSiSnapshot: batch.product.nameSi,
+        invoiceDisplayNameSnapshot: invoiceDisplayName(batch.product.nameSi, batch.product.nameEn),
+        skuSnapshot: batch.product.sku,
+        unitNameSnapshot: batch.product.unit.name,
+        unitCostSnapshot: line.unitCost,
+        recommendedUnitPriceSnapshot: line.recommendedPrice,
+        distributorUnitPrice: line.distributorPrice,
+        shopRetailUnitPrice: line.retailPrice,
+        lineTotal: line.lineTotal,
+        lineCost: line.lineCost,
+        shopPotentialProfit: line.shopProfit,
+      },
+      select: { id: true },
+    });
+    if (line.saveAsBatchPrices) {
+      const was = batch.recommendedRetailPrice?.toFixed(2) ?? null;
+      if (was !== line.retailPrice) {
+        await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedRetailPrice: line.retailPrice } });
+        await writeAuditLog(
+          { actorId: input.userId, action: "batch.prices.update", entityType: "stock_batch", entityId: batch.id, before: { retailPrice: was }, after: { retailPrice: line.retailPrice, via: input.number }, ...meta },
+          tx,
+        );
+      }
+    }
+    await moveStock(tx, {
+      batchId: line.batchId,
+      change: D(line.quantity).negated(),
+      type: "DELIVERY_OUT",
+      source: { deliveryLineId: savedLine.id },
+      day: input.day,
+      reason: input.reason,
+      userId: input.userId,
+    });
+  }
+}
+
+async function stockErrorState(error: InsufficientStockError, submitted: { batchId: string }[], suffix = ""): Promise<DeliveryFormState> {
+  // Another order or adjustment took this stock after the page was loaded.
+  const batch = await prisma.stockBatch.findUnique({ where: { batchNumber: error.batchNumber }, select: { id: true } });
+  const index = submitted.findIndex((l) => l.batchId === batch?.id);
+  const message = `Only ${error.available.toString()} left in batch ${error.batchNumber}: stock was just taken by another order or adjustment.${suffix}`;
+  return index >= 0 ? { fieldErrors: { [`lines.${index}.quantity`]: [message] } } : { error: message };
+}
+
+// --------------------------------------------------------------- collect ---
+
+/**
+ * Saves an order collected from a shop (T134, first visit). In ONE
+ * transaction: lock the shop and the chosen batches, validate everything
+ * against their current quantities, number it (ORD- order number and INV-
+ * invoice number), save it with shop/product/price/cost snapshots and one line
+ * per batch allocation, take each quantity out of exactly its batch, and audit
+ * it. It is a sale from its order date (stock, revenue, cost, profit), pending
+ * delivery: no payment, and not in the shop's outstanding until it is delivered.
+ * Any failure rolls the whole order back.
+ */
+export async function collectOrder(_prev: DeliveryFormState, formData: FormData): Promise<DeliveryFormState> {
   const { user } = await verifySession();
   const requestId = String(formData.get("requestId") ?? "");
 
-  // A resubmitted form (double click, retry, back + submit) opens the invoice it already created.
+  // A resubmitted form (double click, retry, back + submit) opens the order it already saved.
   if (isUuid(requestId)) {
     const existing = await prisma.delivery.findUnique({ where: { requestId }, select: { id: true } });
     if (existing) redirect(`/deliveries/${existing.id}`);
   }
 
   const submitted = parseDeliveryLines(String(formData.get("lines") ?? "")) ?? [];
-  let created: { id: string; shopId: string; productIds: string[]; orderId: string | null };
+  let created: { id: string; shopId: string; productIds: string[] };
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -98,268 +222,133 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
     const batchIds = submittedBatchIds(formData).sort();
     const shopIdInput = String(formData.get("shopId") ?? "").trim();
 
-    const result = await prisma.$transaction(
+    created = await prisma.$transaction(
       async (tx) => {
-        // Lock order everywhere: shop, then invoices, then batches (no deadlocks). The shop
-        // lock keeps balance snapshots taken by payments and adjustments exact.
+        // Lock order everywhere: shop, then invoices, then batches in a fixed order (no deadlocks).
         if (isUuid(shopIdInput)) await lockShop(tx, shopIdInput);
-        // Lock every chosen batch in a fixed order (no deadlocks between two deliveries).
         if (batchIds.length > 0) {
           await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
         }
         if (isUuid(requestId)) {
-          const already = await tx.delivery.findUnique({ where: { requestId }, select: { id: true, shopId: true, orderId: true } });
-          if (already) return { id: already.id, shopId: already.shopId, productIds: [] as string[], orderId: already.orderId };
+          const already = await tx.delivery.findUnique({ where: { requestId }, select: { id: true, shopId: true } });
+          if (already) return { id: already.id, shopId: already.shopId, productIds: [] as string[] };
         }
-        // T132: delivering a shop order. Its row is locked so it is never delivered twice at once.
-        const orderIdInput = String(formData.get("orderId") ?? "").trim();
-        const order = isUuid(orderIdInput) ? await lockShopOrder(tx, orderIdInput) : null;
-        if (isUuid(orderIdInput) && !order) throw new DeliveryRuleError("This order no longer exists.");
-
-        const rows = await tx.stockBatch.findMany({
-          where: { id: { in: batchIds } },
-          select: {
-            id: true,
-            batchNumber: true,
-            productId: true,
-            status: true,
-            remainingQuantity: true,
-            unitCost: true,
-            recommendedUnitPrice: true,
-            recommendedRetailPrice: true,
-            firstReceivedAt: true,
-            product: { select: { nameEn: true, nameSi: true, sku: true, isActive: true, unit: { select: { name: true, allowsDecimal: true } } } },
-          },
-        });
-        const batches = new Map<string, DeliveryBatchInfo>(
-          rows.map((b) => [
-            b.id,
-            {
-              id: b.id,
-              number: b.batchNumber,
-              productId: b.productId,
-              status: b.status,
-              available: b.remainingQuantity.toString(),
-              unitCost: b.unitCost.toFixed(4),
-              recommendedPrice: b.recommendedUnitPrice.toFixed(2),
-              receivedDay: b.firstReceivedAt ? calendarDateIn(timezone, b.firstReceivedAt) : null,
-              product: { nameEn: b.product.nameEn, isActive: b.product.isActive, allowsDecimal: b.product.unit.allowsDecimal },
-            },
-          ]),
-        );
+        const rows = await loadBatches(tx, batchIds);
+        const batches = batchInfo(rows, timezone);
         const shop = isUuid(shopIdInput)
           ? await tx.shop.findUnique({ where: { id: shopIdInput }, select: { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } })
           : null;
-
-        // What the shop owes just before this delivery (under its lock): printed in the payment summary,
-        // and the most that can be paid on top of this delivery.
-        const items = shop ? await shopItems(tx, shop.id) : [];
-        const previousOutstanding = balanceOf(items).toFixed(2);
-        const parsed = validateDelivery(formData, { today, shop, batches, previousOutstanding });
+        const parsed = validateDelivery(formData, { today, shop, batches });
         if (!parsed.ok) throw new FieldErrors(parsed.errors);
-        const delivery = parsed.value;
+        const order = parsed.value;
         if (!shop) throw new DeliveryRuleError("Choose a valid shop.");
-        if (order) {
-          if (order.shopId !== shop.id) throw new DeliveryRuleError(`Order ${order.orderNumber} belongs to another shop.`);
-          if (order.status !== "PENDING" && order.status !== "PARTIALLY_DELIVERED") {
-            throw new DeliveryRuleError(order.status === "CANCELLED" ? `Order ${order.orderNumber} was cancelled.` : `Order ${order.orderNumber} has already been delivered.`);
-          }
-        }
 
+        const orderNumber = await nextDocumentNumber(tx, "SHOP_ORDER", today);
         const invoiceNumber = await nextDocumentNumber(tx, "INVOICE", today);
-        // Money received pays this invoice first; anything above its total pays the oldest open items.
-        const split = splitDeliveryPayment(delivery.payment.amount, delivery.total);
-        const paid = D(split.onInvoice);
-        const older = D(split.toOlder).greaterThan(0) ? allocateOldestFirst(items, split.toOlder) : [];
-        if (older === null) throw new DeliveryRuleError("The amount received is more than the shop owes with this delivery.");
         const address = [shop.address, shop.city].map((part) => part?.trim()).filter(Boolean).join(", ") || null;
         const saved = await tx.delivery.create({
           data: {
             invoiceNumber,
+            orderNumber,
+            fulfilmentStatus: "PENDING_DELIVERY",
             shopId: shop.id,
-            deliveryDate: toDbDate(delivery.deliveryDate),
+            deliveryDate: toDbDate(order.deliveryDate),
             shopNameSnapshot: shop.name,
             shopOwnerNameSnapshot: shop.ownerName,
             shopPhoneSnapshot: shop.phone,
             shopAddressSnapshot: address,
-            totalAmount: delivery.total,
-            shopPotentialProfit: delivery.shopProfit,
-            cogsAmount: delivery.cogs,
-            paidAmount: paid,
-            paymentStatus: paymentStatusFor(D(delivery.total), paid, D(0)),
-            invoiceNote: delivery.invoiceNote,
-            internalNotes: delivery.internalNotes,
-            requestId: delivery.requestId,
+            totalAmount: order.total,
+            shopPotentialProfit: order.shopProfit,
+            cogsAmount: order.cogs,
+            paidAmount: 0,
+            paymentStatus: "UNPAID",
+            invoiceNote: order.invoiceNote,
+            internalNotes: order.internalNotes,
+            requestId: order.requestId,
             createdById: user.id,
-            orderId: order?.id ?? null,
-            previousBalance: previousOutstanding,
-            receivedAtDelivery: delivery.payment.amount,
           },
           select: { id: true },
         });
-
-        let lineNo = 0;
-        for (const line of delivery.lines) {
-          const batch = rows.find((b) => b.id === line.batchId)!;
-          const savedLine = await tx.deliveryLine.create({
-            data: {
-              deliveryId: saved.id,
-              lineNo: ++lineNo,
-              productId: line.productId,
-              batchId: line.batchId,
-              quantity: line.quantity,
-              productNameEnSnapshot: batch.product.nameEn,
-              productNameSiSnapshot: batch.product.nameSi,
-              invoiceDisplayNameSnapshot: invoiceDisplayName(batch.product.nameSi, batch.product.nameEn),
-              skuSnapshot: batch.product.sku,
-              unitNameSnapshot: batch.product.unit.name,
-              unitCostSnapshot: line.unitCost,
-              recommendedUnitPriceSnapshot: line.recommendedPrice,
-              distributorUnitPrice: line.distributorPrice,
-              shopRetailUnitPrice: line.retailPrice,
-              lineTotal: line.lineTotal,
-              lineCost: line.lineCost,
-              shopPotentialProfit: line.shopProfit,
-            },
-            select: { id: true },
-          });
-          // "Use this shop retail price for future deliveries": the batch's default changes
-          // from now on. This invoice and every earlier one keep their own price snapshots.
-          if (line.saveAsBatchPrices) {
-            const before = { retailPrice: batch.recommendedRetailPrice?.toFixed(2) ?? null };
-            const after = { retailPrice: line.retailPrice };
-            if (before.retailPrice !== after.retailPrice) {
-              await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedRetailPrice: line.retailPrice } });
-              await writeAuditLog(
-                { actorId: user.id, action: "batch.prices.update", entityType: "stock_batch", entityId: batch.id, before, after: { ...after, via: invoiceNumber }, ...meta },
-                tx,
-              );
-            }
-          }
-          // Only the selected batch loses stock; refuses (and rolls back) if it no longer holds enough.
-          await moveStock(tx, {
-            batchId: line.batchId,
-            change: D(line.quantity).negated(),
-            type: "DELIVERY_OUT",
-            source: { deliveryLineId: savedLine.id },
-            day: delivery.deliveryDate,
-            reason: `${invoiceNumber} to ${shop.name}`,
-            userId: user.id,
-          });
-        }
-
-        let receipt: string | null = null;
-        if (D(delivery.payment.amount).greaterThan(0) && delivery.payment.method) {
-          receipt = (
-            await recordPaymentAtDelivery(tx, {
-              deliveryId: saved.id,
-              invoiceNumber,
-              shopId: shop.id,
-              amount: delivery.payment.amount,
-              onInvoice: split.onInvoice,
-              older: older.map((o) => ({ kind: o.kind, id: o.id, amount: o.amount })),
-              method: delivery.payment.method,
-              reference: delivery.payment.reference,
-              day: delivery.deliveryDate,
-              userId: user.id,
-            })
-          ).receiptNumber;
-        }
-
+        await saveLines(
+          tx,
+          { deliveryId: saved.id, firstLineNo: 0, revision: 1, lines: order.lines, rows, day: order.deliveryDate, number: orderNumber, reason: `${orderNumber} for ${shop.name}`, userId: user.id },
+          meta,
+        );
         await writeAuditLog(
           {
             actorId: user.id,
-            action: "delivery.create",
+            action: "order.collect",
             entityType: "delivery",
             entityId: saved.id,
             after: {
+              orderNumber,
               invoiceNumber,
               shop: shop.name,
-              date: delivery.deliveryDate,
-              total: delivery.total,
-              cogs: delivery.cogs,
-              paid: delivery.payment.amount,
-              paidOnInvoice: split.onInvoice,
-              paidOlder: older.map((o) => ({ number: o.number, amount: o.amount })),
-              previousBalance: previousOutstanding,
-              order: order?.orderNumber ?? null,
-              receipt,
-              lines: delivery.lines.map((l) => ({
-                batch: batches.get(l.batchId)?.number,
-                quantity: l.quantity,
-                distributorPrice: l.distributorPrice,
-                retailPrice: l.retailPrice,
-                unitCost: l.unitCost,
-              })),
+              date: order.deliveryDate,
+              total: order.total,
+              cogs: order.cogs,
+              lines: order.lines.map((l) => ({ batch: batches.get(l.batchId)?.number, quantity: l.quantity, distributorPrice: l.distributorPrice, retailPrice: l.retailPrice, unitCost: l.unitCost })),
             },
             ...meta,
           },
           tx,
         );
-        // T132: the order follows what has now been delivered, and the owner's choice for any shortfall.
-        if (order) {
-          const status = await refreshOrderStatus(tx, order.id, { after: delivery.orderAfter, userId: user.id, invoiceNumber });
-          await writeAuditLog(
-            { actorId: user.id, action: "order.deliver", entityType: "shop_order", entityId: order.id, before: { status: order.status }, after: { status, invoice: invoiceNumber, rest: delivery.orderAfter }, ...meta },
-            tx,
-          );
-        }
-        return { id: saved.id, shopId: shop.id, productIds: [...new Set(delivery.lines.map((l) => l.productId))], orderId: order?.id ?? null };
+        return { id: saved.id, shopId: shop.id, productIds: [...new Set(order.lines.map((l) => l.productId))] };
       },
       { timeout: 30_000 },
     );
-    created = result;
   } catch (error) {
     if (error instanceof FieldErrors) return { fieldErrors: error.errors };
-    if (error instanceof InsufficientStockError) {
-      // Another delivery or adjustment took this stock after the page was loaded.
-      const batch = await prisma.stockBatch.findUnique({ where: { batchNumber: error.batchNumber }, select: { id: true } });
-      const index = submitted.findIndex((l) => l.batchId === batch?.id);
-      const message = `Only ${error.available.toString()} left in batch ${error.batchNumber}: stock was just taken by another delivery or adjustment.`;
-      return index >= 0 ? { fieldErrors: { [`lines.${index}.quantity`]: [message] } } : { error: message };
-    }
+    if (error instanceof InsufficientStockError) return stockErrorState(error, submitted);
     if (error instanceof InventoryRuleError || error instanceof DeliveryRuleError) return { error: error.message };
     if (isUniqueViolation(error, "request_id")) {
       const existing = await prisma.delivery.findUnique({ where: { requestId }, select: { id: true } });
       if (existing) redirect(`/deliveries/${existing.id}`);
     }
-    console.error("[deliveries] create failed", error);
+    console.error("[orders] collect failed", error);
     return { error: GENERIC_ERROR };
   }
 
   revalidateDeliveries({ deliveryId: created.id, shopId: created.shopId, productIds: created.productIds });
-  if (created.orderId) {
-    revalidatePath("/orders");
-    revalidatePath(`/orders/${created.orderId}`);
-  }
-  redirect(`/deliveries/${created.id}?notice=delivery-created`);
+  redirect(`/deliveries/${created.id}?notice=order-collected`);
 }
 
-// ------------------------------------------------------------------ edit ---
+// ---------------------------------------------------- edit and complete ---
 
 /**
- * Saves changes to a posted invoice (T121): same id, same number, revision + 1.
+ * Saves changes to an order or invoice (T121): same id, same numbers,
+ * revision + 1, and (T134) completes an order's delivery. `intent`:
+ *   - "save": the changes only;
+ *   - "complete" (an order waiting for delivery): any changes, then the
+ *     delivery itself, in the same transaction.
  * In ONE transaction (shop(s), then the invoice, then the batches are locked):
  *   1. the current lines' stock goes back to exactly their own batches
- *      (DELIVERY_REVERSAL, dated the old delivery date) and they are marked
- *      replaced - they stay on record as the previous revision;
+ *      (DELIVERY_REVERSAL, dated the old date) and they are marked replaced -
+ *      they stay on record as the previous revision;
  *   2. the new lines are saved and take their stock from the chosen batches
- *      (DELIVERY_OUT, dated the new delivery date), checked like a new delivery
- *      with each batch's quantity including what the invoice held;
- *   3. total, cost of goods, shop margin and payment status are recalculated;
- *      payments and balance reductions stay exactly as they are (never
- *      duplicated); a total below what is already settled is refused;
- *   4. the change is audited with the reason, before and after.
- * Any failure rolls everything back: the invoice, its stock and its money stay
- * as they were. A stale form (someone else edited meanwhile) is refused.
+ *      (DELIVERY_OUT, dated the new date), checked like a new order with each
+ *      batch's quantity including what the invoice held;
+ *   3. total, cost of goods, shop margin and payment status are recalculated:
+ *      revenue, cost and profit follow the difference, never duplicated;
+ *      payments stay as they are unless the new total is below what was paid
+ *      (T129: the latest receipts are replaced by smaller ones);
+ *   4. completing: the order joins the shop's outstanding (what the shop owed
+ *      before it is saved for the payment summary), the money received pays
+ *      it first and then the oldest open items (one receipt, one cashbook
+ *      entry), and it is marked delivered (once: a second completion opens
+ *      the delivered invoice);
+ *   5. everything is audited.
+ * Any failure rolls everything back. A stale form (changed meanwhile) is refused.
  */
 export async function updateDelivery(_prev: DeliveryFormState, formData: FormData): Promise<DeliveryFormState> {
   const { user } = await verifySession();
   const id = String(formData.get("deliveryId") ?? "");
-  if (!isUuid(id)) return { error: "This delivery no longer exists." };
+  if (!isUuid(id)) return { error: "This invoice no longer exists." };
   const expectedRevision = Number(formData.get("revision"));
+  const stage = String(formData.get("stage") ?? "");
+  const intent = String(formData.get("intent") ?? "save") === "complete" ? "complete" : "save";
   const submitted = parseDeliveryLines(String(formData.get("lines") ?? "")) ?? [];
-  let saved: { shopIds: string[]; productIds: string[]; receiptsReplaced: boolean };
+  let saved: { shopIds: string[]; productIds: string[]; receiptsReplaced: boolean; changed: boolean; completed: boolean };
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -369,7 +358,7 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
     saved = await prisma.$transaction(
       async (tx) => {
         const head = await tx.delivery.findUnique({ where: { id }, select: { shopId: true } });
-        if (!head) throw new DeliveryRuleError("This delivery no longer exists.");
+        if (!head) throw new DeliveryRuleError("This invoice no longer exists.");
         // Lock order everywhere: shop(s), then the invoice, then batches (no deadlocks).
         const shopIds = [...new Set([head.shopId, ...(isUuid(shopIdInput) ? [shopIdInput] : [])])].sort();
         for (const shopId of shopIds) await lockShop(tx, shopId);
@@ -378,17 +367,16 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           where: { id },
           select: {
             invoiceNumber: true,
+            orderNumber: true,
+            fulfilmentStatus: true,
+            deliveredOn: true,
             status: true,
             revision: true,
             shopId: true,
             deliveryDate: true,
             shopNameSnapshot: true,
-            shopOwnerNameSnapshot: true,
-            shopPhoneSnapshot: true,
-            shopAddressSnapshot: true,
             totalAmount: true,
             cogsAmount: true,
-            shopPotentialProfit: true,
             paidAmount: true,
             adjustedAmount: true,
             paymentStatus: true,
@@ -405,7 +393,6 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
                 distributorUnitPrice: true,
                 shopRetailUnitPrice: true,
                 unitCostSnapshot: true,
-                lineTotal: true,
                 batch: { select: { batchNumber: true } },
               },
             },
@@ -417,11 +404,20 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             },
           },
         });
-        if (current.status !== "POSTED") throw new DeliveryRuleError("This invoice has been voided, so it can't be edited.");
-        if (current.revision !== expectedRevision || !shopIds.includes(current.shopId)) {
-          throw new DeliveryRuleError("This invoice was changed after you opened it. Reload the page to edit the latest version.");
+        const pending = current.fulfilmentStatus === "PENDING_DELIVERY";
+        if (intent === "complete" && current.status === "POSTED" && !pending) throw new AlreadyDelivered();
+        if (current.status !== "POSTED") {
+          throw new DeliveryRuleError(current.orderNumber ? "This order was cancelled, so it can't be changed or delivered." : "This invoice has been voided, so it can't be edited.");
         }
-        const lastLine = await tx.deliveryLine.aggregate({ where: { deliveryId: id }, _max: { lineNo: true } });
+        if (current.revision !== expectedRevision || !shopIds.includes(current.shopId) || (stage === "pending") !== pending) {
+          throw new DeliveryRuleError(
+            stage === "pending" && !pending
+              ? "This order was delivered after you opened it. Reload the page to see the invoice."
+              : "This invoice was changed after you opened it. Reload the page to edit the latest version.",
+          );
+        }
+        const number = current.invoiceNumber;
+        const label = current.orderNumber ?? number;
 
         // What the invoice holds now is available to the edit, batch by batch.
         const held = heldByBatch(current.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })));
@@ -429,44 +425,35 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
         if (batchIds.length > 0) {
           await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
         }
-        const rows = await tx.stockBatch.findMany({
-          where: { id: { in: batchIds } },
-          select: {
-            id: true,
-            batchNumber: true,
-            productId: true,
-            status: true,
-            remainingQuantity: true,
-            unitCost: true,
-            recommendedUnitPrice: true,
-            recommendedRetailPrice: true,
-            firstReceivedAt: true,
-            product: { select: { nameEn: true, nameSi: true, sku: true, isActive: true, unit: { select: { name: true, allowsDecimal: true } } } },
-          },
-        });
-        const batches = new Map<string, DeliveryBatchInfo>(
-          rows.map((b) => [
-            b.id,
-            {
-              id: b.id,
-              number: b.batchNumber,
-              productId: b.productId,
-              status: b.status,
-              available: availableForEdit(b.remainingQuantity.toString(), held.get(b.id)),
-              unitCost: b.unitCost.toFixed(4),
-              recommendedPrice: b.recommendedUnitPrice.toFixed(2),
-              receivedDay: b.firstReceivedAt ? calendarDateIn(timezone, b.firstReceivedAt) : null,
-              product: { nameEn: b.product.nameEn, isActive: b.product.isActive, allowsDecimal: b.product.unit.allowsDecimal },
-            },
-          ]),
-        );
+        const rows = await loadBatches(tx, batchIds);
+        const batches = batchInfo(rows, timezone, held);
         const shop = isUuid(shopIdInput)
           ? await tx.shop.findUnique({ where: { id: shopIdInput }, select: { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } })
           : null;
         const shopChanged = shopIdInput !== current.shopId;
 
-        const parsed = validateDelivery(formData, { today, shop, batches, edit: { held: new Set(held.keys()), shopUnchanged: !shopChanged } });
+        const parsed = validateDelivery(formData, {
+          today,
+          shop,
+          batches,
+          edit: {
+            held: new Set(held.keys()),
+            shopUnchanged: !shopChanged,
+            pending,
+            deliveredOn: current.orderNumber && !pending ? (current.deliveredOn ? fromDbDate(current.deliveredOn) : null) : undefined,
+          },
+        });
+        // Completing also checks the delivery and payment fields, so every problem shows at once.
+        const completion =
+          intent === "complete" && parsed.ok
+            ? validateCompletion(formData, {
+                orderDay: parsed.value.deliveryDate,
+                previousOutstanding: balanceOf(await shopItems(tx, shopIdInput)).toFixed(2),
+                total: parsed.value.total,
+              })
+            : null;
         if (!parsed.ok) throw new FieldErrors(parsed.errors);
+        if (completion && !completion.ok) throw new FieldErrors(completion.errors);
         const edit = parsed.value;
         if (!shop) throw new DeliveryRuleError("Choose a valid shop.");
 
@@ -480,9 +467,6 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           adjusted: current.adjustedAmount.toFixed(2),
         });
         if (block) throw new DeliveryRuleError(block);
-        // Below what was paid (T129): that much paid money comes off the invoice (receipts replaced below).
-        const excess = D(paymentExcess({ newTotal: edit.total, paid: current.paidAmount.toFixed(2), adjusted: current.adjustedAmount.toFixed(2) }));
-        const paidAfter = current.paidAmount.minus(excess);
         const before = {
           shopId: current.shopId,
           deliveryDate: fromDbDate(current.deliveryDate),
@@ -495,177 +479,198 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             retailPrice: l.shopRetailUnitPrice.toFixed(2),
           })),
         };
-        if (sameInvoiceContent(before, { shopId: shop.id, deliveryDate: edit.deliveryDate, invoiceNote: edit.invoiceNote, internalNotes: edit.internalNotes, lines: edit.lines })) {
-          throw new DeliveryRuleError("Nothing changed: the invoice is the same as before.");
-        }
+        const changed = !sameInvoiceContent(before, { shopId: shop.id, deliveryDate: edit.deliveryDate, invoiceNote: edit.invoiceNote, internalNotes: edit.internalNotes, lines: edit.lines });
+        if (!changed && intent === "save") throw new DeliveryRuleError(pending ? "Nothing changed: the order is the same as before." : "Nothing changed: the invoice is the same as before.");
 
-        const number = current.invoiceNumber;
-        const revision = current.revision + 1;
-        const now = new Date();
-        const note = `${number} edited (revision ${revision}): ${edit.reason}`;
+        let replaced: Awaited<ReturnType<typeof replaceInvoicePayments>> = [];
+        let total = current.totalAmount;
+        if (changed) {
+          const reason = edit.reason || "Changed before delivery";
+          // Below what was paid (T129): that much paid money comes off the invoice (receipts replaced below).
+          const excess = D(paymentExcess({ newTotal: edit.total, paid: current.paidAmount.toFixed(2), adjusted: current.adjustedAmount.toFixed(2) }));
+          const paidAfter = current.paidAmount.minus(excess);
+          const revision = current.revision + 1;
+          const now = new Date();
+          const note = `${label} changed (revision ${revision}): ${reason}`;
 
-        // 1. The current lines give their stock back to their own batches and become history.
-        for (const line of current.lines) {
-          await moveStock(tx, {
-            batchId: line.batchId,
-            change: line.quantity,
-            type: "DELIVERY_REVERSAL",
-            source: { deliveryLineId: line.id },
-            day: before.deliveryDate,
-            reason: note,
-            userId: user.id,
-          });
-        }
-        await tx.deliveryLine.updateMany({ where: { deliveryId: id, replacedAt: null }, data: { replacedAt: now } });
-
-        // 2. The new lines take their stock, exactly as on a new delivery.
-        let lineNo = lastLine._max.lineNo ?? 0;
-        for (const line of edit.lines) {
-          const batch = rows.find((b) => b.id === line.batchId)!;
-          const savedLine = await tx.deliveryLine.create({
-            data: {
-              deliveryId: id,
-              lineNo: ++lineNo,
-              revision,
-              productId: line.productId,
+          // 1. The current lines give their stock back to their own batches and become history.
+          for (const line of current.lines) {
+            await moveStock(tx, {
               batchId: line.batchId,
-              quantity: line.quantity,
-              productNameEnSnapshot: batch.product.nameEn,
-              productNameSiSnapshot: batch.product.nameSi,
-              invoiceDisplayNameSnapshot: invoiceDisplayName(batch.product.nameSi, batch.product.nameEn),
-              skuSnapshot: batch.product.sku,
-              unitNameSnapshot: batch.product.unit.name,
-              unitCostSnapshot: line.unitCost,
-              recommendedUnitPriceSnapshot: line.recommendedPrice,
-              distributorUnitPrice: line.distributorPrice,
-              shopRetailUnitPrice: line.retailPrice,
-              lineTotal: line.lineTotal,
-              lineCost: line.lineCost,
-              shopPotentialProfit: line.shopProfit,
-            },
-            select: { id: true },
-          });
-          if (line.saveAsBatchPrices) {
-            const was = batch.recommendedRetailPrice?.toFixed(2) ?? null;
-            if (was !== line.retailPrice) {
-              await tx.stockBatch.update({ where: { id: batch.id }, data: { recommendedRetailPrice: line.retailPrice } });
-              await writeAuditLog(
-                {
-                  actorId: user.id,
-                  action: "batch.prices.update",
-                  entityType: "stock_batch",
-                  entityId: batch.id,
-                  before: { retailPrice: was },
-                  after: { retailPrice: line.retailPrice, via: number },
-                  ...meta,
-                },
-                tx,
-              );
-            }
+              change: line.quantity,
+              type: "DELIVERY_REVERSAL",
+              source: { deliveryLineId: line.id },
+              day: before.deliveryDate,
+              reason: note,
+              userId: user.id,
+            });
           }
-          await moveStock(tx, {
-            batchId: line.batchId,
-            change: D(line.quantity).negated(),
-            type: "DELIVERY_OUT",
-            source: { deliveryLineId: savedLine.id },
-            day: edit.deliveryDate,
-            reason: `${number} (revision ${revision}) to ${shop.name}`,
-            userId: user.id,
-          });
-        }
+          await tx.deliveryLine.updateMany({ where: { deliveryId: id, replacedAt: null }, data: { replacedAt: now } });
 
-        // 3. Paid above the new total: the latest receipts give up the excess (voided and
-        //    replaced by smaller ones, cashbook reversed); otherwise payments stay untouched.
-        const replaced = excess.greaterThan(0)
-          ? await replaceInvoicePayments(tx, { deliveryId: id, invoiceNumber: number, excess: excess.toFixed(2), reason: edit.reason ?? "invoice edited", day: today, userId: user.id })
-          : [];
-        for (const r of replaced) {
+          // 2. The new lines take their stock, exactly as on a new order.
+          const lastLine = await tx.deliveryLine.aggregate({ where: { deliveryId: id }, _max: { lineNo: true } });
+          await saveLines(
+            tx,
+            { deliveryId: id, firstLineNo: lastLine._max.lineNo ?? 0, revision, lines: edit.lines, rows, day: edit.deliveryDate, number: label, reason: `${label} (revision ${revision}) for ${shop.name}`, userId: user.id },
+            meta,
+          );
+
+          // 3. Paid above the new total: the latest receipts give up the excess (voided and
+          //    replaced by smaller ones, cashbook reversed); otherwise payments stay untouched.
+          replaced = excess.greaterThan(0) ? await replaceInvoicePayments(tx, { deliveryId: id, invoiceNumber: number, excess: excess.toFixed(2), reason, day: today, userId: user.id }) : [];
+          for (const r of replaced) {
+            await writeAuditLog(
+              { actorId: user.id, action: "payment.replace", entityType: "customer_payment", entityId: r.voidedId, reason, before: { receipt: r.voided }, after: { replacement: r.replacement, keptAmount: r.kept, offInvoice: r.take, invoice: number, revision }, ...meta },
+              tx,
+            );
+          }
+
+          // 4. The invoice: new figures; paid follows the new total only when it was above it.
+          const address = [shop.address, shop.city].map((part) => part?.trim()).filter(Boolean).join(", ") || null;
+          await tx.delivery.update({
+            where: { id },
+            data: {
+              revision,
+              editedAt: now,
+              editedById: user.id,
+              shopId: shop.id,
+              deliveryDate: toDbDate(edit.deliveryDate),
+              // The printed shop details: refreshed when the shop changes, otherwise kept as issued.
+              ...(shopChanged ? { shopNameSnapshot: shop.name, shopOwnerNameSnapshot: shop.ownerName, shopPhoneSnapshot: shop.phone, shopAddressSnapshot: address } : {}),
+              totalAmount: edit.total,
+              cogsAmount: edit.cogs,
+              shopPotentialProfit: edit.shopProfit,
+              paidAmount: paidAfter,
+              paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
+              invoiceNote: edit.invoiceNote,
+              internalNotes: edit.internalNotes,
+            },
+          });
+          total = D(edit.total);
+
+          // 5. Audit: who, when, why, and the invoice before and after.
           await writeAuditLog(
-            { actorId: user.id, action: "payment.replace", entityType: "customer_payment", entityId: r.voidedId, reason: edit.reason ?? undefined, before: { receipt: r.voided }, after: { replacement: r.replacement, keptAmount: r.kept, offInvoice: r.take, invoice: number, revision }, ...meta },
+            {
+              actorId: user.id,
+              action: "delivery.edit",
+              entityType: "delivery",
+              entityId: id,
+              reason,
+              before: {
+                revision: current.revision,
+                shop: current.shopNameSnapshot,
+                date: before.deliveryDate,
+                total: current.totalAmount.toFixed(2),
+                cogs: current.cogsAmount.toFixed(2),
+                paid: current.paidAmount.toFixed(2),
+                paymentStatus: current.paymentStatus,
+                invoiceNote: current.invoiceNote,
+                lines: current.lines.map((l) => ({
+                  batch: l.batch.batchNumber,
+                  quantity: l.quantity.toString(),
+                  distributorPrice: l.distributorUnitPrice.toFixed(2),
+                  retailPrice: l.shopRetailUnitPrice.toFixed(2),
+                  unitCost: l.unitCostSnapshot.toFixed(4),
+                })),
+              },
+              after: {
+                revision,
+                shop: shopChanged ? shop.name : current.shopNameSnapshot,
+                date: edit.deliveryDate,
+                total: edit.total,
+                cogs: edit.cogs,
+                invoiceNote: edit.invoiceNote,
+                paid: paidAfter.toFixed(2),
+                paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
+                adjusted: current.adjustedAmount.toFixed(2),
+                ...(pending ? { pendingDelivery: true } : {}),
+                ...(replaced.length > 0 ? { receiptsReplaced: replaced.map(({ voided, replacement, take, kept }) => ({ voided, replacement, take, kept })) } : {}),
+                lines: edit.lines.map((l) => ({ batch: batches.get(l.batchId)?.number, quantity: l.quantity, distributorPrice: l.distributorPrice, retailPrice: l.retailPrice, unitCost: l.unitCost })),
+              },
+              ...meta,
+            },
             tx,
           );
         }
 
-        // 4. The invoice: new figures; paid follows the new total only when it was above it.
-        const address = [shop.address, shop.city].map((part) => part?.trim()).filter(Boolean).join(", ") || null;
-        await tx.delivery.update({
-          where: { id },
-          data: {
-            revision,
-            editedAt: now,
-            editedById: user.id,
-            shopId: shop.id,
-            deliveryDate: toDbDate(edit.deliveryDate),
-            // The printed shop details: refreshed when the shop changes, otherwise kept as issued.
-            ...(shopChanged ? { shopNameSnapshot: shop.name, shopOwnerNameSnapshot: shop.ownerName, shopPhoneSnapshot: shop.phone, shopAddressSnapshot: address } : {}),
-            totalAmount: edit.total,
-            cogsAmount: edit.cogs,
-            shopPotentialProfit: edit.shopProfit,
-            paidAmount: paidAfter,
-            paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
-            invoiceNote: edit.invoiceNote,
-            internalNotes: edit.internalNotes,
-          },
-        });
-
-        // 5. Audit: who, when, why, and the invoice before and after.
-        await writeAuditLog(
-          {
-            actorId: user.id,
-            action: "delivery.edit",
-            entityType: "delivery",
-            entityId: id,
-            reason: edit.reason ?? undefined,
-            before: {
-              revision: current.revision,
-              shop: current.shopNameSnapshot,
-              date: before.deliveryDate,
-              total: current.totalAmount.toFixed(2),
-              cogs: current.cogsAmount.toFixed(2),
-              paid: current.paidAmount.toFixed(2),
-              paymentStatus: current.paymentStatus,
-              invoiceNote: current.invoiceNote,
-              lines: current.lines.map((l) => ({
-                batch: l.batch.batchNumber,
-                quantity: l.quantity.toString(),
-                distributorPrice: l.distributorUnitPrice.toFixed(2),
-                retailPrice: l.shopRetailUnitPrice.toFixed(2),
-                unitCost: l.unitCostSnapshot.toFixed(4),
-              })),
+        // 6. Complete delivery (T134): the order joins the shop's balance, with the money received now.
+        if (completion?.ok) {
+          const block = completeBlock({ status: current.status, fulfilment: current.fulfilmentStatus, orderNumber: current.orderNumber });
+          if (block) throw new DeliveryRuleError(block);
+          const pay = completion.value;
+          // What the shop owed just before this order joins its balance (under its lock; this order is
+          // still pending here, so it is not part of it).
+          const items = await shopItems(tx, shop.id);
+          const previous = balanceOf(items);
+          const split = splitDeliveryPayment(pay.amount, total.toFixed(2));
+          const older = D(split.toOlder).greaterThan(0) ? allocateOldestFirst(items, split.toOlder) : [];
+          if (older === null) throw new DeliveryRuleError("The amount received is more than the shop owes with this order.");
+          await tx.delivery.update({
+            where: { id },
+            data: {
+              fulfilmentStatus: "DELIVERED",
+              deliveredOn: toDbDate(pay.deliveredOn),
+              deliveredAt: new Date(),
+              deliveredById: user.id,
+              previousBalance: previous.toFixed(2),
+              receivedAtDelivery: pay.amount,
             },
-            after: {
-              revision,
-              shop: shopChanged ? shop.name : current.shopNameSnapshot,
-              date: edit.deliveryDate,
-              total: edit.total,
-              cogs: edit.cogs,
-              invoiceNote: edit.invoiceNote,
-              paid: paidAfter.toFixed(2),
-              paymentStatus: paymentStatusFor(D(edit.total), paidAfter, current.adjustedAmount),
-              adjusted: current.adjustedAmount.toFixed(2),
-              ...(replaced.length > 0 ? { receiptsReplaced: replaced.map(({ voided, replacement, take, kept }) => ({ voided, replacement, take, kept })) } : {}),
-              lines: edit.lines.map((l) => ({ batch: batches.get(l.batchId)?.number, quantity: l.quantity, distributorPrice: l.distributorPrice, retailPrice: l.retailPrice, unitCost: l.unitCost })),
+          });
+          let receipt: string | null = null;
+          if (D(pay.amount).greaterThan(0) && pay.method) {
+            receipt = (
+              await recordPaymentAtDelivery(tx, {
+                deliveryId: id,
+                invoiceNumber: number,
+                shopId: shop.id,
+                amount: pay.amount,
+                onInvoice: split.onInvoice,
+                older: older.map((o) => ({ kind: o.kind, id: o.id, amount: o.amount })),
+                method: pay.method,
+                reference: pay.reference,
+                day: pay.deliveredOn,
+                userId: user.id,
+              })
+            ).receiptNumber;
+            if (D(split.onInvoice).greaterThan(0)) await changeItem(tx, "invoice", id, { paid: D(split.onInvoice) });
+          }
+          await writeAuditLog(
+            {
+              actorId: user.id,
+              action: "order.deliver",
+              entityType: "delivery",
+              entityId: id,
+              after: {
+                orderNumber: current.orderNumber,
+                invoiceNumber: number,
+                deliveredOn: pay.deliveredOn,
+                total: total.toFixed(2),
+                previousBalance: previous.toFixed(2),
+                received: pay.amount,
+                paidOnInvoice: split.onInvoice,
+                paidOlder: older.map((o) => ({ number: o.number, amount: o.amount })),
+                method: pay.method,
+                receipt,
+              },
+              ...meta,
             },
-            ...meta,
-          },
-          tx,
-        );
+            tx,
+          );
+        }
         return {
           shopIds,
           productIds: [...new Set([...current.lines.map((l) => l.productId), ...edit.lines.map((l) => l.productId)])],
           receiptsReplaced: replaced.length > 0,
+          changed,
+          completed: Boolean(completion?.ok),
         };
       },
       { timeout: 30_000 },
     );
   } catch (error) {
+    if (error instanceof AlreadyDelivered) redirect(`/deliveries/${id}?notice=order-already-delivered`);
     if (error instanceof FieldErrors) return { fieldErrors: error.errors };
-    if (error instanceof InsufficientStockError) {
-      const batch = await prisma.stockBatch.findUnique({ where: { batchNumber: error.batchNumber }, select: { id: true } });
-      const index = submitted.findIndex((l) => l.batchId === batch?.id);
-      const message = `Only ${error.available.toString()} left in batch ${error.batchNumber}: stock was just taken by another delivery or adjustment. Nothing was changed.`;
-      return index >= 0 ? { fieldErrors: { [`lines.${index}.quantity`]: [message] } } : { error: message };
-    }
+    if (error instanceof InsufficientStockError) return stockErrorState(error, submitted, " Nothing was changed.");
     if (error instanceof InventoryRuleError || error instanceof DeliveryRuleError) return { error: error.message };
     console.error("[deliveries] edit failed", error);
     return { error: GENERIC_ERROR };
@@ -673,28 +678,31 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
 
   revalidateDeliveries({ deliveryId: id, productIds: saved.productIds });
   for (const shopId of saved.shopIds) revalidatePath(`/shops/${shopId}`);
-  if (saved.receiptsReplaced) revalidatePath("/(app)/payments", "layout");
-  redirect(`/deliveries/${id}?notice=${saved.receiptsReplaced ? "delivery-updated-paid-reduced" : "delivery-updated"}`);
+  if (saved.receiptsReplaced || saved.completed) revalidatePath("/(app)/payments", "layout");
+  const notice = saved.completed ? "order-delivered" : stage === "pending" ? "order-updated" : saved.receiptsReplaced ? "delivery-updated-paid-reduced" : "delivery-updated";
+  redirect(`/deliveries/${id}?notice=${notice}`);
 }
 
 // ------------------------------------------------------------------ void ---
 
 /**
- * Voids (cancels) a delivery (FR-AUD-02, SRS 5.5): every allocation goes back
- * to the SAME batch it came from (DELIVERY_REVERSAL movements), payments taken
- * at delivery are voided with a cashbook reversal, and the invoice stays on
- * record marked VOID. Nothing is deleted; a second void is refused.
+ * Voids an invoice, or cancels an order before or after delivery
+ * (FR-AUD-02, SRS 5.5): every allocation goes back to the SAME batch it came
+ * from (DELIVERY_REVERSAL movements), so the sale's revenue, cost and profit
+ * leave the reports; payments taken at delivery are voided with a cashbook
+ * reversal, and the invoice stays on record marked VOID (cancelled). Nothing
+ * is deleted; a second void is refused.
  */
 export async function voidDelivery(id: string, reasonInput: string): Promise<ActionResult> {
   const { user } = await verifySession();
-  if (!isUuid(id)) return { ok: false, error: "Delivery not found." };
+  if (!isUuid(id)) return { ok: false, error: "Invoice not found." };
   const reason = String(reasonInput ?? "").normalize("NFC").trim();
-  if (reason.length < 3) return { ok: false, error: "Enter a reason for voiding (at least 3 characters)." };
+  if (reason.length < 3) return { ok: false, error: "Enter a reason (at least 3 characters)." };
   if (reason.length > 500) return { ok: false, error: "Keep the reason under 500 characters." };
 
   let shopId: string;
   let productIds: string[];
-  let number: string;
+  let message: string;
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -703,17 +711,18 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
       async (tx) => {
         // Same lock order as payments and balance adjustments: shop, then the invoice.
         const head = await tx.delivery.findUnique({ where: { id }, select: { shopId: true } });
-        if (!head) throw new DeliveryRuleError("This delivery no longer exists.");
+        if (!head) throw new DeliveryRuleError("This invoice no longer exists.");
         await lockShop(tx, head.shopId);
         const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM ${sqlTable("deliveries")} WHERE id = ${id}::uuid FOR UPDATE`;
-        if (locked.length === 0) throw new DeliveryRuleError("This delivery no longer exists.");
+        if (locked.length === 0) throw new DeliveryRuleError("This invoice no longer exists.");
         const delivery = await tx.delivery.findUniqueOrThrow({
           where: { id },
           select: {
             invoiceNumber: true,
+            orderNumber: true,
+            fulfilmentStatus: true,
             status: true,
             shopId: true,
-            orderId: true,
             // Only the current lines hold stock; replaced ones (earlier revisions) already gave it back.
             lines: { where: { replacedAt: null }, orderBy: { lineNo: "asc" }, select: { id: true, batchId: true, productId: true, quantity: true } },
             allocations: {
@@ -740,7 +749,9 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
           sharedPayments: posted.filter((p) => p._count.allocations > 1).map((p) => p.receiptNumber),
           adjustments: delivery._count.adjustmentAllocations,
         });
-        if (block) throw new DeliveryRuleError(block);
+        if (block) throw new DeliveryRuleError(delivery.orderNumber && delivery.status === "VOIDED" ? "This order has already been cancelled." : block);
+        const label = delivery.orderNumber ?? delivery.invoiceNumber;
+        const pending = delivery.fulfilmentStatus === "PENDING_DELIVERY";
 
         // Back to exactly the batches the stock came from.
         const batchIds = [...new Set(delivery.lines.map((l) => l.batchId))].sort();
@@ -752,7 +763,7 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
             type: "DELIVERY_REVERSAL",
             source: { deliveryLineId: line.id },
             day: today,
-            reason: `${delivery.invoiceNumber} voided: ${reason}`,
+            reason: `${label} ${delivery.orderNumber ? "cancelled" : "voided"}: ${reason}`,
             userId: user.id,
           });
         }
@@ -769,77 +780,37 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
           where: { id },
           data: { status: "VOIDED", voidedAt: new Date(), voidedById: user.id, voidReason: reason, paidAmount: 0, paymentStatus: "UNPAID" },
         });
-        // T132: its order is waiting again for what this delivery no longer delivers.
-        if (delivery.orderId) {
-          const order = await lockShopOrder(tx, delivery.orderId);
-          if (order && order.status !== "CANCELLED") {
-            const status = await refreshOrderStatus(tx, order.id, { after: "keep", userId: user.id, invoiceNumber: delivery.invoiceNumber, voided: true });
-            await writeAuditLog(
-              { actorId: user.id, action: "order.reopen", entityType: "shop_order", entityId: order.id, reason, before: { status: order.status }, after: { status, voidedInvoice: delivery.invoiceNumber }, ...meta },
-              tx,
-            );
-          }
-        }
         await writeAuditLog(
           {
             actorId: user.id,
-            action: "delivery.void",
+            action: pending ? "order.cancel" : "delivery.void",
             entityType: "delivery",
             entityId: id,
             reason,
-            after: { status: "VOIDED", stockReturned: delivery.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })), paymentsVoided: voidedReceipts },
+            after: { status: "VOIDED", orderNumber: delivery.orderNumber, pendingDelivery: pending, stockReturned: delivery.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })), paymentsVoided: voidedReceipts },
             ...meta,
           },
           tx,
         );
-        return { shopId: delivery.shopId, productIds: [...new Set(delivery.lines.map((l) => l.productId))], number: delivery.invoiceNumber, receipts: voidedReceipts };
+        return {
+          shopId: delivery.shopId,
+          productIds: [...new Set(delivery.lines.map((l) => l.productId))],
+          message: delivery.orderNumber
+            ? `${label} cancelled. Its stock went back to the original batches and the sale was reversed.`
+            : `${label} voided. Its stock went back to the original batches.`,
+        };
       },
       { timeout: 30_000 },
     );
     shopId = result.shopId;
     productIds = result.productIds;
-    number = result.number;
+    message = result.message;
   } catch (error) {
     if (error instanceof DeliveryRuleError || error instanceof InventoryRuleError) return { ok: false, error: error.message };
     console.error("[deliveries] void failed", error);
     return { ok: false, error: GENERIC_ERROR };
   }
   revalidateDeliveries({ deliveryId: id, shopId, productIds });
-  return { ok: true, message: `${number} voided. Its stock went back to the original batches.` };
-}
-
-// ------------------------------------------------------------ shop orders ---
-
-type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
-/** Locks a shop order row (after the shop's: the same lock order everywhere). */
-async function lockShopOrder(tx: Tx, id: string) {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM ${sqlTable("shop_orders")} WHERE id = ${id}::uuid FOR UPDATE`;
-  if (rows.length === 0) return null;
-  return tx.shopOrder.findUnique({ where: { id }, select: { id: true, orderNumber: true, shopId: true, status: true } });
-}
-
-/**
- * Sets an order's status from its valid deliveries (their current lines) and,
- * after a delivery, the owner's choice for what was delivered short: keep it
- * pending (Partially delivered) or close the order (Delivered). After a void,
- * nothing delivered means Pending again.
- */
-async function refreshOrderStatus(tx: Tx, orderId: string, input: { after: "keep" | "close"; userId: string; invoiceNumber: string; voided?: boolean }) {
-  const [lines, deliveredLines, posted] = await Promise.all([
-    tx.shopOrderLine.findMany({ where: { orderId }, select: { productId: true, quantity: true } }),
-    tx.deliveryLine.findMany({ where: { replacedAt: null, delivery: { orderId, status: "POSTED" } }, select: { productId: true, quantity: true } }),
-    tx.delivery.count({ where: { orderId, status: "POSTED" } }),
-  ]);
-  const progress = orderProgress(
-    lines.map((l) => ({ productId: l.productId, quantity: l.quantity.toString() })),
-    deliveredByProduct(deliveredLines.map((l) => ({ productId: l.productId, quantity: l.quantity.toString() }))),
-  );
-  const status = input.voided ? statusAfterVoid(posted, progress.complete) : statusAfterDelivery(progress.complete, input.after);
-  const closed =
-    status === "DELIVERED"
-      ? { closedAt: new Date(), closedById: input.userId, closeReason: progress.complete ? null : `The rest is not needed (closed at delivery ${input.invoiceNumber}).` }
-      : { closedAt: null, closedById: null, closeReason: null };
-  await tx.shopOrder.update({ where: { id: orderId }, data: { status, ...closed } });
-  return status;
+  revalidatePath("/(app)/payments", "layout");
+  return { ok: true, message };
 }

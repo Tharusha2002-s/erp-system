@@ -265,27 +265,36 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "O1",
     area: "orders",
-    rule: "A shop order's expected total equals the sum of its lines (T132)",
-    sql: `SELECT o.order_number, o.expected_total::text AS expected, COALESCE(SUM(l.line_total), 0)::text AS lines_total
-          FROM shop_orders o LEFT JOIN shop_order_lines l ON l.order_id = o.id
-          GROUP BY o.id HAVING o.expected_total <> COALESCE(SUM(l.line_total), 0)`,
+    rule: "An order waiting for delivery has no money on it: nothing paid or reduced, no payment or reduction applied (it joins the shop's balance when delivered, T134)",
+    sql: `SELECT d.order_number, d.paid_amount::text AS paid, d.adjusted_amount::text AS adjusted,
+                 (SELECT COUNT(*) FROM customer_payment_allocations a WHERE a.delivery_id = d.id)::int AS payments,
+                 (SELECT COUNT(*) FROM shop_adjustment_allocations x WHERE x.delivery_id = d.id)::int AS reductions
+          FROM deliveries d
+          WHERE d.fulfilment_status = 'PENDING_DELIVERY'
+            AND (d.paid_amount <> 0 OR d.adjusted_amount <> 0
+                 OR EXISTS (SELECT 1 FROM customer_payment_allocations a WHERE a.delivery_id = d.id)
+                 OR EXISTS (SELECT 1 FROM shop_adjustment_allocations x WHERE x.delivery_id = d.id))`,
   },
   {
     id: "O2",
     area: "orders",
-    rule: "A delivery that fulfils an order is for that order's shop",
-    sql: `SELECT d.invoice_number, o.order_number
-          FROM deliveries d JOIN shop_orders o ON o.id = d.order_id
-          WHERE d.shop_id <> o.shop_id`,
+    rule: "A delivered order records its delivery once (day on or after the order date, time, who, and the payment summary); an order waiting for delivery has none of it",
+    sql: `SELECT d.order_number, d.fulfilment_status::text AS fulfilment, d.delivery_date::text AS ordered, d.delivered_on::text AS delivered
+          FROM deliveries d
+          WHERE d.order_number IS NOT NULL
+            AND ((d.fulfilment_status = 'DELIVERED') IS DISTINCT FROM (d.delivered_on IS NOT NULL AND d.delivered_at IS NOT NULL AND d.delivered_by_id IS NOT NULL
+                                                                      AND d.previous_balance IS NOT NULL AND d.received_at_delivery IS NOT NULL)
+                 OR d.delivered_on < d.delivery_date)`,
   },
   {
     id: "O3",
     area: "orders",
-    rule: "An order's status matches its deliveries: pending or cancelled with none valid, partially delivered or delivered with at least one",
-    sql: `SELECT o.order_number, o.status::text AS status, COUNT(d.id) FILTER (WHERE d.status = 'POSTED')::int AS valid_deliveries
-          FROM shop_orders o LEFT JOIN deliveries d ON d.order_id = o.id
-          GROUP BY o.id
-          HAVING (o.status IN ('PENDING', 'CANCELLED')) <> (COUNT(d.id) FILTER (WHERE d.status = 'POSTED') = 0)`,
+    rule: "The money received at a delivery (its payment summary) equals the receipt recorded with it (a receipt replaced later still counts as received then)",
+    sql: `SELECT d.invoice_number, d.received_at_delivery::text AS received, x.receipts::text AS receipts
+          FROM deliveries d
+          CROSS JOIN LATERAL (SELECT COALESCE(SUM(p.amount), 0) AS receipts FROM customer_payments p
+                              WHERE p.notes = 'Received on delivery ' || d.invoice_number AND p.replaces_payment_id IS NULL) x
+          WHERE d.received_at_delivery IS NOT NULL AND d.received_at_delivery <> x.receipts`,
   },
 ];
 

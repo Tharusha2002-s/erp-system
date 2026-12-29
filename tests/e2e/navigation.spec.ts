@@ -132,15 +132,15 @@ test.describe("phone drawer", () => {
     await expect(drawer).toBeVisible();
     await drawer.getByRole("button", { name: "Sales", exact: true }).click();
     await shot(page, "phone-drawer");
-    await drawer.getByRole("link", { name: "New delivery", exact: true }).click();
-    await expect(page).toHaveURL(/\/deliveries\/new$/);
+    await drawer.getByRole("link", { name: "Collect order", exact: true }).click();
+    await expect(page).toHaveURL(/\/orders\/new$/);
     await expect(drawer).toBeHidden();
-    await expect(pageHeading(page, "Deliveries")).toBeVisible();
+    await expect(pageHeading(page, "Orders")).toBeVisible();
 
     // Reopened: the current page's group is open and its link marked.
     await page.getByRole("button", { name: "Open navigation menu" }).click();
     await expect(drawer.getByRole("button", { name: "Sales", exact: true })).toHaveAttribute("aria-expanded", "true");
-    await expect(drawer.getByRole("link", { name: "New delivery", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(drawer.getByRole("link", { name: "Collect order", exact: true })).toHaveAttribute("aria-current", "page");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
     // A tap on the dimmed page beside the drawer closes it.

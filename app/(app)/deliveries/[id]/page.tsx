@@ -2,10 +2,10 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Ban, PencilLine } from "lucide-react";
+import { Ban, Clock, PackageCheck, PencilLine } from "lucide-react";
 import { DeliveryActions } from "@/components/deliveries/delivery-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
-import { DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
+import { DeliveryStatusBadge, OrderStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getDelivery } from "@/lib/deliveries/queries";
@@ -13,6 +13,7 @@ import { marginPercent } from "@/lib/deliveries/rules";
 import { parseSignedFixed } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { MOVEMENT_LABEL, movementKindOf } from "@/lib/inventory/rules";
+import { ORDER_PAYMENT_LABEL } from "@/lib/orders/rules";
 
 export const metadata: Metadata = { title: "Delivery" };
 
@@ -40,19 +41,28 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
   const money = (value: string) => formatMoney(value, d.currency);
   const voided = d.status === "VOIDED";
   const paidNow = d.payments.some((p) => p.status === "POSTED");
+  const pending = d.pending;
 
   return (
     <>
       <DetailHeader
-        back={{ href: "/deliveries", label: "Deliveries" }}
-        title={d.number}
-        badge={<DeliveryStatusBadge status={d.status} />}
+        back={pending ? { href: "/orders", label: "Pending orders" } : { href: "/deliveries", label: "Delivery history" }}
+        title={d.orderNumber ?? d.number}
+        badge={d.state ? <OrderStatusBadge status={d.state} /> : <DeliveryStatusBadge status={d.status} />}
         subtitle={
           <p className="text-sm text-muted-foreground">
             <Link href={`/shops/${d.shop.id}`} className="font-medium text-foreground hover:underline">
               {d.shop.name}
             </Link>{" "}
-            · delivered {formatCalendarDate(d.date)} · recorded {formatDateTime(d.createdAt, d.timezone)} by {d.createdBy}
+            {d.orderNumber ? (
+              <>
+                · ordered {formatCalendarDate(d.date)} · invoice <span data-testid="delivery-invoice-number">{d.number}</span>
+                {d.delivered && <> · delivered {formatCalendarDate(d.delivered.on)}</>}
+              </>
+            ) : (
+              <>· delivered {formatCalendarDate(d.date)}</>
+            )}{" "}
+            · recorded {formatDateTime(d.createdAt, d.timezone)} by {d.createdBy}
             {d.edited && (
               <span data-testid="delivery-edited">
                 {" "}
@@ -61,18 +71,54 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             )}
           </p>
         }
-        actions={<DeliveryActions id={d.id} number={d.number} voided={voided} canEdit={d.canEdit} canVoid={d.canVoid} voidBlockedReason={d.voidBlock} paidNow={paidNow} />}
+        actions={
+          <DeliveryActions
+            id={d.id}
+            number={d.number}
+            orderNumber={d.orderNumber}
+            pending={pending}
+            voided={voided}
+            canEdit={d.canEdit}
+            canVoid={d.canVoid}
+            voidBlockedReason={d.voidBlock}
+            paidNow={paidNow}
+          />
+        }
       />
+
+      {pending && (
+        <div className="flex items-start gap-3 rounded-xl border border-status-warning/40 bg-status-warning/5 px-4 py-3 text-sm" data-testid="order-pending">
+          <Clock className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
+          <div className="flex flex-col gap-0.5">
+            <p className="font-medium">Pending delivery</p>
+            <p className="text-muted-foreground">
+              This order is already a sale: its stock left the batches below and its revenue and profit count on {formatCalendarDate(d.date)}. It is not part of what{" "}
+              {d.shop.name} owes until it is delivered: then the money received is recorded and the order joins the shop&apos;s balance.
+            </p>
+            <p className="text-muted-foreground">
+              {d.shop.name} owes now (before this order): <span className="font-medium text-foreground tabular-nums" data-testid="order-shop-outstanding">{money(d.shopOutstanding ?? "0")}</span>
+            </p>
+          </div>
+        </div>
+      )}
+      {d.delivered && (
+        <div className="flex items-start gap-3 rounded-xl border bg-muted/30 px-4 py-3 text-sm" data-testid="order-delivered">
+          <PackageCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p>
+            Delivered {formatCalendarDate(d.delivered.on)} · recorded {formatDateTime(d.delivered.at, d.timezone)} by {d.delivered.by}
+          </p>
+        </div>
+      )}
 
       {d.voided && (
         <div className="flex items-start gap-3 rounded-xl border bg-muted/40 px-4 py-3 text-sm" data-testid="delivery-voided">
           <Ban className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <div>
             <p className="font-medium">
-              Voided {formatDateTime(d.voided.at, d.timezone)} by {d.voided.by}
+              {d.orderNumber ? "Cancelled" : "Voided"} {formatDateTime(d.voided.at, d.timezone)} by {d.voided.by}
             </p>
             <p className="text-muted-foreground">Reason: {d.voided.reason}</p>
-            <p className="text-muted-foreground">Every quantity was returned to its original batch; the invoice is kept on record.</p>
+            <p className="text-muted-foreground">Every quantity was returned to its original batch and the sale was reversed; it is kept on record.</p>
           </div>
         </div>
       )}
@@ -89,18 +135,7 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <DetailList
               items={[
                 { label: "Shop", value: d.shop.name },
-                ...(d.order
-                  ? [
-                      {
-                        label: "For order",
-                        value: (
-                          <Link href={`/orders/${d.order.id}`} className="font-medium hover:underline" data-testid="delivery-order">
-                            {d.order.number}
-                          </Link>
-                        ),
-                      },
-                    ]
-                  : []),
+                ...(d.orderNumber ? [{ label: "Order ID", value: <span data-testid="delivery-order">{d.orderNumber}</span> }, { label: "Invoice no.", value: d.number }] : []),
                 { label: "Owner / contact", value: d.shop.ownerName },
                 { label: "Phone", value: d.shop.phone },
                 { label: "Address", value: d.shop.address, wide: true },
@@ -119,26 +154,41 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
           </CardHeader>
           <CardContent>
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm" data-testid="delivery-invoice-totals">
-              <dt className="text-muted-foreground">Invoice total</dt>
+              <dt className="text-muted-foreground">Products · quantity</dt>
+              <dd className="text-right tabular-nums" data-testid="detail-products">
+                {d.totals.products} · {formatQuantity(d.totals.quantity)}
+              </dd>
+              <dt className="text-muted-foreground">{pending ? "Order total" : "Invoice total"}</dt>
               <dd className="text-right text-base font-semibold tabular-nums" data-testid="detail-total">
                 {money(d.totals.total)}
               </dd>
-              <dt className="text-muted-foreground">Paid</dt>
-              <dd className="text-right tabular-nums" data-testid="detail-paid">
-                {money(d.totals.paid)}
-              </dd>
-              {Number(d.totals.adjusted) > 0 && (
+              {pending ? (
                 <>
-                  <dt className="text-muted-foreground">Adjustments</dt>
-                  <dd className="text-right tabular-nums">{money(d.totals.adjusted)}</dd>
+                  <dt className="text-muted-foreground">Payment</dt>
+                  <dd className="text-right text-muted-foreground" data-testid="detail-payment-pending">
+                    {ORDER_PAYMENT_LABEL}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-muted-foreground">Paid</dt>
+                  <dd className="text-right tabular-nums" data-testid="detail-paid">
+                    {money(d.totals.paid)}
+                  </dd>
+                  {Number(d.totals.adjusted) > 0 && (
+                    <>
+                      <dt className="text-muted-foreground">Adjustments</dt>
+                      <dd className="text-right tabular-nums">{money(d.totals.adjusted)}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">Outstanding</dt>
+                  <dd className="text-right font-medium tabular-nums" data-testid="detail-outstanding">
+                    {money(d.totals.outstanding)}
+                  </dd>
+                  <dt className="text-muted-foreground">Payment</dt>
+                  <dd className="flex justify-end">{voided ? <span className="text-muted-foreground">—</span> : <PaymentStatusBadge status={d.paymentStatus} />}</dd>
                 </>
               )}
-              <dt className="text-muted-foreground">Outstanding</dt>
-              <dd className="text-right font-medium tabular-nums" data-testid="detail-outstanding">
-                {money(d.totals.outstanding)}
-              </dd>
-              <dt className="text-muted-foreground">Payment</dt>
-              <dd className="flex justify-end">{voided ? <span className="text-muted-foreground">—</span> : <PaymentStatusBadge status={d.paymentStatus} />}</dd>
               <dt className="text-muted-foreground">Shop potential profit (estimate)</dt>
               <dd className="text-right tabular-nums" data-testid="detail-shop-profit">
                 {money(d.totals.shopProfit)}
@@ -275,7 +325,9 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <CardDescription>Money received against this invoice</CardDescription>
           </CardHeader>
           <CardContent>
-            {d.payments.length === 0 ? (
+            {pending ? (
+              <p className="text-sm text-muted-foreground">Money is received when the order is delivered (Complete delivery).</p>
+            ) : d.payments.length === 0 ? (
               <p className="text-sm text-muted-foreground">No payment yet. The full invoice total is outstanding.</p>
             ) : (
               <ul className="divide-y" data-testid="delivery-payments">

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ReceiptText } from "lucide-react";
 import { InvoiceDocument } from "@/components/deliveries/invoice-document";
 import { PrintButton } from "@/components/inventory/print-button";
@@ -28,6 +28,8 @@ async function Invoice({ params }: { params: PageProps<"/deliveries/[id]/invoice
   const { id } = await params;
   const invoice = await getCustomerInvoice(id);
   if (!invoice) notFound();
+  // T134: an order not yet delivered has its order confirmation, not a sales invoice.
+  if (invoice.pending) redirect(`/deliveries/${id}/confirmation`);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">

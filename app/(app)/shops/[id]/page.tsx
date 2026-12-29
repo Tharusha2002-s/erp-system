@@ -15,7 +15,7 @@ import { getShopDeliveryHistory } from "@/lib/deliveries/queries";
 import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 import { getShop } from "@/lib/master-data/shops";
 import { isUuid } from "@/lib/master-data/validation";
-import { listShopOpenOrders } from "@/lib/orders/queries";
+import { listShopPendingOrders } from "@/lib/orders/queries";
 
 export const metadata: Metadata = { title: "Shop" };
 
@@ -32,7 +32,7 @@ export default function ShopPage({ params }: PageProps<"/shops/[id]">) {
 async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params"] }) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [shop, history, { currency }, openOrders] = await Promise.all([getShop(id), getShopDeliveryHistory(id), getBusinessContext(), listShopOpenOrders(id)]);
+  const [shop, history, { currency }, openOrders] = await Promise.all([getShop(id), getShopDeliveryHistory(id), getBusinessContext(), listShopPendingOrders(id)]);
   if (!shop) notFound();
 
   return (
@@ -45,18 +45,10 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
         actions={
           <div className="flex flex-wrap gap-2 md:justify-end">
             {shop.isActive && (
-              <Button asChild variant="outline" className="h-9 px-3">
+              <Button asChild className="h-9 px-3">
                 <Link href={`/orders/new?shop=${shop.id}`}>
                   <ClipboardList aria-hidden />
                   Collect order
-                </Link>
-              </Button>
-            )}
-            {shop.isActive && (
-              <Button asChild className="h-9 px-3">
-                <Link href={`/deliveries/new?shop=${shop.id}`}>
-                  <Truck aria-hidden />
-                  New delivery
                 </Link>
               </Button>
             )}
@@ -134,7 +126,7 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
 
       <OpeningBalanceCard party="shop" id={shop.id} opening={shop.opening} currency={currency} />
 
-      {/* T132: orders waiting to be delivered, kept apart from what the shop owes. */}
+      {/* T134: orders waiting for delivery: already sales, not yet part of what the shop owes. */}
       <Card data-testid="shop-open-orders">
         <CardHeader>
           <CardTitle>
@@ -142,8 +134,8 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
           </CardTitle>
           <CardDescription>
             {openOrders.length === 0
-              ? "No orders waiting to be delivered."
-              : `${openOrders.length} waiting, expected ${formatMoney(openOrders.reduce((sum, o) => sum + Number(o.expectedTotal), 0).toFixed(2), currency)} · not owed until delivered`}
+              ? "No orders waiting for delivery."
+              : `${openOrders.length} waiting, ${formatMoney(openOrders.reduce((sum, o) => sum + Number(o.total), 0).toFixed(2), currency)} · not in the balance until delivered`}
           </CardDescription>
         </CardHeader>
         {openOrders.length > 0 && (
@@ -151,19 +143,20 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
             {openOrders.map((o) => (
               <div key={o.id} className="flex flex-col gap-1 rounded-lg border p-3 text-sm sm:flex-row sm:items-center sm:justify-between" data-testid="shop-open-order">
                 <span className="min-w-0">
-                  <Link href={`/orders/${o.id}`} className="font-medium hover:underline">
+                  <Link href={`/deliveries/${o.id}`} className="font-medium hover:underline">
                     {o.number}
                   </Link>
-                  <span className="text-muted-foreground"> · {formatCalendarDate(o.date)} · expected {formatMoney(o.expectedTotal, currency)}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{o.items.map((i) => `${i.name} ${formatQuantity(i.quantity)} ${i.unit}`).join(" · ")}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {formatCalendarDate(o.date)} · {o.products} product{o.products === 1 ? "" : "s"} · {formatMoney(o.total, currency)}
+                  </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3">
-                  <OrderStatusBadge status={o.status} />
-                  {shop.isActive && (
-                    <Link href={`/deliveries/new?order=${o.id}`} className="font-medium underline underline-offset-2">
-                      Deliver
-                    </Link>
-                  )}
+                  <OrderStatusBadge status="PENDING_DELIVERY" />
+                  <Link href={`/deliveries/${o.id}/edit#complete`} className="inline-flex items-center gap-1 font-medium underline underline-offset-2">
+                    <Truck className="size-3.5" aria-hidden />
+                    Complete delivery
+                  </Link>
                 </span>
               </div>
             ))}
@@ -192,6 +185,7 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Link href={`/deliveries/${invoice.id}`} className="text-sm font-medium hover:underline">
                       {invoice.number}
+                      {invoice.orderNumber && <span className="font-normal text-muted-foreground"> · {invoice.orderNumber}</span>}
                     </Link>
                     <span className="text-xs text-muted-foreground">{formatCalendarDate(invoice.date)}</span>
                     <span className="text-xs text-muted-foreground" data-testid="shop-invoice-products">
@@ -200,7 +194,13 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
                   </div>
                   <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
                     <span className="text-sm font-medium tabular-nums">{formatMoney(invoice.total, currency)}</span>
-                    {invoice.status === "VOIDED" ? <DeliveryStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={invoice.paymentStatus} />}
+                    {invoice.status === "VOIDED" ? (
+                      <DeliveryStatusBadge status="VOIDED" />
+                    ) : invoice.pending ? (
+                      <OrderStatusBadge status="PENDING_DELIVERY" />
+                    ) : (
+                      <PaymentStatusBadge status={invoice.paymentStatus} />
+                    )}
                     {invoice.status === "POSTED" && Number(invoice.outstanding) > 0 && (
                       <span className="text-xs text-muted-foreground tabular-nums">{formatMoney(invoice.outstanding, currency)} due</span>
                     )}

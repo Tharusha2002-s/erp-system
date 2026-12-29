@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowRight, BarChart3, ClipboardList, FileText, PackageCheck, ShoppingCart, Truck } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
-import { PaymentStatusBadge, RecordStatusBadge, StockLevelBadge } from "@/components/status-badge";
+import { OrderStatusBadge, PaymentStatusBadge, RecordStatusBadge, StockLevelBadge } from "@/components/status-badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   getDashboardSummary,
@@ -208,7 +208,7 @@ export async function LowStockCard() {
 export async function RecentSalesCard() {
   const [sales, { period }] = await Promise.all([getRecentSales(5), getDashboardSummary()]);
   return (
-    <SectionCard title="Recent Sales" description="Latest completed invoices" href="/invoices" testId="recent-sales">
+    <SectionCard title="Recent Sales" description="Latest sales: orders and delivered invoices" href="/invoices" testId="recent-sales">
       {sales.length === 0 ? (
         <EmptyState icon={FileText} title="No sales yet" description="Invoices appear here once deliveries to shops are recorded." compact />
       ) : (
@@ -219,7 +219,7 @@ export async function RecentSalesCard() {
               primary={sale.invoiceNumber}
               secondary={`${sale.shopName} · ${formatCalendarDate(sale.date)}`}
               value={formatMoney(sale.total, period.currency)}
-              badge={<PaymentStatusBadge status={sale.paymentStatus} />}
+              badge={sale.pending ? <OrderStatusBadge status="PENDING_DELIVERY" /> : <PaymentStatusBadge status={sale.paymentStatus} />}
             />
           ))}
         </ul>

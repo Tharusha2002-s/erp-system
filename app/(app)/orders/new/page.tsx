@@ -1,15 +1,19 @@
 import { Suspense } from "react";
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
-import { OrderForm } from "@/components/orders/order-form";
+import { DeliveryForm } from "@/components/deliveries/delivery-form";
 import { DetailSkeleton, PageHeading, PageIntro } from "@/components/page-parts";
+import { collectOrder } from "@/lib/deliveries/actions";
+import { getDeliveryFormContext } from "@/lib/deliveries/queries";
 import { first } from "@/lib/list-params";
-import { createOrder } from "@/lib/orders/actions";
-import { getOrderFormContext } from "@/lib/orders/queries";
 
 export const metadata: Metadata = { title: "Collect order" };
 
-/** First visit (T132): collect the shop's order. Nothing is sold, taken or paid yet. */
+/**
+ * First visit (T134): collect the shop's order from exact batches. Saving it
+ * is the sale (stock, revenue, profit from the order date); it joins the
+ * shop's outstanding balance when it is delivered.
+ */
 export default function NewOrderPage({ searchParams }: PageProps<"/orders/new">) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
@@ -22,13 +26,13 @@ export default function NewOrderPage({ searchParams }: PageProps<"/orders/new">)
 
 async function NewOrder({ searchParams }: { searchParams: PageProps<"/orders/new">["searchParams"] }) {
   const raw = await searchParams;
-  const { today, currency, shop } = await getOrderFormContext({ shopId: first(raw, "shop") });
+  const { today, currency, prefill } = await getDeliveryFormContext({ shopId: first(raw, "shop"), fromId: first(raw, "from") });
   return (
     <>
-      <PageIntro back={{ href: "/orders", label: "Orders" }} />
+      <PageIntro back={{ href: "/orders", label: "Pending orders" }} />
       <PageHeading>Collect order</PageHeading>
-      {/* A fresh one-time id per visit: resubmitting this form can't create the order twice. */}
-      <OrderForm action={createOrder} requestId={randomUUID()} today={today} currency={currency} shop={shop} />
+      {/* A fresh one-time id per visit: resubmitting this form can't save the order twice. */}
+      <DeliveryForm key="collect" action={collectOrder} requestId={randomUUID()} today={today} currency={currency} prefill={prefill} />
     </>
   );
 }
