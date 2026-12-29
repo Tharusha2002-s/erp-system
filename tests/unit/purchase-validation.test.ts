@@ -85,12 +85,14 @@ describe("validatePurchase", () => {
     if (!empty.ok) assert.match(empty.errors.lines[0], /at least one/);
   });
 
-  it("rejects a missing supplier, future dates and malformed line data", () => {
-    const result = validatePurchase(form({ supplierId: "", purchaseDate: "2026-12-24" }, []), { today: "2026-12-23", allowsDecimal: () => true });
+  it("rejects a missing supplier, unrealistic dates and malformed line data; a future date is fine (T133)", () => {
+    const result = validatePurchase(form({ supplierId: "", purchaseDate: "2100-01-01" }, []), { today: "2026-12-23", allowsDecimal: () => true });
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.ok(result.errors.supplierId);
-    assert.match(result.errors.purchaseDate[0], /future/);
+    assert.match(result.errors.purchaseDate[0], /realistic date/);
+    const future = validatePurchase(form({ supplierId: "", purchaseDate: "2026-12-24" }, []), { today: "2026-12-23", allowsDecimal: () => true });
+    assert.ok(!future.ok && !future.errors.purchaseDate);
 
     const broken = new FormData();
     broken.set("supplierId", SUPPLIER);

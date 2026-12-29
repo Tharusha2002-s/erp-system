@@ -22,5 +22,5 @@ async function Statement({ params, searchParams }: PageProps<"/payments/shops/[i
   const period = await periodOf(raw);
   const st = await getShopStatement(id, period.from, period.to);
   if (!st) notFound();
-  return <StatementView st={st} backHref={`/payments/shops/${id}`} today={period.today} />;
+  return <StatementView st={st} backHref={`/payments/shops/${id}`} />;
 }

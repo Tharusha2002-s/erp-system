@@ -26,10 +26,10 @@ describe("report periods", () => {
     assert.deepEqual(resolvePeriod({ preset: "last-month" }, "2028-03-10"), { preset: "last-month", from: "2028-02-01", to: "2028-02-29" });
   });
 
-  it("defaults to this month; custom ranges are ordered and never pass today", () => {
+  it("defaults to this month; custom ranges are ordered and may reach into the future (T133)", () => {
     assert.equal(resolvePeriod({}, TODAY).preset, "this-month");
     assert.deepEqual(resolvePeriod({ from: "2026-12-10", to: "2026-12-01" }, TODAY), { preset: "custom", from: "2026-12-01", to: "2026-12-10" });
-    assert.deepEqual(resolvePeriod({ preset: "custom", from: "2026-12-01", to: "2027-06-01" }, TODAY), { preset: "custom", from: "2026-12-01", to: TODAY });
+    assert.deepEqual(resolvePeriod({ preset: "custom", from: "2026-12-01", to: "2027-06-01" }, TODAY), { preset: "custom", from: "2026-12-01", to: "2027-06-01" });
     assert.deepEqual(resolvePeriod({ preset: "custom", from: "2026-02-30", to: "nope" }, TODAY), { preset: "custom", from: "2026-12-01", to: TODAY });
     assert.equal(resolvePeriod({ preset: "forever" }, TODAY).preset, "this-month");
   });

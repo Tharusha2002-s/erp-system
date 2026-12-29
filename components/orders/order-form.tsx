@@ -247,7 +247,7 @@ function OrderFormInner({
 
         <FormSection title="Order details" description="The date the shop ordered. Notes are for you only, never printed.">
           <Field id={fid("orderDate")} label="Order date" required error={err("orderDate")}>
-            <Input {...controlProps(fid("orderDate"), err("orderDate"), false, "orderDate")} type="date" defaultValue={today} max={today} />
+            <Input {...controlProps(fid("orderDate"), err("orderDate"), false, "orderDate")} type="date" defaultValue={today} />
           </Field>
           <Field id={fid("notes")} label="Notes" error={err("notes")} className="sm:col-span-2">
             <Textarea {...controlProps(fid("notes"), err("notes"), false, "notes")} maxLength={1000} rows={2} />

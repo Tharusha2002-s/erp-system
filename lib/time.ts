@@ -100,6 +100,20 @@ export function zonedDayRange(day: string, timeZone: string): { start: Date; end
  * True for a real calendar day written as YYYY-MM-DD. "2026-02-30" is
  * rejected: JavaScript would roll it into March and PostgreSQL would refuse it.
  */
+/**
+ * T133 (owner's request, 29 Dec 2026): business dates may be in the past, today
+ * or the future. Only this sanity range applies, to catch typing mistakes (a
+ * five-digit year, 1900): nothing is limited to today.
+ */
+export const EARLIEST_DAY = "2000-01-01";
+export const LATEST_DAY = "2099-12-31";
+export const REALISTIC_DAY_TEXT = "Enter a realistic date (between 2000 and 2099).";
+
+/** A calendar day inside the sanity range (past, today or future). */
+export function isRealisticDay(value: string): boolean {
+  return value >= EARLIEST_DAY && value <= LATEST_DAY;
+}
+
 export function isCalendarDay(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const t = Date.parse(`${value}T00:00:00Z`);

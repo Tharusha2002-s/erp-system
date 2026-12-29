@@ -1,5 +1,5 @@
 import { compare, parseFixed } from "@/lib/fixed-decimal";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 import { orderLineTotal, orderTotal, quantityProblem } from "./rules";
 
 /**
@@ -53,8 +53,7 @@ export function validateOrder(
 
   const orderDate = text(formData.get("orderDate"));
   if (!isCalendarDay(orderDate)) fail("orderDate", "Enter the order date.");
-  else if (orderDate > context.today) fail("orderDate", "The order date can't be in the future.");
-  else if (orderDate < "2000-01-01") fail("orderDate", "Enter a realistic date.");
+  else if (!isRealisticDay(orderDate)) fail("orderDate", REALISTIC_DAY_TEXT);
 
   const notes = text(formData.get("notes"));
   if (notes.length > 1000) fail("notes", "Use 1,000 characters or fewer.");

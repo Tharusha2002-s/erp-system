@@ -39,7 +39,7 @@ async function EditPurchase({ params }: { params: PageProps<"/purchases/[id]/edi
   );
 
   if (lines.allowed) {
-    const { suppliers, today } = await getPurchaseFormOptions(editable.supplierId);
+    const { suppliers } = await getPurchaseFormOptions(editable.supplierId);
     return (
       <>
         {header}
@@ -49,7 +49,6 @@ async function EditPurchase({ params }: { params: PageProps<"/purchases/[id]/edi
               mode={purchase.status === "ORDERED" ? "edit-ordered" : "edit-draft"}
               action={savePurchase.bind(null, id)}
               suppliers={suppliers}
-              today={today}
               cancelHref={`/purchases/${id}`}
               initial={{
                 supplierId: editable.supplierId,

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
 import { listShopFilterOptions } from "@/lib/deliveries/queries";
-import { listShopPayments, parsePaymentListParams, periodOf } from "@/lib/finance/queries";
+import { listShopPayments, parsePaymentListParams } from "@/lib/finance/queries";
 import { PAYMENT_METHOD_LABEL } from "@/lib/finance/rules";
 import { METHODS } from "@/lib/finance/validation";
 import { formatCalendarDate, formatDateTime, formatMoney } from "@/lib/format";
@@ -40,7 +40,7 @@ export default function ShopPaymentsPage({ searchParams }: PageProps<"/payments/
 async function List({ searchParams }: { searchParams: PageProps<"/payments/received">["searchParams"] }) {
   const raw = await searchParams;
   const params = parsePaymentListParams(raw);
-  const [{ rows, total, pageCount, page, sum }, shops, { currency, timezone }, { today }] = await Promise.all([listShopPayments(params), listShopFilterOptions(), getBusinessContext(), periodOf({})]);
+  const [{ rows, total, pageCount, page, sum }, shops, { currency, timezone }] = await Promise.all([listShopPayments(params), listShopFilterOptions(), getBusinessContext()]);
   const filtered = Boolean(params.q || params.shop || params.method || params.status || params.from || params.to);
   return (
     <>
@@ -63,11 +63,11 @@ async function List({ searchParams }: { searchParams: PageProps<"/payments/recei
               ]}
             />
             <div className="flex items-center gap-2">
-              <DateFilter param="from" label="Paid from" max={today} />
+              <DateFilter param="from" label="Paid from" />
               <span className="text-sm text-muted-foreground" aria-hidden>
                 –
               </span>
-              <DateFilter param="to" label="Paid to" max={today} />
+              <DateFilter param="to" label="Paid to" />
             </div>
             <ClearFilters params={["q", "shop", "method", "status", "from", "to"]} />
           </>

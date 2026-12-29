@@ -1,7 +1,7 @@
 import { compare, parseFixed, toPlainString as fmt } from "@/lib/fixed-decimal";
 import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/validation";
 import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 import { formatMoney } from "@/lib/format";
 import { type AfterDelivery, maxReceivable } from "@/lib/orders/rules";
 
@@ -135,7 +135,7 @@ export function validateDelivery(
   const deliveryDate = text(formData.get("deliveryDate"));
   const validDate = isCalendarDay(deliveryDate);
   if (!validDate) fail("deliveryDate", "Enter the delivery date.");
-  else if (deliveryDate > context.today) fail("deliveryDate", "The delivery date can't be in the future.");
+  else if (!isRealisticDay(deliveryDate)) fail("deliveryDate", REALISTIC_DAY_TEXT);
 
   const invoiceNote = text(formData.get("invoiceNote"));
   if (invoiceNote.length > 500) fail("invoiceNote", "Use 500 characters or fewer.");

@@ -82,7 +82,7 @@ async function Viewer({ searchParams }: { searchParams: PageProps<"/reports/view
         <div className="lg:hidden print:hidden">
           <ReportSelect current={def.kind} groups={REPORT_CATEGORIES.map((c) => ({ label: c.label, reports: c.reports.map((r) => ({ kind: r.kind, label: r.label })) }))} />
         </div>
-        {def.filters.includes("period") && <PeriodPicker period={f.period} today={today} />}
+        {def.filters.includes("period") && <PeriodPicker period={f.period} />}
         <div className="flex flex-wrap items-start gap-2">
           <ReportFilterBar fields={fields} />
           {table && (

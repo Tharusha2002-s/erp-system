@@ -11,7 +11,6 @@ import { getBusinessContext } from "@/lib/business-context";
 import { getFilterNames, listMovements, parseMovementListParams } from "@/lib/inventory/queries";
 import { MOVEMENT_LABEL } from "@/lib/inventory/rules";
 import { PAGE_SIZE, listHref } from "@/lib/list-params";
-import { calendarDateIn } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Stock movements" };
 
@@ -35,7 +34,6 @@ async function MovementList({ searchParams }: { searchParams: PageProps<"/invent
     getFilterNames({ product: params.product, batch: params.batch }),
   ]);
   const filtered = Boolean(params.q || params.type || params.product || params.batch || params.from || params.to);
-  const today = calendarDateIn(timezone);
   const chip = (key: "product" | "batch", label: string | null) =>
     params[key] && label ? (
       <Link
@@ -62,11 +60,11 @@ async function MovementList({ searchParams }: { searchParams: PageProps<"/invent
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="Movements from" max={today} />
+            <DateFilter param="from" label="Movements from" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="Movements to" max={today} />
+            <DateFilter param="to" label="Movements to" />
           </div>
           {chip("product", names.product)}
           {chip("batch", names.batch)}

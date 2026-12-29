@@ -33,7 +33,7 @@ function useReplace() {
  * dates; editing a date switches to "Custom". The server resolves presets in
  * the business time zone, so "today" is the shop's day, not the browser's.
  */
-export function PeriodPicker({ period, today }: { period: Period; today: string }) {
+export function PeriodPicker({ period }: { period: Period }) {
   const { replace, pending } = useReplace();
   const setDay = (key: "from" | "to", value: string) => {
     if (!value) return;
@@ -58,11 +58,11 @@ export function PeriodPicker({ period, today }: { period: Period; today: string 
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className={cn("text-muted-foreground", period.preset === "custom" && "font-medium text-foreground")}>Custom</span>
-        <Input type="date" aria-label="From date" value={period.from} max={today} onChange={(e) => setDay("from", e.target.value)} className="h-9 w-40" />
+        <Input type="date" aria-label="From date" value={period.from} onChange={(e) => setDay("from", e.target.value)} className="h-9 w-40" />
         <span className="text-muted-foreground" aria-hidden>
           –
         </span>
-        <Input type="date" aria-label="To date" value={period.to} max={today} onChange={(e) => setDay("to", e.target.value)} className="h-9 w-40" />
+        <Input type="date" aria-label="To date" value={period.to} onChange={(e) => setDay("to", e.target.value)} className="h-9 w-40" />
       </div>
     </div>
   );

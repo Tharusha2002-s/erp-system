@@ -92,7 +92,7 @@ function BalanceEntryFormInner({ action, requestId, today, recordedBy, currency,
           <Input {...controlProps(fid("amount"), err("amount"), false, "amount")} inputMode="decimal" autoComplete="off" className="text-right tabular-nums" />
         </Field>
         <Field id={fid("date")} label="Transaction date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <Field id={fid("description")} label="Description" required error={err("description")} className="sm:col-span-2">
           <Input {...controlProps(fid("description"), err("description"), false, "description")} maxLength={500} autoComplete="off" />
@@ -141,7 +141,7 @@ function OpeningBalanceFormInner({ action, requestId, today, suggested, currency
           <Input {...controlProps(fid("amount"), err("amount"), false, "amount")} inputMode="decimal" autoComplete="off" defaultValue={hasSuggestion ? suggested : ""} className="text-right tabular-nums" />
         </Field>
         <Field id={fid("date")} label="As of" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <Field id={fid("description")} label="Description" required error={err("description")} className="sm:col-span-2">
           <Input {...controlProps(fid("description"), err("description"), false, "description")} maxLength={500} autoComplete="off" defaultValue="Opening business balance" />

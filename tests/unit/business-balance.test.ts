@@ -91,7 +91,7 @@ describe("business balance entry form (T129)", () => {
       assert.equal(ok.value.direction, "ADD");
       assert.equal(ok.value.reference, null);
     }
-    const bad = validateBalanceEntry(form({ direction: "SIDEWAYS", source: "OPENING", amount: "0", description: "x", date: "2027-01-01" }), { today: TODAY, opening: false });
+    const bad = validateBalanceEntry(form({ direction: "SIDEWAYS", source: "OPENING", amount: "0", description: "x", date: "2100-01-01" }), { today: TODAY, opening: false });
     assert.ok(!bad.ok);
     if (!bad.ok) assert.deepEqual(Object.keys(bad.errors).sort(), ["amount", "date", "description", "direction", "source"]);
   });

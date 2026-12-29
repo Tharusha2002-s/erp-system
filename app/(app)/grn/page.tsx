@@ -13,7 +13,6 @@ import { formatDateTime, formatQuantity } from "@/lib/format";
 import { listGrns, parseGrnListParams } from "@/lib/grn/queries";
 import { PAGE_SIZE } from "@/lib/list-params";
 import { getSupplierFilterOptions } from "@/lib/purchases/queries";
-import { calendarDateIn } from "@/lib/time";
 
 export const metadata: Metadata = { title: "GRN" };
 
@@ -43,7 +42,6 @@ async function GrnList({ searchParams }: { searchParams: PageProps<"/grn">["sear
   const params = parseGrnListParams(raw);
   const [{ rows, total, pageCount }, suppliers, { timezone }] = await Promise.all([listGrns(params), getSupplierFilterOptions(), getBusinessContext()]);
   const filtered = Boolean(params.q || params.supplier || params.status || params.from || params.to);
-  const today = calendarDateIn(timezone);
 
   return (
     <ListCard
@@ -65,11 +63,11 @@ async function GrnList({ searchParams }: { searchParams: PageProps<"/grn">["sear
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="Received from" max={today} />
+            <DateFilter param="from" label="Received from" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="Received to" max={today} />
+            <DateFilter param="to" label="Received to" />
           </div>
           <ClearFilters params={["q", "supplier", "status", "from", "to"]} />
         </>

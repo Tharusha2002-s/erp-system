@@ -1,5 +1,5 @@
 import { add, compare, lineTotal, parseFixed, toPlainString as fmt, zero } from "@/lib/fixed-decimal";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 
 /**
  * Server-side validation of the purchase form. Returns either clean values
@@ -99,10 +99,8 @@ export function validatePurchase(
   const purchaseDate = text(formData.get("purchaseDate"));
   if (!isCalendarDay(purchaseDate)) {
     fail("purchaseDate", "Enter a valid date.");
-  } else if (purchaseDate > options.today) {
-    fail("purchaseDate", "The purchase date can't be in the future.");
-  } else if (purchaseDate < "2000-01-01") {
-    fail("purchaseDate", "Enter a realistic date.");
+  } else if (!isRealisticDay(purchaseDate)) {
+    fail("purchaseDate", REALISTIC_DAY_TEXT); // T133: future dates are allowed
   }
 
   const supplierInvoiceRef = text(formData.get("supplierInvoiceRef"));

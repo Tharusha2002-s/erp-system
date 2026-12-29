@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
 import { listShopFilterOptions } from "@/lib/deliveries/queries";
-import { listShopAdjustments, parseAdjustmentListParams, periodOf } from "@/lib/finance/queries";
+import { listShopAdjustments, parseAdjustmentListParams } from "@/lib/finance/queries";
 import { ADJUSTMENT_TYPE_LABEL } from "@/lib/finance/rules";
 import { formatCalendarDate } from "@/lib/format";
 import { PAGE_SIZE } from "@/lib/list-params";
@@ -38,7 +38,7 @@ export default function AdjustmentsPage({ searchParams }: PageProps<"/payments/a
 async function List({ searchParams }: { searchParams: PageProps<"/payments/adjustments">["searchParams"] }) {
   const raw = await searchParams;
   const params = parseAdjustmentListParams(raw);
-  const [{ rows, total, pageCount, page }, shops, { currency }, { today }] = await Promise.all([listShopAdjustments(params), listShopFilterOptions(), getBusinessContext(), periodOf({})]);
+  const [{ rows, total, pageCount, page }, shops, { currency }] = await Promise.all([listShopAdjustments(params), listShopFilterOptions(), getBusinessContext()]);
   const filtered = Boolean(params.q || params.shop || params.type || params.direction || params.from || params.to);
   return (
     <ListCard
@@ -61,11 +61,11 @@ async function List({ searchParams }: { searchParams: PageProps<"/payments/adjus
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="From" max={today} />
+            <DateFilter param="from" label="From" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="To" max={today} />
+            <DateFilter param="to" label="To" />
           </div>
           <ClearFilters params={["q", "shop", "type", "direction", "from", "to"]} />
         </>

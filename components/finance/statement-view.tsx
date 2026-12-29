@@ -6,7 +6,7 @@ import type { getShopStatement } from "@/lib/finance/queries";
 import { formatCalendarDate, formatMoney } from "@/lib/format";
 
 /** Shop account statement: opening balance, every invoice, payment and adjustment, running and closing balance. */
-export function StatementView({ st, backHref, today }: { st: NonNullable<Awaited<ReturnType<typeof getShopStatement>>>; backHref?: string; today: string }) {
+export function StatementView({ st, backHref }: { st: NonNullable<Awaited<ReturnType<typeof getShopStatement>>>; backHref?: string }) {
   const money = (v: string) => formatMoney(v, st.currency);
   return (
     <div className="flex flex-col gap-4">
@@ -17,11 +17,11 @@ export function StatementView({ st, backHref, today }: { st: NonNullable<Awaited
             Back to account
           </Link>
           <div className="flex flex-wrap items-center gap-2">
-            <DateFilter param="from" label="From" max={today} />
+            <DateFilter param="from" label="From" />
             <span className="text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="To" max={today} />
+            <DateFilter param="to" label="To" />
             <PrintButton />
           </div>
         </div>

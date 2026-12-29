@@ -1,7 +1,7 @@
 import { compare, lineTotal, parseFixed, toPlainString } from "@/lib/fixed-decimal";
 import type { BatchStatus, StockAdjustmentReason } from "@/lib/generated/prisma/enums";
 import { ADJUSTMENT_REASONS, type AdjustmentDirection } from "./rules";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 
 /**
  * Server-side validation of a manual stock adjustment (FR-STK-05) against the
@@ -91,8 +91,8 @@ export function validateAdjustment(
   const day = text(formData.get("date"));
   if (!isCalendarDay(day)) {
     fail("date", "Enter the adjustment date.");
-  } else if (day > ctx.today) {
-    fail("date", "The adjustment date can't be in the future.");
+  } else if (!isRealisticDay(day)) {
+    fail("date", REALISTIC_DAY_TEXT);
   } else if (ctx.batch.firstReceivedDay && day < ctx.batch.firstReceivedDay) {
     fail("date", "The adjustment date can't be before the batch was received.");
   }

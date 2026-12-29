@@ -210,7 +210,7 @@ function PaymentFormInner({
           <Input {...controlProps(fid("amount"), err("amount"), true, "amount")} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" autoComplete="off" className="text-right tabular-nums" />
         </Field>
         <Field id={fid("date")} label="Payment date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <Field id={fid("method")} label="Payment method" required error={err("method")}>
           <NativeSelect {...controlProps(fid("method"), err("method"), false, "method")} defaultValue="CASH">

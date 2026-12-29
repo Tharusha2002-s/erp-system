@@ -1,4 +1,5 @@
 import { add, compare, lineTotal, parseFixed, subtract, toPlainString, zero, type Fixed } from "@/lib/fixed-decimal";
+import { LATEST_DAY, REALISTIC_DAY_TEXT } from "@/lib/time";
 
 /**
  * Server-side validation of a GRN submission against the purchase lines as
@@ -106,7 +107,8 @@ export function validateGrn(
 
   const { receivedAt } = context;
   if (!receivedAt) fail("receivedAt", "Enter the date and time the goods arrived.");
-  else if (receivedAt.getTime() > context.now.getTime() + 5 * 60_000) fail("receivedAt", "The received time can't be in the future.");
+  // T133: a future date and time is allowed; goods still can't be received before the purchase.
+  else if (receivedAt.getTime() > Date.parse(`${LATEST_DAY}T23:59:59Z`)) fail("receivedAt", REALISTIC_DAY_TEXT);
   else if (receivedAt.getTime() < context.purchaseDay.getTime() - 24 * 60 * 60_000) fail("receivedAt", "Goods can't be received before the purchase date.");
 
   const deliveryReference = text(formData.get("deliveryReference"));
