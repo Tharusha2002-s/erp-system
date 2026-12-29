@@ -1,6 +1,6 @@
 import { add, compare, parseFixed, toPlainString, zero } from "@/lib/fixed-decimal";
 import type { BusinessBalanceDirection, BusinessBalanceSource } from "@/lib/generated/prisma/enums";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 import { ENTRY_DIRECTIONS, ENTRY_SOURCES } from "./rules";
 
 /**
@@ -39,8 +39,7 @@ export function validateBalanceEntry(formData: FormData, context: { today: strin
 
   const date = text(formData.get("date"));
   if (!isCalendarDay(date)) fail("date", "Enter the transaction date.");
-  else if (date > context.today) fail("date", "The date can't be in the future.");
-  else if (date < "2000-01-01") fail("date", "Enter a realistic date.");
+  else if (!isRealisticDay(date)) fail("date", REALISTIC_DAY_TEXT);
 
   let source: BusinessBalanceSource = "OPENING";
   let direction: BusinessBalanceDirection = "ADD";

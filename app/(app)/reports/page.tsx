@@ -61,7 +61,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/reports">
 
   return (
     <div className="flex flex-col gap-6" data-testid="reports-dashboard">
-      <PeriodPicker period={period} today={today} />
+      <PeriodPicker period={period} />
 
       <section aria-label="Key figures" className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
         <StatTile testId="kpi-sales" label="Sales (invoiced)" value={m(k.sales)} detail={`${formatCount(k.invoices)} valid invoices · average ${m(k.averageInvoice)}`} icon={ShoppingCart} href={view("sales-trend")} />

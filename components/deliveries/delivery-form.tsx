@@ -477,7 +477,7 @@ function DeliveryFormInner({
         <div className="flex flex-col gap-6 rounded-xl border bg-card p-4">
           <FormSection title="Invoice" description={editing ? `The invoice keeps its number ${editing.number}.` : "The invoice number is created when you confirm."}>
             <Field id={fid("deliveryDate")} label="Delivery date" required error={err("deliveryDate")}>
-              <Input {...controlProps(fid("deliveryDate"), err("deliveryDate"), false, "deliveryDate")} type="date" defaultValue={editing?.date ?? today} max={today} />
+              <Input {...controlProps(fid("deliveryDate"), err("deliveryDate"), false, "deliveryDate")} type="date" defaultValue={editing?.date ?? today} />
             </Field>
             <div className="hidden sm:block" />
             <Field id={fid("invoiceNote")} label="Note on the invoice" error={err("invoiceNote")} hint="Printed on the shop's invoice.">

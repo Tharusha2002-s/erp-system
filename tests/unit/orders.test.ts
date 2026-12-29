@@ -157,7 +157,8 @@ describe("shop orders (T132): the order form", () => {
       assert.match(bad.errors["lines.2.productId"][0], /inactive/);
       assert.match(bad.errors["lines.3.unitPrice"][0], /more than 0/);
     }
-    const future = validateOrder(form([{ productId: A, quantity: "1", unitPrice: "1" }], { orderDate: "2027-01-01" }), { today: TODAY, shop, products });
-    assert.ok(!future.ok);
+    // T133: a future order date is fine; a date outside 2000-2099 is a typing mistake.
+    assert.ok(validateOrder(form([{ productId: A, quantity: "1", unitPrice: "1" }], { orderDate: "2027-01-01" }), { today: TODAY, shop, products }).ok);
+    assert.ok(!validateOrder(form([{ productId: A, quantity: "1", unitPrice: "1" }], { orderDate: "2100-01-01" }), { today: TODAY, shop, products }).ok);
   });
 });

@@ -107,7 +107,7 @@ function GrnFormInner({
 
       <FormSection title="Delivery" description="When the goods physically arrived, and the supplier's delivery note.">
         <Field id={fid("receivedAt")} label="Received date and time" required error={err("receivedAt")}>
-          <Input {...controlProps(fid("receivedAt"), err("receivedAt"), false, "receivedAt")} type="datetime-local" defaultValue={purchase.nowLocal} max={`${purchase.today}T23:59`} />
+          <Input {...controlProps(fid("receivedAt"), err("receivedAt"), false, "receivedAt")} type="datetime-local" defaultValue={purchase.nowLocal} />
         </Field>
         <Field id={fid("deliveryReference")} label="Supplier delivery note / invoice" error={err("deliveryReference")}>
           <Input {...controlProps(fid("deliveryReference"), err("deliveryReference"), false, "deliveryReference")} maxLength={100} autoComplete="off" />

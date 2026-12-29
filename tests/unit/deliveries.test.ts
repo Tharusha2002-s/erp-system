@@ -236,7 +236,9 @@ describe("delivery validation (server recomputes everything)", () => {
     assert.match((deliver([line(B1, "1")], {}, { shop: { isActive: false } }) as { errors: Record<string, string[]> }).errors.shopId[0], /inactive/);
     assert.match((deliver([line(B1, "1")], {}, { shop: null }) as { errors: Record<string, string[]> }).errors.shopId[0], /valid shop/);
     assert.match((deliver([]) as { errors: Record<string, string[]> }).errors.lines[0], /at least one product/);
-    assert.match((deliver([line(B1, "1")], { deliveryDate: "2026-12-24" }) as { errors: Record<string, string[]> }).errors.deliveryDate[0], /future/);
+    // T133: a future delivery date is allowed; only a date outside 2000-2099 is refused.
+    assert.equal((deliver([line(B1, "1")], { deliveryDate: "2026-12-24" }) as { errors?: Record<string, string[]> }).errors?.deliveryDate, undefined);
+    assert.match((deliver([line(B1, "1")], { deliveryDate: "2100-01-01" }) as { errors: Record<string, string[]> }).errors.deliveryDate[0], /realistic date/);
     assert.match((deliver([line(B1, "1")], { deliveryDate: "2026-12-19" }) as { errors: Record<string, string[]> }).errors.deliveryDate[0], /was received on 2026-12-20/);
     assert.match((deliver([line(B1, "1")], { requestId: "x" }) as { errors: Record<string, string[]> }).errors.form[0], /expired/);
   });

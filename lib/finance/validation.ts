@@ -1,7 +1,7 @@
 import { compare, parseFixed, toPlainString as fmt, add, zero } from "@/lib/fixed-decimal";
 import type { BalanceDirection, PaymentMethod, ShopAdjustmentType } from "@/lib/generated/prisma/enums";
 import { ADJUSTMENT_TYPES } from "./rules";
-import { isCalendarDay } from "@/lib/time";
+import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 
 /**
  * Server-side validation for the finance forms. Amounts and allocations are
@@ -29,8 +29,7 @@ function collector() {
 function day(formData: FormData, key: string, today: string, fail: (k: string, m: string) => void, label: string): string {
   const value = text(formData.get(key));
   if (!isCalendarDay(value)) fail(key, `Enter the ${label}.`);
-  else if (value > today) fail(key, `The ${label} can't be in the future.`);
-  else if (value < "2000-01-01") fail(key, "Enter a realistic date.");
+  else if (!isRealisticDay(value)) fail(key, REALISTIC_DAY_TEXT); // T133: future dates are allowed
   return value;
 }
 

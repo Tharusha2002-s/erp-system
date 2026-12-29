@@ -33,7 +33,6 @@ async function NewPurchaseForm({ searchParams }: { searchParams: PageProps<"/pur
           mode="create"
           action={savePurchase.bind(null, null)}
           suppliers={suppliers}
-          today={today}
           cancelHref="/purchases"
           initial={{ supplierId, purchaseDate: today, supplierInvoiceRef: "", notes: "", paid: "0.00", lines: [] }}
         />

@@ -104,11 +104,11 @@ async function Report({ searchParams }: { searchParams: PageProps<"/inventory/re
               ]}
             />
             <div className="flex items-center gap-2">
-              <DateFilter param="from" label="Report from" max={today} />
+              <DateFilter param="from" label="Report from" />
               <span className="text-sm text-muted-foreground" aria-hidden>
                 –
               </span>
-              <DateFilter param="to" label="Report to" max={today} />
+              <DateFilter param="to" label="Report to" />
             </div>
           </>
         )}

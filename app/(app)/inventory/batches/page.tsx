@@ -38,7 +38,6 @@ async function BatchList({ searchParams }: { searchParams: PageProps<"/inventory
     getFilterNames({ product: params.product }),
   ]);
   const filtered = Boolean(params.q || params.supplier || params.product || params.state || params.from || params.to);
-  const today = calendarDateIn(timezone);
 
   return (
     <ListCard
@@ -62,11 +61,11 @@ async function BatchList({ searchParams }: { searchParams: PageProps<"/inventory
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="Received from" max={today} />
+            <DateFilter param="from" label="Received from" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="Received to" max={today} />
+            <DateFilter param="to" label="Received to" />
           </div>
           <SortSelect
             current={`${params.sort}:${params.dir}`}

@@ -38,7 +38,8 @@ export type Period = { preset: PeriodPreset; from: string; to: string };
 
 /**
  * `preset` wins when given; a from/to pair without a preset is "custom";
- * nothing at all means this month. A custom range is ordered and capped at today.
+ * nothing at all means this month. A custom range is ordered; it may reach into
+ * the future (T133: future-dated records are allowed, so reports can show them).
  */
 export function resolvePeriod(input: { preset?: string; from?: string; to?: string }, today: string): Period {
   const preset = (PERIOD_PRESETS as readonly string[]).includes(input.preset ?? "") ? (input.preset as PeriodPreset) : valid(input.from) || valid(input.to) ? "custom" : "this-month";
@@ -63,7 +64,6 @@ export function resolvePeriod(input: { preset?: string; from?: string; to?: stri
     case "custom": {
       let from = valid(input.from) ? input.from! : `${month}-01`;
       let to = valid(input.to) ? input.to! : today;
-      if (to > today) to = today;
       if (from > to) [from, to] = [to, from];
       return { preset, from, to };
     }

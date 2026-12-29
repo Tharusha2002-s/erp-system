@@ -66,11 +66,11 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/payments">
           {periodLabel}
         </span>
         <span className="ml-auto flex items-center gap-2">
-          <DateFilter param="from" label="From" max={period.today} />
+          <DateFilter param="from" label="From" />
           <span className="text-muted-foreground" aria-hidden>
             –
           </span>
-          <DateFilter param="to" label="To" max={period.today} />
+          <DateFilter param="to" label="To" />
         </span>
       </div>
 

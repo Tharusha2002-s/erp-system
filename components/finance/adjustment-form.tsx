@@ -130,7 +130,7 @@ function AdjustmentFormInner({
           <Input {...controlProps(fid("amount"), err("amount"), false, "amount")} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" autoComplete="off" className="text-right tabular-nums" />
         </Field>
         <Field id={fid("date")} label="Adjustment date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <div className="hidden sm:block" />
         <Field id={fid("reason")} label="Reason" required error={err("reason")} className="sm:col-span-2" hint="Why the balance changes, e.g. the discount agreed or the error corrected.">

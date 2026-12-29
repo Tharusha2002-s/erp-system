@@ -104,8 +104,9 @@ describe("GRN quantities", () => {
     if (!empty.ok) assert.match(empty.errors.lines[0], /at least one product/);
   });
 
-  it("rejects future, pre-purchase and missing received times, and a missing request id", () => {
-    assert.equal(run([line(SOAP.id, "1")], {}, { receivedAt: new Date("2026-12-23T10:00:00Z") }).ok, false);
+  it("accepts a future received time (T133); rejects pre-purchase, unrealistic and missing times, and a missing request id", () => {
+    assert.equal(run([line(SOAP.id, "1")], {}, { receivedAt: new Date("2026-12-23T10:00:00Z") }).ok, true);
+    assert.equal(run([line(SOAP.id, "1")], {}, { receivedAt: new Date("2100-01-01T10:00:00Z") }).ok, false);
     assert.equal(run([line(SOAP.id, "1")], {}, { receivedAt: new Date("2026-12-01T10:00:00Z") }).ok, false);
     assert.equal(run([line(SOAP.id, "1")], {}, { receivedAt: null }).ok, false);
     assert.equal(run([line(SOAP.id, "1")], { requestId: "not-a-uuid" }).ok, false);

@@ -8,7 +8,6 @@ import { getBusinessContext } from "@/lib/business-context";
 import { getDeliveryFilterNames, listDeliveredProductOptions, listDeliveries, listShopFilterOptions, parseDeliveryListParams } from "@/lib/deliveries/queries";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
 import { PAGE_SIZE, type RawSearchParams, listHref } from "@/lib/list-params";
-import { calendarDateIn } from "@/lib/time";
 
 /**
  * The delivery list (/deliveries: what went out) and the invoice register
@@ -18,7 +17,7 @@ import { calendarDateIn } from "@/lib/time";
 export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: "deliveries" | "invoices" }) {
   const pathname = mode === "deliveries" ? "/deliveries" : "/invoices";
   const params = parseDeliveryListParams(raw);
-  const [{ rows, total, pageCount, page }, shops, products, names, { currency, timezone }] = await Promise.all([
+  const [{ rows, total, pageCount, page }, shops, products, names, { currency }] = await Promise.all([
     listDeliveries(params),
     listShopFilterOptions(),
     mode === "invoices" ? listDeliveredProductOptions() : Promise.resolve([]),
@@ -26,7 +25,6 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
     getBusinessContext(),
   ]);
   const filtered = Boolean(params.q || params.shop || params.product || params.status || params.payment || params.from || params.to);
-  const today = calendarDateIn(timezone);
   const money = (value: string) => formatMoney(value, currency);
 
   return (
@@ -66,11 +64,11 @@ export async function DeliveryList({ raw, mode }: { raw: RawSearchParams; mode: 
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="Delivered from" max={today} />
+            <DateFilter param="from" label="Delivered from" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="Delivered to" max={today} />
+            <DateFilter param="to" label="Delivered to" />
           </div>
           <ClearFilters params={["q", "shop", "product", "status", "payment", "from", "to"]} />
           {names.product && mode === "deliveries" && (

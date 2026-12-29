@@ -82,7 +82,7 @@ function ExpenseFormInner({ action, categories, requestId, today }: { action: Ac
           <Input {...controlProps(fid("amount"), err("amount"), false, "amount")} inputMode="decimal" autoComplete="off" className="text-right tabular-nums" />
         </Field>
         <Field id={fid("date")} label="Expense date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <Field id={fid("method")} label="Payment method" required error={err("method")}>
           <MethodSelect id={fid("method")} error={err("method")} />

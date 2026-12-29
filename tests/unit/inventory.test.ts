@@ -117,13 +117,14 @@ describe("stock adjustment validation", () => {
     assert.equal(long.ok, false);
   });
 
-  it("the date can't be in the future, before the batch arrived, or invalid", () => {
-    for (const date of ["2026-12-24", "2026-12-19", "2026-02-31", "23/12/2026"]) {
+  it("the date can't be before the batch arrived, outside 2000-2099, or invalid; a future date is fine (T133)", () => {
+    for (const date of ["2100-01-01", "2026-12-19", "2026-02-31", "23/12/2026"]) {
       const result = adjust({ date });
       assert.equal(result.ok, false, date);
       if (!result.ok) assert.ok(result.errors.date, date);
     }
     assert.equal(adjust({ date: "2026-12-20" }).ok, true);
+    assert.equal(adjust({ date: "2026-12-24" }).ok, true);
   });
 
   it("only received (ACTIVE) batches can be adjusted, and the form needs its one-time id", () => {

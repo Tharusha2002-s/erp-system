@@ -165,9 +165,11 @@ describe("payment validation", () => {
     const none = pay({ amount: "10" }, []);
     assert.ok(!none.ok);
     assert.match(none.errors.allocations[0], /at least one invoice/);
-    const future = pay({ amount: "10", date: "2026-12-24" }, [{ key: "invoice:a", amount: "10" }]);
-    assert.ok(!future.ok);
-    assert.match(future.errors.date[0], /future/);
+    // T133: a future payment date is allowed; only a date outside 2000-2099 is refused.
+    assert.ok(pay({ amount: "10", date: "2026-12-24" }, [{ key: "invoice:a", amount: "10" }]).ok);
+    const typo = pay({ amount: "10", date: "2100-01-01" }, [{ key: "invoice:a", amount: "10" }]);
+    assert.ok(!typo.ok);
+    assert.match(typo.errors.date[0], /realistic date/);
   });
 });
 
@@ -198,7 +200,7 @@ describe("shop balance adjustment validation", () => {
     assert.ok(!adjust({ type: "REVERSAL" }).ok);
   });
   it("requires a reason, a valid date and an amount", () => {
-    const r = adjust({ reason: "x", amount: "0", date: "2027-01-01" });
+    const r = adjust({ reason: "x", amount: "0", date: "2100-01-01" });
     assert.ok(!r.ok);
     assert.ok(r.errors.reason && r.errors.amount && r.errors.date);
   });

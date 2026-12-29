@@ -182,7 +182,7 @@ function AdjustmentFormInner({
           </NativeSelect>
         </Field>
         <Field id={fid("date")} label="Adjustment date" required error={err("date")}>
-          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} max={today} />
+          <Input {...controlProps(fid("date"), err("date"), false, "date")} type="date" defaultValue={today} />
         </Field>
         <Field id={fid("note")} label="Explanation" required error={err("note")} className="sm:col-span-2" hint="Recorded in the audit trail and the movement history.">
           <Textarea {...controlProps(fid("note"), err("note"), true, "note")} value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} rows={2} />

@@ -56,14 +56,12 @@ function PurchaseFormInner({
   mode,
   action,
   suppliers,
-  today,
   initial,
   cancelHref,
 }: {
   mode: PurchaseFormMode;
   action: (state: PurchaseFormState, formData: FormData) => Promise<PurchaseFormState>;
   suppliers: { id: string; name: string; isActive: boolean }[];
-  today: string;
   initial: PurchaseFormInitial;
   cancelHref: string;
 }) {
@@ -138,7 +136,7 @@ function PurchaseFormInner({
           </NativeSelect>
         </Field>
         <Field id={fid("purchaseDate")} label="Purchase date" required error={err("purchaseDate")}>
-          <Input {...controlProps(fid("purchaseDate"), err("purchaseDate"), false, "purchaseDate")} type="date" defaultValue={initial.purchaseDate} max={today} />
+          <Input {...controlProps(fid("purchaseDate"), err("purchaseDate"), false, "purchaseDate")} type="date" defaultValue={initial.purchaseDate} />
         </Field>
         <Field id={fid("supplierInvoiceRef")} label="Supplier invoice / reference" error={err("supplierInvoiceRef")} hint="As printed on the supplier's bill.">
           <Input {...controlProps(fid("supplierInvoiceRef"), err("supplierInvoiceRef"), true, "supplierInvoiceRef")} defaultValue={initial.supplierInvoiceRef} maxLength={100} autoComplete="off" />

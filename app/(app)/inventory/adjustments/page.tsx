@@ -13,7 +13,6 @@ import { formatCalendarDate, formatMoney } from "@/lib/format";
 import { listAdjustments, parseAdjustmentListParams } from "@/lib/inventory/queries";
 import { ADJUSTMENT_REASON_LABEL } from "@/lib/inventory/rules";
 import { PAGE_SIZE } from "@/lib/list-params";
-import { calendarDateIn } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Stock adjustments" };
 
@@ -41,9 +40,8 @@ export default function AdjustmentsPage({ searchParams }: PageProps<"/inventory/
 async function AdjustmentList({ searchParams }: { searchParams: PageProps<"/inventory/adjustments">["searchParams"] }) {
   const raw = await searchParams;
   const params = parseAdjustmentListParams(raw);
-  const [{ rows, total, pageCount, page }, { currency, timezone }] = await Promise.all([listAdjustments(params), getBusinessContext()]);
+  const [{ rows, total, pageCount, page }, { currency }] = await Promise.all([listAdjustments(params), getBusinessContext()]);
   const filtered = Boolean(params.q || params.reason || params.direction || params.from || params.to);
-  const today = calendarDateIn(timezone);
 
   return (
     <ListCard
@@ -65,11 +63,11 @@ async function AdjustmentList({ searchParams }: { searchParams: PageProps<"/inve
             options={[{ value: "", label: "All reasons" }, ...Object.entries(ADJUSTMENT_REASON_LABEL).map(([value, label]) => ({ value, label }))]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="Adjusted from" max={today} />
+            <DateFilter param="from" label="Adjusted from" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="Adjusted to" max={today} />
+            <DateFilter param="to" label="Adjusted to" />
           </div>
           <ClearFilters params={["q", "direction", "reason", "from", "to"]} />
         </>

@@ -10,7 +10,7 @@ import { RecordStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getBusinessContext } from "@/lib/business-context";
-import { listSupplierPayments, parsePaymentListParams, periodOf } from "@/lib/finance/queries";
+import { listSupplierPayments, parsePaymentListParams } from "@/lib/finance/queries";
 import { PAYMENT_METHOD_LABEL } from "@/lib/finance/rules";
 import { METHODS } from "@/lib/finance/validation";
 import { formatCalendarDate, formatMoney } from "@/lib/format";
@@ -40,7 +40,7 @@ export default function SupplierPaymentsPage({ searchParams }: PageProps<"/payme
 async function List({ searchParams }: { searchParams: PageProps<"/payments/supplier-payments">["searchParams"] }) {
   const raw = await searchParams;
   const params = parsePaymentListParams(raw);
-  const [{ rows, total, pageCount, page, sum }, suppliers, { currency }, { today }] = await Promise.all([listSupplierPayments(params), getSupplierFilterOptions(), getBusinessContext(), periodOf({})]);
+  const [{ rows, total, pageCount, page, sum }, suppliers, { currency }] = await Promise.all([listSupplierPayments(params), getSupplierFilterOptions(), getBusinessContext()]);
   const filtered = Boolean(params.q || params.supplier || params.method || params.status || params.from || params.to);
   return (
     <>
@@ -54,11 +54,11 @@ async function List({ searchParams }: { searchParams: PageProps<"/payments/suppl
             <FilterSelect param="supplier" label="Filter by supplier" options={[{ value: "", label: "All suppliers" }, ...suppliers.map((s) => ({ value: s.id, label: s.name }))]} />
             <FilterSelect param="method" label="Filter by method" options={[{ value: "", label: "Any method" }, ...METHODS.map((m) => ({ value: m, label: PAYMENT_METHOD_LABEL[m] }))]} />
             <div className="flex items-center gap-2">
-              <DateFilter param="from" label="Paid from" max={today} />
+              <DateFilter param="from" label="Paid from" />
               <span className="text-sm text-muted-foreground" aria-hidden>
                 –
               </span>
-              <DateFilter param="to" label="Paid to" max={today} />
+              <DateFilter param="to" label="Paid to" />
             </div>
             <ClearFilters params={["q", "supplier", "method", "status", "from", "to"]} />
           </>

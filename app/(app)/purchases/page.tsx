@@ -14,7 +14,6 @@ import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
 import { PAGE_SIZE } from "@/lib/list-params";
 import { getSupplierFilterOptions, listPurchases, parsePurchaseListParams, type PurchaseRow } from "@/lib/purchases/queries";
 import { PURCHASE_STATUS_LABEL } from "@/lib/purchases/rules";
-import { calendarDateIn } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Purchases" };
 
@@ -55,14 +54,13 @@ function Received({ row }: { row: PurchaseRow }) {
 async function PurchaseList({ searchParams }: { searchParams: PageProps<"/purchases">["searchParams"] }) {
   const raw = await searchParams;
   const params = parsePurchaseListParams(raw);
-  const [{ rows, total, pageCount }, suppliers, { currency, timezone }] = await Promise.all([
+  const [{ rows, total, pageCount }, suppliers, { currency }] = await Promise.all([
     listPurchases(params),
     getSupplierFilterOptions(),
     getBusinessContext(),
   ]);
   const filtered = Boolean(params.q || params.supplier || params.status || params.from || params.to);
   const sortProps = { pathname: "/purchases", searchParams: raw, sort: params.sort, dir: params.dir };
-  const today = calendarDateIn(timezone);
 
   return (
     <ListCard
@@ -91,11 +89,11 @@ async function PurchaseList({ searchParams }: { searchParams: PageProps<"/purcha
             ]}
           />
           <div className="flex items-center gap-2">
-            <DateFilter param="from" label="From date" max={today} />
+            <DateFilter param="from" label="From date" />
             <span className="text-sm text-muted-foreground" aria-hidden>
               –
             </span>
-            <DateFilter param="to" label="To date" max={today} />
+            <DateFilter param="to" label="To date" />
           </div>
           <SortSelect
             current={`${params.sort}:${params.dir}`}
