@@ -39,7 +39,7 @@ export async function createShop(_prev: ShopFormState, formData: FormData): Prom
   const requestId = String(formData.get("requestId") ?? "");
   const afterSave = (shopId: string): never => {
     // Created from the delivery form: carry on with the delivery for this shop.
-    if (formData.get("then") === "delivery") redirect(`/deliveries/new?shop=${shopId}&notice=shop-created`);
+    if (formData.get("then") === "order" || formData.get("then") === "delivery") redirect(`/orders/new?shop=${shopId}&notice=shop-created`);
     redirect(`/shops/${shopId}?notice=shop-created`);
   };
   const already = await shopSavedBy(requestId);

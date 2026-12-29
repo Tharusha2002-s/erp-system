@@ -543,7 +543,7 @@ test.describe("overview and reports", () => {
     await expect(v(page.getByTestId("fin-r-collections"))).toHaveText(rs(sql.collections));
     // The receivables total is every shop's computed balance.
     const owed = await row<{ total: string }>(
-      `SELECT (COALESCE((SELECT sum(total_amount - paid_amount - adjusted_amount) FROM deliveries WHERE status = 'POSTED'), 0)
+      `SELECT (COALESCE((SELECT sum(total_amount - paid_amount - adjusted_amount) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED'), 0)
              + COALESCE((SELECT sum(amount - paid_amount - adjusted_amount) FROM shop_balance_adjustments a WHERE direction = 'INCREASE' AND type <> 'REVERSAL'
                          AND NOT EXISTS (SELECT 1 FROM shop_balance_adjustments r WHERE r.reversal_of_id = a.id)), 0))::text AS total`,
     );

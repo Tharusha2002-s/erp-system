@@ -5,7 +5,7 @@ import { verifySession } from "@/lib/auth/dal";
 import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import { FulfilmentStatus, PaymentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 import { shopBalances, supplierBalances } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
 import { COMMITTED_PURCHASE_STATUSES } from "@/lib/purchases/rules";
@@ -72,7 +72,8 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
   const monthRange = { gte: toDbDate(period.monthStart), lte: toDbDate(period.today) };
   const todayDate = toDbDate(period.today);
   const posted = RecordStatus.POSTED;
-  const unsettled = { status: posted, paymentStatus: { not: PaymentStatus.PAID } };
+  // Orders waiting for delivery (T134) are sales but not owed yet.
+  const unsettled = { status: posted, fulfilmentStatus: FulfilmentStatus.DELIVERED, paymentStatus: { not: PaymentStatus.PAID } };
   const unsettledPurchase = { status: committedPurchase, paymentStatus: { not: PaymentStatus.PAID } };
 
   const [
@@ -263,6 +264,8 @@ export type RecentSale = {
   total: string;
   outstanding: string;
   paymentStatus: PaymentStatus;
+  /** T134: an order not yet delivered (a sale, not owed yet). */
+  pending: boolean;
 };
 
 export async function getRecentSales(limit = 5): Promise<RecentSale[]> {
@@ -280,6 +283,7 @@ export async function getRecentSales(limit = 5): Promise<RecentSale[]> {
       paidAmount: true,
       adjustedAmount: true,
       paymentStatus: true,
+      fulfilmentStatus: true,
     },
   });
   return rows.map((row) => ({
@@ -288,8 +292,9 @@ export async function getRecentSales(limit = 5): Promise<RecentSale[]> {
     shopName: row.shopNameSnapshot,
     date: fromDbDate(row.deliveryDate),
     total: money(row.totalAmount),
-    outstanding: money(row.totalAmount.minus(row.paidAmount).minus(row.adjustedAmount)),
+    outstanding: row.fulfilmentStatus === "PENDING_DELIVERY" ? money(ZERO) : money(row.totalAmount.minus(row.paidAmount).minus(row.adjustedAmount)),
     paymentStatus: row.paymentStatus,
+    pending: row.fulfilmentStatus === "PENDING_DELIVERY",
   }));
 }
 

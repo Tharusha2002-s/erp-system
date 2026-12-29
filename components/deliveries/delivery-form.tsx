@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type ReactNode, useRef, useState, useTransition } from "react";
-import { AlertTriangle, ClipboardList, Info, Loader2, Lock, MapPin, PackagePlus, PencilLine, Phone, Store, Trash2, User } from "lucide-react";
+import { AlertTriangle, ClipboardList, Info, Loader2, Lock, MapPin, PackagePlus, PencilLine, Phone, Store, Trash2, Truck, User } from "lucide-react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { Field, FormSection, controlProps } from "@/components/forms/field";
@@ -31,7 +31,6 @@ import { type AllocationFigures, PRICE_WARNING_TEXT, allocationFigures, delivery
 import { type Fixed, add, compare, parseFixed, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
-import type { OrderForDelivery } from "@/lib/orders/queries";
 
 type Allocation = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string; saveAsBatchPrices: boolean };
 type Group = { key: string; product: DeliveryProductOption; batches: DeliveryBatch[] | null; loadError: string | null; allocations: Allocation[] };
@@ -56,6 +55,13 @@ export function DeliveryForm(props: Parameters<typeof DeliveryFormInner>[0]) {
   );
 }
 
+/**
+ * The sale form (T134). Three uses:
+ *  - collect an order (no `edit`): shop, products, exact batches, quantities and prices; no payment;
+ *  - an order waiting for delivery (`edit.pending`): change it, and/or collect the payment and
+ *    complete its delivery (the payment collection section);
+ *  - a delivered invoice (`edit`, T121): change it as a new revision, with a reason.
+ */
 function DeliveryFormInner({
   action,
   requestId,
@@ -63,17 +69,14 @@ function DeliveryFormInner({
   currency,
   prefill,
   edit,
-  order,
 }: {
   action: (state: DeliveryFormState, formData: FormData) => Promise<DeliveryFormState>;
   requestId: string;
   today: string;
   currency: string;
   prefill: DeliveryFormPrefill;
-  /** Editing a posted invoice (T121): same number, new revision; no payment fields, a reason instead. */
+  /** Changing an order or invoice (T121 / T134): same numbers, new revision. */
   edit?: DeliveryEditInfo;
-  /** T132: delivering a shop order (its shop is fixed; what is still to deliver is pre-filled). */
-  order?: OrderForDelivery;
 }) {
   const { state, pending, onSubmit } = useFormAction(action, {} as DeliveryFormState);
   const fid = useFieldIds();
@@ -90,9 +93,14 @@ function DeliveryFormInner({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const [orderAfter, setOrderAfter] = useState<"keep" | "close">("keep");
+  const [intent, setIntent] = useState<"save" | "complete">("save");
+  const [method, setMethod] = useState<(typeof PAYMENT_METHODS)[number]>("CASH");
   const [, startLoading] = useTransition();
   const editing = edit ?? null;
+  // An order waiting for delivery: it can be changed, and its delivery completed with the payment.
+  const pendingOrder = editing?.pending ? editing : null;
+  const delivered = editing && !editing.pending ? editing : null;
+  const label = editing?.orderNumber ?? editing?.number ?? "";
 
   const updateGroup = (key: string, change: (group: Group) => Group) => setGroups((all) => all.map((g) => (g.key === key ? change(g) : g)));
   const addProduct = (product: DeliveryProductOption) => {
@@ -149,38 +157,27 @@ function DeliveryFormInner({
   const complete = checks.map((c) => c.figures).filter((f): f is AllocationFigures => f !== null);
   const totals = deliveryTotals(complete);
   const incomplete = checks.length - complete.length;
-  const margin = marginPercent(totals.profit, totals.total);
-  const received = editing ? null : parseFixed(amountReceived || "0", 2, 12);
-  // T132: money received pays this delivery first, then what the shop owed before (no advance payments).
-  const previousOwed = !editing && shop ? (parseFixed(shop.outstanding, 2, 13) ?? zero(2)) : zero(2);
+  const margin = marginPercent(totals.profit, totals.total, 2);
+  // Payment collection (T134, an order being delivered): what the shop owed before this order joins
+  // its balance, plus this order; the money received pays this order first (no advance payments).
+  const received = pendingOrder ? parseFixed(amountReceived || "0", 2, 12) : null;
+  const previousOwed = pendingOrder && shop ? (parseFixed(shop.outstanding, 2, 13) ?? zero(2)) : zero(2);
   const payable = add(previousOwed, totals.total);
   const outstandingAfter = received ? (compare(received, totals.total) >= 0 ? zero(2) : subtract(totals.total, received)) : null;
   const owesAfter = received && compare(received, payable) <= 0 ? subtract(payable, received) : null;
-  // T132: the order's lines against what this delivery now carries.
-  const nowByProduct = new Map<string, Fixed>();
-  for (const { group, allocation } of flat) {
-    const q = parseFixed(allocation.quantity, 3, 11);
-    if (q) nowByProduct.set(group.product.id, add(nowByProduct.get(group.product.id) ?? zero(3), q));
-  }
-  const orderRows = (order?.lines ?? []).map((line) => {
-    const now = nowByProduct.get(line.productId) ?? zero(3);
-    const remaining = parseFixed(line.remaining, 3, 11) ?? zero(3);
-    const left = subtract(remaining, now);
-    return { ...line, now, left: left.units < 0n ? zero(3) : left };
-  });
-  const shortOfOrder = orderRows.some((r) => r.left.units > 0n);
-  // Editing: payments and reductions already on the invoice stay. Below what was paid (T129),
-  // the paid amount follows the new total: the excess comes off the receipts (handed back).
-  const settled = editing ? add(parseFixed(editing.paid, 2, 12)!, parseFixed(editing.adjusted, 2, 12)!) : null;
-  const adjustedOnInvoice = editing ? parseFixed(editing.adjusted, 2, 12)! : null;
+  // Editing a delivered invoice: payments and reductions already on it stay. Below what was paid
+  // (T129), the paid amount follows the new total: the excess comes off the receipts (handed back).
+  const settled = delivered ? add(parseFixed(delivered.paid, 2, 12)!, parseFixed(delivered.adjusted, 2, 12)!) : null;
+  const adjustedOnInvoice = delivered ? parseFixed(delivered.adjusted, 2, 12)! : null;
   const paidExcess = settled && compare(totals.total, settled) < 0 ? subtract(settled, totals.total) : null;
   const outstandingAfterEdit = settled ? (paidExcess ? zero(2) : subtract(totals.total, settled)) : null;
   const productCount = groups.filter((g) => g.allocations.length > 0).length;
   const warningCount = checks.reduce((n, c) => n + c.warnings.length, 0);
 
-  const review = () => {
-    if (!shop) return setLocalError("Choose the shop you're delivering to.");
-    if (flat.length === 0) return setLocalError("Add a product and tick the batch (or batches) to deliver from.");
+  const review = (next: "save" | "complete") => {
+    setIntent(next);
+    if (!shop) return setLocalError("Choose the shop.");
+    if (flat.length === 0) return setLocalError("Add a product and tick the batch (or batches) to take it from.");
     const problem = checks.findIndex((c) => c.quantityProblem || !c.figures);
     if (problem >= 0) {
       const { group, batch } = flat[problem];
@@ -190,14 +187,15 @@ function DeliveryFormInner({
           : `${group.product.nameEn}, batch ${batch?.number ?? ""}: enter the quantity, your selling price and the shop's retail price.`,
       );
     }
-    if (editing) {
+    if (delivered) {
       if (adjustedOnInvoice && compare(totals.total, adjustedOnInvoice) < 0)
         return setLocalError(`The new total (${money(totals.total)}) is less than the balance reductions applied to this invoice (${money(adjustedOnInvoice)}). Reverse the reduction in Payments first.`);
       if (reason.trim().length < 3) return setLocalError("Say why the invoice is being changed (at least 3 characters).");
-    } else {
-      if (!received) return setLocalError("Enter the amount received now (0 if nothing was paid).");
+    }
+    if (pendingOrder && next === "complete") {
+      if (!received) return setLocalError("Enter the payment received (0 if nothing was paid).");
       if (compare(received, payable) > 0)
-        return setLocalError(previousOwed.units > 0n ? `The amount received can't be more than the shop owes with this delivery (${money(payable)}).` : "The amount received can't be more than the invoice total.");
+        return setLocalError(previousOwed.units > 0n ? `The payment received can't be more than the shop owes with this order (${money(payable)}).` : "The payment received can't be more than the order total.");
     }
     setLocalError(null);
     setConfirmOpen(true);
@@ -208,104 +206,37 @@ function DeliveryFormInner({
       <input type="hidden" name="requestId" value={requestId} />
       <input type="hidden" name="shopId" value={shop?.id ?? ""} />
       <input type="hidden" name="lines" value={linesPayload} />
-      {order && (
-        <>
-          <input type="hidden" name="orderId" value={order.id} />
-          <input type="hidden" name="orderAfter" value={orderAfter} />
-        </>
-      )}
       {editing && (
         <>
           <input type="hidden" name="deliveryId" value={editing.id} />
           <input type="hidden" name="revision" value={editing.revision} />
+          <input type="hidden" name="intent" value={intent} />
+          {pendingOrder && <input type="hidden" name="stage" value="pending" />}
         </>
       )}
 
       <div className="flex min-w-0 flex-col gap-6">
         <FormAlert error={localError ?? state.error ?? err("form")} fieldErrorCount={Object.keys(errors).filter((k) => k !== "form").length} />
-        {editing && (
+        {pendingOrder && (
+          <p className="flex items-start gap-2 rounded-lg border border-foreground/30 bg-muted/40 px-3 py-2 text-sm" data-testid="editing-banner">
+            <ClipboardList className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              Order <span className="font-medium">{pendingOrder.orderNumber}</span> (invoice {pendingOrder.number}) is waiting for delivery. Change anything below: saving keeps
+              its numbers, the old lines&apos; stock goes back to their batches and the new lines take theirs, so stock, sales and profit follow the difference. The order as
+              it was is kept in its history. When you are at the shop, collect the payment and complete the delivery below.
+            </span>
+          </p>
+        )}
+        {delivered && (
           <p className="flex items-start gap-2 rounded-lg border border-foreground/30 bg-muted/40 px-3 py-2 text-sm" data-testid="editing-banner">
             <PencilLine className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
-              Editing invoice <span className="font-medium">{editing.number}</span>. Saving keeps its number: the old lines&apos; stock goes back to their batches, the lines
+              Editing invoice <span className="font-medium">{delivered.number}</span>. Saving keeps its number: the old lines&apos; stock goes back to their batches, the lines
               below take theirs, and the totals, the shop&apos;s balance and the reports follow. Every change is kept in the invoice&apos;s edit history.
             </span>
           </p>
         )}
-        {order && (
-          <section className="flex flex-col gap-3 rounded-xl border border-foreground/30 bg-muted/30 p-4" data-testid="order-banner" aria-labelledby={fid("order-title")}>
-            <h2 id={fid("order-title")} className="flex items-center gap-2 text-sm font-semibold">
-              <ClipboardList className="size-4" aria-hidden />
-              Delivering order {order.number} · ordered {formatCalendarDate(order.date)}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              What is still to deliver is filled in below on each product&apos;s oldest batches with stock, at the order&apos;s prices. Check and change any batch, quantity or price, remove
-              products or add others: the invoice is what you deliver now. The order keeps what was ordered.
-            </p>
-            <div className="overflow-x-auto rounded-lg border bg-card">
-              <table className="w-full text-sm" data-testid="order-progress">
-                <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">Product</th>
-                    <th className="px-3 py-2 text-right font-medium">Ordered</th>
-                    <th className="px-3 py-2 text-right font-medium">Delivered before</th>
-                    <th className="px-3 py-2 text-right font-medium">Now</th>
-                    <th className="px-3 py-2 text-right font-medium">Still to deliver</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {orderRows.map((r) => (
-                    <tr key={r.productId} data-testid="order-progress-row">
-                      <td className="px-3 py-2">{r.name}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {formatQuantity(r.ordered)} {r.unit}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatQuantity(r.delivered)}</td>
-                      <td className="px-3 py-2 text-right font-medium tabular-nums" data-testid="order-progress-now">
-                        {formatQuantity(plain(r.now))}
-                      </td>
-                      <td className={cn("px-3 py-2 text-right tabular-nums", r.left.units > 0n && "font-medium text-status-warning")} data-testid="order-progress-left">
-                        {formatQuantity(plain(r.left))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {order.outOfStock.length > 0 && (
-              <p className="flex items-start gap-1.5 text-sm" data-testid="order-out-of-stock">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
-                No stock now for: {order.outOfStock.map((p) => `${p.name} (${formatQuantity(p.remaining)} ${p.unit})`).join(", ")}.
-              </p>
-            )}
-            {order.short.length > 0 && (
-              <p className="flex items-start gap-1.5 text-sm" data-testid="order-short-stock">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
-                Not enough stock for all of: {order.short.map((p) => `${p.name} (${formatQuantity(p.short)} ${p.unit} short)`).join(", ")}. What is in stock is filled in.
-              </p>
-            )}
-            {shortOfOrder && (
-              <fieldset className="grid gap-2 sm:grid-cols-2" data-testid="order-after">
-                <legend className="mb-1.5 text-sm font-medium">This delivery is less than what is still to deliver. The rest:</legend>
-                {(
-                  [
-                    { value: "keep", title: "Keep it pending", hint: "The order stays Partially delivered; deliver the rest on a later visit." },
-                    { value: "close", title: "Close the order", hint: "The rest is not needed; the order becomes Delivered." },
-                  ] as const
-                ).map((option) => (
-                  <label key={option.value} className={cn("flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card px-3 py-2", orderAfter === option.value ? "border-foreground/40" : "")}>
-                    <input type="radio" name="orderAfterChoice" value={option.value} checked={orderAfter === option.value} onChange={() => setOrderAfter(option.value)} className="mt-1 size-4 accent-foreground" />
-                    <span className="flex flex-col">
-                      <span className="text-sm font-medium">{option.title}</span>
-                      <span className="text-xs text-muted-foreground">{option.hint}</span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-          </section>
-        )}
-        {shop && !editing && !order && <ShopPendingOrders shopId={shop.id} currency={currency} />}
+        {shop && !editing && <ShopPendingOrders shopId={shop.id} currency={currency} />}
         {prefill.fromNumber && (
           <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="copied-from">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -320,7 +251,7 @@ function DeliveryFormInner({
               Shop
             </h2>
             {!shop && !editing && (
-              <Link href="/shops/new?then=delivery" className="text-sm font-medium text-muted-foreground hover:text-foreground hover:underline">
+              <Link href="/shops/new?then=order" className="text-sm font-medium text-muted-foreground hover:text-foreground hover:underline">
                 + New shop
               </Link>
             )}
@@ -352,19 +283,16 @@ function DeliveryFormInner({
                 )}
               </div>
               <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                <span className="text-xs text-muted-foreground">{editing ? "Shop's outstanding now (includes this invoice)" : "Outstanding before this delivery"}</span>
+                <span className="text-xs text-muted-foreground">
+                  {delivered ? "Shop's outstanding now (includes this invoice)" : pendingOrder ? "Outstanding now (this order joins it when delivered)" : "Outstanding now (this order joins it when delivered)"}
+                </span>
                 <span className="text-lg font-semibold tabular-nums" data-testid="delivery-shop-outstanding">
                   {formatMoney(shop.outstanding, currency)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {shop.openInvoices === 0 ? "No unpaid invoices" : `${shop.openInvoices} unpaid invoice${shop.openInvoices === 1 ? "" : "s"}`}
                 </span>
-                {order ? (
-                  <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground sm:text-right" data-testid="shop-locked">
-                    <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    The shop of order {order.number}.
-                  </span>
-                ) : editing?.shopLocked ? (
+                {editing?.shopLocked ? (
                   <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground sm:text-right" data-testid="shop-locked">
                     <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                     Payments are recorded on this invoice for this shop, so the shop can&apos;t be changed.
@@ -411,17 +339,17 @@ function DeliveryFormInner({
               Products and batches
             </h2>
             <p className="text-sm text-muted-foreground">
-              Add a product, then tick the exact batch (or batches) to deliver from. Each batch keeps its own buying price; nothing is chosen for you.
+              Add a product, then tick the exact batch (or batches) to take it from. Each batch keeps its own buying price; nothing is chosen for you.
             </p>
           </div>
           <SearchCombobox<DeliveryProductOption>
-            label="Search products to deliver"
+            label="Search products"
             placeholder="Add a product: search English or Sinhala name, or code"
             search={searchDeliveryProducts}
             getKey={(p) => p.id}
             onSelect={addProduct}
-            disabledReason={(p) => (groups.some((g) => g.product.id === p.id) ? "Already on this delivery" : null)}
-            emptyText="No products with stock match. Only active products with received stock can be delivered."
+            disabledReason={(p) => (groups.some((g) => g.product.id === p.id) ? "Already on this order" : null)}
+            emptyText="No products with stock match. Only active products with received stock can be sold."
             renderOption={(p) => (
               <span className="flex items-center gap-3">
                 <ProductImage url={p.imageUrl} alt={p.nameEn} size={36} className="size-9 rounded-md" />
@@ -450,7 +378,7 @@ function DeliveryFormInner({
 
           {groups.length === 0 ? (
             <div className="rounded-xl border border-dashed">
-              <EmptyState icon={PackagePlus} title="No products yet" description="Search above to add the products you're delivering." compact />
+              <EmptyState icon={PackagePlus} title="No products yet" description="Search above to add the products the shop orders." compact />
             </div>
           ) : (
             <ol className="flex flex-col gap-4">
@@ -475,8 +403,15 @@ function DeliveryFormInner({
 
         {/* --------------------------------------------------------- details --- */}
         <div className="flex flex-col gap-6 rounded-xl border bg-card p-4">
-          <FormSection title="Invoice" description={editing ? `The invoice keeps its number ${editing.number}.` : "The invoice number is created when you confirm."}>
-            <Field id={fid("deliveryDate")} label="Delivery date" required error={err("deliveryDate")}>
+          <FormSection
+            title={editing?.orderNumber || !editing ? "Order" : "Invoice"}
+            description={
+              editing
+                ? `It keeps its number${editing.orderNumber ? `s ${editing.orderNumber} and ${editing.number}` : ` ${editing.number}`}.`
+                : "The order number and its invoice number are created when you save. Stock, sales and profit count from the order date."
+            }
+          >
+            <Field id={fid("deliveryDate")} label={editing && !editing.orderNumber ? "Delivery date" : "Order date"} required error={err("deliveryDate")}>
               <Input {...controlProps(fid("deliveryDate"), err("deliveryDate"), false, "deliveryDate")} type="date" defaultValue={editing?.date ?? today} />
             </Field>
             <div className="hidden sm:block" />
@@ -487,57 +422,122 @@ function DeliveryFormInner({
               <Textarea {...controlProps(fid("internalNotes"), err("internalNotes"), true, "internalNotes")} defaultValue={editing?.internalNotes} maxLength={1000} rows={2} />
             </Field>
           </FormSection>
-          {editing ? (
+          {delivered && (
             <FormSection title="Change" description="Payments stay on the invoice as they are. If the new total is below what was paid, the paid amount comes down to the new total: the receipt is replaced by a smaller one and the difference is recorded as handed back to the shop.">
               <Field id={fid("editReason")} label="Reason for the change" required error={err("editReason")} hint="Kept in the invoice's edit history." className="sm:col-span-2">
                 <Textarea {...controlProps(fid("editReason"), err("editReason"), true, "editReason")} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} />
               </Field>
               <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-sm sm:col-span-2" data-testid="edit-payments">
                 <dt className="text-muted-foreground">Already paid</dt>
-                <dd className="text-right tabular-nums">{money(editing.paid)}</dd>
-                {settled && compare(settled, parseFixed(editing.paid, 2, 12)!) !== 0 && (
+                <dd className="text-right tabular-nums">{money(delivered.paid)}</dd>
+                {settled && compare(settled, parseFixed(delivered.paid, 2, 12)!) !== 0 && (
                   <>
                     <dt className="text-muted-foreground">Balance reductions</dt>
-                    <dd className="text-right tabular-nums">{money(editing.adjusted)}</dd>
+                    <dd className="text-right tabular-nums">{money(delivered.adjusted)}</dd>
                   </>
                 )}
               </dl>
             </FormSection>
-          ) : (
-          <FormSection
-            title="Payment now"
-            description="Full, part or nothing (0). It pays this delivery first, then what the shop owed before; never more than the total payable."
-          >
-            <Field id={fid("amountReceived")} label="Amount received now" error={err("amountReceived")}>
-              <Input
-                {...controlProps(fid("amountReceived"), err("amountReceived"), false, "amountReceived")}
-                value={amountReceived}
-                onChange={(event) => setAmountReceived(event.target.value)}
-                inputMode="decimal"
-                autoComplete="off"
-                className="text-right tabular-nums"
-              />
-            </Field>
-            <Field id={fid("paymentMethod")} label="Payment method" error={err("paymentMethod")}>
-              <NativeSelect {...controlProps(fid("paymentMethod"), err("paymentMethod"), false, "paymentMethod")} defaultValue="CASH">
-                {PAYMENT_METHODS.map((method) => (
-                  <option key={method} value={method}>
-                    {METHOD_LABEL[method]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field id={fid("paymentReference")} label="Payment reference" error={err("paymentReference")} hint="Cheque or transfer number.">
-              <Input {...controlProps(fid("paymentReference"), err("paymentReference"), true, "paymentReference")} maxLength={100} autoComplete="off" />
-            </Field>
-          </FormSection>
+          )}
+          {pendingOrder && (
+            <FormSection title="Note about the change" description="Optional. Kept in the order's history when you change it.">
+              <Field id={fid("editReason")} label="Why it changed" error={err("editReason")} className="sm:col-span-2">
+                <Textarea {...controlProps(fid("editReason"), err("editReason"), true, "editReason")} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} />
+              </Field>
+            </FormSection>
           )}
         </div>
+
+        {pendingOrder && (
+          <section id="complete" className="flex scroll-mt-20 flex-col gap-4 rounded-xl border-2 border-foreground/30 bg-card p-4" aria-labelledby={fid("complete-title")} data-testid="payment-collection">
+            <div className="flex flex-col gap-1">
+              <h2 id={fid("complete-title")} className="flex items-center gap-2 text-sm font-semibold">
+                <Truck className="size-4" aria-hidden />
+                Payment collection and delivery
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                When you deliver: the order joins the shop&apos;s outstanding balance and the money received pays this order first, then what the shop owed before. Full, part
+                or nothing (0); never more than the total payable.
+              </p>
+            </div>
+            <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 rounded-lg border bg-muted/30 px-3 py-2 text-sm" data-testid="collection-figures">
+              <dt className="text-muted-foreground">Previous shop outstanding</dt>
+              <dd className="text-right tabular-nums" data-testid="collection-previous">
+                {money(previousOwed)}
+              </dd>
+              <dt className="text-muted-foreground">Current order amount</dt>
+              <dd className="text-right tabular-nums" data-testid="collection-order">
+                {money(totals.total)}
+              </dd>
+              <dt className="border-t pt-1.5 font-medium">Total amount payable</dt>
+              <dd className="border-t pt-1.5 text-right font-semibold tabular-nums" data-testid="collection-payable">
+                {money(payable)}
+              </dd>
+              <dt className="text-muted-foreground">Payment received</dt>
+              <dd className="text-right tabular-nums" data-testid="collection-received">
+                {received ? money(received) : "—"}
+              </dd>
+              <dt className="border-t pt-1.5 font-semibold">Final outstanding balance</dt>
+              <dd className={cn("border-t pt-1.5 text-right font-semibold tabular-nums", !owesAfter && received && "text-destructive")} data-testid="collection-final">
+                {owesAfter ? money(owesAfter) : "—"}
+              </dd>
+            </dl>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id={fid("deliveredOn")} label="Delivery date" required error={err("deliveredOn")}>
+                <Input {...controlProps(fid("deliveredOn"), err("deliveredOn"), false, "deliveredOn")} type="date" defaultValue={today} />
+              </Field>
+              <Field id={fid("amountReceived")} label="Payment received" error={err("amountReceived")}>
+                <Input
+                  {...controlProps(fid("amountReceived"), err("amountReceived"), false, "amountReceived")}
+                  value={amountReceived}
+                  onChange={(event) => setAmountReceived(event.target.value)}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  className="text-right tabular-nums"
+                />
+              </Field>
+              <Field id={fid("paymentMethod")} label="Payment method" error={err("paymentMethod")}>
+                <NativeSelect
+                  {...controlProps(fid("paymentMethod"), err("paymentMethod"), false, "paymentMethod")}
+                  value={method}
+                  onChange={(event) => setMethod(event.target.value as (typeof PAYMENT_METHODS)[number])}
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {METHOD_LABEL[m]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field id={fid("paymentReference")} label="Payment reference" error={err("paymentReference")} hint="Cheque or transfer number.">
+                <Input {...controlProps(fid("paymentReference"), err("paymentReference"), true, "paymentReference")} maxLength={100} autoComplete="off" />
+              </Field>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["Full payment", payable],
+                    ["No payment", zero(2)],
+                  ] as const
+                ).map(([text, value]) => (
+                  <Button key={text} type="button" variant="outline" size="sm" className="h-9" onClick={() => setAmountReceived(plain(value))}>
+                    {text}
+                  </Button>
+                ))}
+              </div>
+              <Button type="button" className="h-11 px-5 text-base" onClick={() => review("complete")} disabled={pending} data-testid="complete-delivery">
+                {pending && intent === "complete" ? <Loader2 className="animate-spin" aria-hidden /> : <Truck aria-hidden />}
+                {pending && intent === "complete" ? "Completing delivery…" : "Complete delivery"}
+              </Button>
+            </div>
+          </section>
+        )}
       </div>
 
       {/* ----------------------------------------------------------- summary --- */}
-      <aside className="flex flex-col gap-4 rounded-xl border bg-card p-4 xl:sticky xl:top-20" aria-label="Delivery summary" data-testid="delivery-summary">
-        <h2 className="text-sm font-semibold">Summary</h2>
+      <aside className="flex flex-col gap-4 rounded-xl border bg-card p-4 xl:sticky xl:top-20" aria-label="Order summary" data-testid="delivery-summary">
+        <h2 className="text-sm font-semibold">{delivered && !delivered.orderNumber ? "Summary" : "Order summary"}</h2>
         <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Products</dt>
           <dd className="text-right tabular-nums">{productCount}</dd>
@@ -551,15 +551,23 @@ function DeliveryFormInner({
           <dd className="text-right tabular-nums" data-testid="delivery-subtotal">
             {money(totals.total)}
           </dd>
-          <dt className="border-t pt-1.5 font-semibold">Invoice total</dt>
+          <dt className="border-t pt-1.5 font-semibold">{delivered ? "Invoice total" : "Order value"}</dt>
           <dd className="border-t pt-1.5 text-right text-base font-semibold tabular-nums" data-testid="delivery-total">
             {money(totals.total)}
           </dd>
-          {editing ? (
+          {pendingOrder && (
+            <>
+              <dt className="text-muted-foreground">Order value before changes</dt>
+              <dd className="text-right tabular-nums" data-testid="edit-total-before">
+                {money(pendingOrder.total)}
+              </dd>
+            </>
+          )}
+          {delivered && (
             <>
               <dt className="text-muted-foreground">Total before this edit</dt>
               <dd className="text-right tabular-nums" data-testid="edit-total-before">
-                {money(editing.total)}
+                {money(delivered.total)}
               </dd>
               <dt className="text-muted-foreground">Already paid or reduced</dt>
               <dd className="text-right tabular-nums">{settled ? money(settled) : "—"}</dd>
@@ -576,26 +584,11 @@ function DeliveryFormInner({
                 </>
               )}
             </>
-          ) : (
+          )}
+          {!editing && (
             <>
-              <dt className="text-muted-foreground">Previous outstanding</dt>
-              <dd className="text-right tabular-nums" data-testid="delivery-previous">
-                {money(previousOwed)}
-              </dd>
-              <dt className="text-muted-foreground">Total payable</dt>
-              <dd className="text-right font-medium tabular-nums" data-testid="delivery-payable">
-                {money(payable)}
-              </dd>
-              <dt className="text-muted-foreground">Received now</dt>
-              <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
-              <dt className="text-muted-foreground">Unpaid on this delivery</dt>
-              <dd className="text-right font-medium tabular-nums" data-testid="delivery-outstanding">
-                {outstandingAfter ? money(outstandingAfter) : "—"}
-              </dd>
-              <dt className="border-t pt-1.5 font-semibold">Shop owes after</dt>
-              <dd className={cn("border-t pt-1.5 text-right font-semibold tabular-nums", !owesAfter && received && "text-destructive")} data-testid="delivery-owes-after">
-                {owesAfter ? money(owesAfter) : "—"}
-              </dd>
+              <dt className="text-muted-foreground">Payment</dt>
+              <dd className="text-right text-muted-foreground">On delivery</dd>
             </>
           )}
         </dl>
@@ -609,12 +602,16 @@ function DeliveryFormInner({
             <dt className="text-muted-foreground">Gross profit</dt>
             <dd className={cn("text-right font-medium tabular-nums", totals.profit.units < 0n && "text-destructive")} data-testid="delivery-profit">
               {money(totals.profit)}
-              {margin !== null && <span className="text-xs font-normal text-muted-foreground"> ({margin.toFixed(1)}%)</span>}
+              {margin !== null && <span className="text-xs font-normal text-muted-foreground"> ({margin.toFixed(2)}%)</span>}
+            </dd>
+            <dt className="text-muted-foreground">Gross profit %</dt>
+            <dd className="text-right tabular-nums" data-testid="delivery-profit-percent">
+              {margin !== null ? `${margin.toFixed(2)}%` : "—"}
             </dd>
           </dl>
         </div>
         <dl className="grid grid-cols-[1fr_auto] gap-x-4 text-sm">
-          <dt className="text-muted-foreground">Shop potential profit (estimate)</dt>
+          <dt className="text-muted-foreground">Total shop margin (estimate)</dt>
           <dd className="text-right tabular-nums" data-testid="delivery-shop-profit">
             {money(totals.shopProfit)}
           </dd>
@@ -632,12 +629,18 @@ function DeliveryFormInner({
           </p>
         )}
         <div className="flex flex-col gap-2">
-          <Button type="button" className="h-10" onClick={review} disabled={pending}>
-            {pending && <Loader2 className="animate-spin" aria-hidden />}
-            {pending ? (editing ? "Saving changes…" : "Saving delivery…") : editing ? "Review changes" : "Review delivery"}
+          {pendingOrder && (
+            <Button type="button" className="h-10" onClick={() => document.getElementById("complete")?.scrollIntoView({ behavior: "smooth" })} variant="secondary">
+              <Truck aria-hidden />
+              Go to payment and delivery
+            </Button>
+          )}
+          <Button type="button" className="h-10" variant={pendingOrder ? "outline" : "default"} onClick={() => review("save")} disabled={pending} data-testid="review-save">
+            {pending && intent === "save" && <Loader2 className="animate-spin" aria-hidden />}
+            {pending && intent === "save" ? (editing ? "Saving changes…" : "Saving order…") : editing ? (pendingOrder ? "Save changes (keep pending)" : "Review changes") : "Review order"}
           </Button>
           <Button asChild variant="outline" className="h-9">
-            <Link href={editing ? `/deliveries/${editing.id}` : order ? `/orders/${order.id}` : "/deliveries"}>Cancel</Link>
+            <Link href={editing ? `/deliveries/${editing.id}` : "/orders"}>Cancel</Link>
           </Button>
         </div>
       </aside>
@@ -645,11 +648,15 @@ function DeliveryFormInner({
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent className="sm:max-w-2xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>{editing ? `Save changes to ${editing.number}?` : `Confirm delivery to ${shop?.name}?`}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {intent === "complete" ? `Complete delivery of ${label} to ${shop?.name}?` : editing ? `Save changes to ${label}?` : `Save order for ${shop?.name}?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {editing
-                ? "The old lines' stock goes back to their batches and these lines take theirs from exactly these batches. The invoice keeps its number; its payments stay as they are."
-                : "Stock is taken out of exactly these batches and the invoice is created. You can edit it later; every change is kept in its history."}
+              {intent === "complete"
+                ? "The order joins the shop's outstanding balance and the payment received is recorded (it pays this order first). Its stock was already taken when it was collected; any changes below are saved first."
+                : editing
+                  ? "The old lines' stock goes back to their batches and these lines take theirs from exactly these batches. It keeps its numbers; payments stay as they are."
+                  : "Stock is taken out of exactly these batches and the sale counts from the order date. The shop's balance changes only when the order is delivered. You can change it until then; every change is kept in its history."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-[50vh] overflow-auto rounded-lg border" data-testid="delivery-review">
@@ -686,39 +693,40 @@ function DeliveryFormInner({
             </table>
           </div>
           <dl className="ml-auto grid w-full max-w-xs grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
-            <dt className="font-semibold">Invoice total</dt>
+            <dt className="font-semibold">{delivered ? "Invoice total" : "Order value"}</dt>
             <dd className="text-right font-semibold tabular-nums" data-testid="review-total">
               {money(totals.total)}
             </dd>
-            {editing ? (
+            {editing && (
               <>
                 <dt className="text-muted-foreground">Total before</dt>
                 <dd className="text-right tabular-nums" data-testid="review-total-before">
                   {money(editing.total)}
                 </dd>
+              </>
+            )}
+            {delivered && (
+              <>
                 <dt className="text-muted-foreground">Outstanding after</dt>
                 <dd className="text-right tabular-nums">{outstandingAfterEdit ? money(outstandingAfterEdit) : "—"}</dd>
               </>
-            ) : (
+            )}
+            {intent === "complete" && (
               <>
                 <dt className="text-muted-foreground">Previous outstanding</dt>
                 <dd className="text-right tabular-nums">{money(previousOwed)}</dd>
                 <dt className="text-muted-foreground">Total payable</dt>
                 <dd className="text-right tabular-nums">{money(payable)}</dd>
-                <dt className="text-muted-foreground">Received now</dt>
-                <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
-                <dt className="text-muted-foreground">Shop owes after</dt>
+                <dt className="text-muted-foreground">Payment received</dt>
+                <dd className="text-right tabular-nums" data-testid="review-received">
+                  {received ? `${money(received)}${received.units > 0n ? ` · ${METHOD_LABEL[method]}` : ""}` : "—"}
+                </dd>
+                <dt className="text-muted-foreground">Unpaid on this order</dt>
+                <dd className="text-right tabular-nums">{outstandingAfter ? money(outstandingAfter) : "—"}</dd>
+                <dt className="text-muted-foreground">Final outstanding</dt>
                 <dd className="text-right font-medium tabular-nums" data-testid="review-owes-after">
                   {owesAfter ? money(owesAfter) : "—"}
                 </dd>
-                {order && shortOfOrder && (
-                  <>
-                    <dt className="text-muted-foreground">Rest of {order.number}</dt>
-                    <dd className="text-right" data-testid="review-order-after">
-                      {orderAfter === "keep" ? "Kept pending" : "Order closed"}
-                    </dd>
-                  </>
-                )}
               </>
             )}
             <dt className="text-muted-foreground">Gross profit (owner only)</dt>
@@ -733,7 +741,7 @@ function DeliveryFormInner({
                 formRef.current?.requestSubmit();
               }}
             >
-              {editing ? "Save changes" : "Confirm delivery"}
+              {intent === "complete" ? "Complete delivery" : editing ? "Save changes" : "Save order"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -805,7 +813,7 @@ function ProductGroup({
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
-              {group.batches.length === 1 ? "1 batch with stock." : `${group.batches.length} batches with stock, oldest received first.`} Tick each batch you deliver from.
+              {group.batches.length === 1 ? "1 batch with stock." : `${group.batches.length} batches with stock, oldest received first.`} Tick each batch to take it from.
             </p>
             {group.batches.map((batch) => {
               const allocation = group.allocations.find((a) => a.batchId === batch.id) ?? null;
@@ -862,7 +870,7 @@ function BatchRow({
   const pricesChanged = Boolean(allocation && allocation.retailPrice && !sameMoney(allocation.retailPrice, batch.retailPrice));
   const sourceHint = (value: string | undefined, def: typeof selling) => (def && value !== undefined && sameMoney(value, def.price) ? SOURCE_HINT[def.from] : undefined);
   const figures = check?.figures ?? null;
-  const margin = figures ? marginPercent(figures.profit, figures.total) : null;
+  const margin = figures ? marginPercent(figures.profit, figures.total, 2) : null;
   return (
     <div className={cn("rounded-lg border", allocation ? "border-foreground/40 bg-muted/30" : "")} data-testid="delivery-batch">
       <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5">
@@ -871,7 +879,7 @@ function BatchRow({
           checked={allocation !== null}
           onChange={(event) => onToggle(event.target.checked)}
           className="mt-1 size-4 accent-foreground"
-          aria-label={`Deliver from batch ${batch.number}, ${formatQuantity(batch.available)} ${unit} available`}
+          aria-label={`Take from batch ${batch.number}, ${formatQuantity(batch.available)} ${unit} available`}
           aria-invalid={serverError("batchId") ? true : undefined}
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -901,7 +909,7 @@ function BatchRow({
               value={allocation.quantity}
               inputMode={allowsDecimal ? "decimal" : "numeric"}
               error={serverError("quantity") ?? check?.quantityProblem ?? undefined}
-              hint={check?.after ? `${formatQuantity(plain(check.after))} ${unit} left in this batch after delivery` : undefined}
+              hint={check?.after ? `${formatQuantity(plain(check.after))} ${unit} left in this batch after this order` : undefined}
               onChange={(quantity) => onChange({ quantity })}
               autoFocus={allocation.quantity === ""}
             />
@@ -931,7 +939,7 @@ function BatchRow({
                 onChange={(event) => onChange({ saveAsBatchPrices: event.target.checked })}
               />
               <span>
-                Use this shop retail price for <span className="font-medium text-foreground">future deliveries from batch {batch.number}</span>. Invoices already issued keep
+                Use this shop retail price for <span className="font-medium text-foreground">future orders from batch {batch.number}</span>. Invoices already issued keep
                 their own prices.
               </span>
             </label>
@@ -951,7 +959,7 @@ function BatchRow({
             <Figure label="Cost (this batch)" value={figures ? money(figures.cost) : "—"} testId="allocation-cost" />
             <Figure
               label="Gross profit"
-              value={figures ? `${money(figures.profit)}${margin !== null ? ` (${margin.toFixed(1)}%)` : ""}` : "—"}
+              value={figures ? `${money(figures.profit)}${margin !== null ? ` (${margin.toFixed(2)}%)` : ""}` : "—"}
               testId="allocation-profit"
               negative={Boolean(figures && figures.profit.units < 0n)}
             />

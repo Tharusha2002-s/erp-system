@@ -69,13 +69,14 @@ export function deliveryTotals(lines: AllocationFigures[]): DeliveryTotals {
 }
 
 /** Gross margin as a percentage of the sale (one decimal), or null for a zero sale. */
-export function marginPercent(profit: Fixed, total: Fixed): number | null {
+export function marginPercent(profit: Fixed, total: Fixed, places = 1): number | null {
   if (total.units === 0n) return null;
-  // tenths of a percent = profit / total x 1000 (both 2 dp), rounded half away from zero
-  const num = profit.units * 1000n * (total.units < 0n ? -1n : 1n);
+  // percent in 10^-places = profit / total x 100 x 10^places (both 2 dp), rounded half away from zero
+  const scale = 10n ** BigInt(places);
+  const num = profit.units * 100n * scale * (total.units < 0n ? -1n : 1n);
   const den = total.units < 0n ? -total.units : total.units;
   const magnitude = ((num < 0n ? -num : num) * 2n + den) / (2n * den);
-  return Number(num < 0n ? -magnitude : magnitude) / 10;
+  return Number(num < 0n ? -magnitude : magnitude) / Number(scale);
 }
 
 export type PriceWarning = "BELOW_COST" | "RETAIL_BELOW_DISTRIBUTOR";
@@ -133,7 +134,7 @@ export function priceDefaults(
 
 // ------------------------------------------------- customer-facing invoice ---
 
-/** A delivery line as the SHOP may see it: no batch, no cost, no profit. */
+/** A delivery line as the SHOP may see it: no cost, no profit (the batch number only, T134). */
 export type CustomerLine = {
   productId: string;
   displayName: string;
@@ -146,9 +147,11 @@ export type CustomerLine = {
   retailPrice: string;
   lineTotal: string;
   shopProfit: string;
+  /** The batch number it came from (T134: printed on the A4 invoice). */
+  batch?: string;
 };
 
-export type CustomerRow = CustomerLine & { shopProfitPerUnit: string };
+export type CustomerRow = CustomerLine & { shopProfitPerUnit: string; batches: string[] };
 
 /**
  * Does the shop invoice / receipt show "Previous balance" and "Total
@@ -164,7 +167,7 @@ export function hasPreviousBalance(invoice: { status: RecordStatus; previousBala
 /**
  * Rows printed on the shop invoice. Allocations of the same product at the
  * same selling and retail prices (e.g. two batches) are one row for the shop,
- * because batches are internal; different prices stay separate rows. Totals
+ * listing its batch numbers; different prices stay separate rows. Totals
  * add the stored line totals, so the invoice total always equals the sum.
  */
 export function customerInvoiceRows(lines: CustomerLine[]): CustomerRow[] {
@@ -177,10 +180,11 @@ export function customerInvoiceRows(lines: CustomerLine[]): CustomerRow[] {
       existing.quantity = plus(existing.quantity, line.quantity, 3);
       existing.lineTotal = plus(existing.lineTotal, line.lineTotal, 2);
       existing.shopProfit = plus(existing.shopProfit, line.shopProfit, 2);
+      if (line.batch && !existing.batches.includes(line.batch)) existing.batches.push(line.batch);
       continue;
     }
     const perUnit = subtract(parseFixed(line.retailPrice, 2)!, parseFixed(line.distributorPrice, 2)!);
-    const row = { ...line, shopProfitPerUnit: toPlainString(perUnit) };
+    const row = { ...line, shopProfitPerUnit: toPlainString(perUnit), batches: line.batch ? [line.batch] : [] };
     byKey.set(key, row);
     rows.push(row);
   }

@@ -23,12 +23,13 @@ export default function NewShopPage({ searchParams }: PageProps<"/shops/new">) {
 
 async function NewShop({ searchParams }: { searchParams: PageProps<"/shops/new">["searchParams"] }) {
   // Opened from the delivery form ("+ New shop"): go back to the delivery afterwards.
-  const forDelivery = first(await searchParams, "then") === "delivery";
+  const then = first(await searchParams, "then");
+  const forDelivery = then === "order" || then === "delivery";
   await io(); // rendered per request: each form gets its own request id (a retried save creates the shop once)
-  const back = forDelivery ? { href: "/deliveries/new", label: "New delivery" } : { href: "/shops", label: "All shops" };
+  const back = forDelivery ? { href: "/orders/new", label: "Collect order" } : { href: "/shops", label: "All shops" };
   return (
     <>
-      <PageIntro back={back} description={forDelivery ? "After saving you'll return to the delivery with this shop selected." : undefined} />
+      <PageIntro back={back} description={forDelivery ? "After saving you'll return to the order with this shop selected." : undefined} />
       <PageHeading>New shop</PageHeading>
       <Card>
         <CardContent>
@@ -40,7 +41,7 @@ async function NewShop({ searchParams }: { searchParams: PageProps<"/shops/new">
             statusDescription="Inactive shops keep their invoices and balances but aren't offered for new deliveries."
             submitLabel={forDelivery ? "Create shop and continue" : "Create shop"}
             cancelHref={back.href}
-            hidden={{ requestId: randomUUID(), ...(forDelivery ? { then: "delivery" } : {}) }}
+            hidden={{ requestId: randomUUID(), ...(forDelivery ? { then: "order" } : {}) }}
           />
         </CardContent>
       </Card>

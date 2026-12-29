@@ -142,9 +142,9 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     line(10, 4);
     const isOrder = data.kind === "order";
     if (isOrder) {
-      // T132: an order confirmation, never mistaken for a sales invoice.
+      // T134: an order confirmation, never mistaken for a sales invoice.
       lines("ORDER CONFIRMATION", size.heading, 800, "center");
-      lines("NOT A SALES INVOICE", size.base, 800, "center");
+      lines("PENDING DELIVERY", size.base, 800, "center");
     } else {
       font(size.heading, 700);
       y += size.heading * 1.25;
@@ -167,8 +167,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
 
     // Items
     if (wide) {
-      // An order has no retail price column (T132).
-      const cols = (isOrder ? [0.42, 0.16, 0.2, 0.22] : [0.3, 0.14, 0.17, 0.17, 0.22]).map((f) => f * inner);
+      const cols = [0.3, 0.14, 0.17, 0.17, 0.22].map((f) => f * inner);
       const last = cols.length - 1;
       const xs = cols.reduce<number[]>((acc, w, i) => [...acc, i === 0 ? pad : acc[i - 1] + cols[i - 1]], []);
       const cell = (t: string, i: number, weight: number) => {
@@ -176,20 +175,13 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
         fit(t, size.small, weight, cols[i] - 8);
         text(t, right ? (i === last ? W - pad : xs[i] + cols[i] - 8) : xs[i], right ? "right" : "left");
       };
-      const headers = isOrder
-        ? [
-            ["Item", ""],
-            ["Qty/", "Unit"],
-            ["Unit", "Price"],
-            ["Total", ""],
-          ]
-        : [
-            ["Item", ""],
-            ["Qty/", "Unit"],
-            ["Unit", "Price"],
-            ["Retail", "Price"],
-            ["Total", ""],
-          ];
+      const headers = [
+        ["Item", ""],
+        ["Qty/", "Unit"],
+        ["Unit", "Price"],
+        ["Retail", "Price"],
+        ["Total", ""],
+      ];
       for (const row of [0, 1]) {
         y += size.small * 1.2;
         headers.forEach((h, i) => h[row] && cell(h[row], i, 700));
@@ -206,7 +198,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
         y = top + size.small * 1.3;
         cell(`${r.qty} ${r.unit}`, 1, 400);
         cell(r.unitPrice, 2, 400);
-        if (!isOrder) cell(r.retailPrice, 3, 400);
+        cell(r.retailPrice, 3, 400);
         cell(r.total, last, 400);
         y = top + size.small * 1.3 * Math.max(1, nameLines.length);
         line(6, 1, [2, 4]);
@@ -216,13 +208,13 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
       const totalWidth = ctx.measureText("Total").width;
       y += size.small * 1.3;
       text("Total", W - pad, "right");
-      const head = isOrder ? "Item / Qty x Price" : "Item / Qty x Price (Retail)";
+      const head = "Item / Qty x Price (Retail)";
       fit(head, size.small, 700, inner - totalWidth - gapX);
       text(head, pad);
       line(8, 3);
       for (const r of data.rows) {
         lines(r.name, size.small, 700);
-        const detail = isOrder ? `${r.qty} ${r.unit} x ${r.unitPrice}` : `${r.qty} ${r.unit} x ${r.unitPrice} (${r.retailPrice})`;
+        const detail = `${r.qty} ${r.unit} x ${r.unitPrice} (${r.retailPrice})`;
         font(size.small, 400);
         const rowTotalWidth = ctx.measureText(r.total).width;
         if (ctx.measureText(detail).width + gapX + rowTotalWidth <= inner) {
@@ -239,8 +231,9 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
     }
 
     pair("Total Products", String(data.productCount), size.base, 600, 700);
+    if (data.quantityTotal) pair("Total Quantity", data.quantityTotal, size.base, 600, 700);
     line(4, 4);
-    pair(isOrder ? "EXPECTED TOTAL" : "TOTAL", data.total, size.total, 800, 800);
+    pair(isOrder ? "ORDER TOTAL" : "TOTAL", data.total, size.total, 800, 800);
     line(8, 3);
     if (!isOrder) {
       pair("Amount Paid", data.paid, size.base, 600, 400);
@@ -255,6 +248,7 @@ export function drawReceipt(canvas: HTMLCanvasElement, data: ReceiptData, paper:
       pair("This Delivery", data.summary.total, size.base, 600, 400);
       pair("Total Payable", data.summary.payable, size.base, 700, 700);
       pair("Received Today", data.summary.received, size.base, 600, 400);
+      if (data.summary.method) pair("Payment Method", data.summary.method, size.base, 600, 400);
       pair("This Delivery Unpaid", data.summary.unpaid, size.base, 600, 400);
       pair("Final Outstanding", data.summary.final, Math.round((size.base + size.total) / 2), 800, 800);
       line(8, 3);

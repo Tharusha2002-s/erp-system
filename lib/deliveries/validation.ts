@@ -3,7 +3,7 @@ import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/valida
 import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
 import { REALISTIC_DAY_TEXT, isCalendarDay, isRealisticDay } from "@/lib/time";
 import { formatMoney } from "@/lib/format";
-import { type AfterDelivery, maxReceivable } from "@/lib/orders/rules";
+import { deliveryDayProblem, maxReceivable } from "@/lib/orders/rules";
 
 /**
  * Server-side validation of the delivery form (SRS 7.4). The browser's
@@ -51,13 +51,19 @@ export type ValidDeliveryLine = {
 /**
  * Editing a posted invoice (T121): the batches the invoice already holds (their
  * available quantity already includes what it holds) and whether the shop stays
- * the same. An edit has no payment fields and needs a reason.
+ * the same. An edit has no payment fields and needs a reason, except an order
+ * still waiting for delivery (T134: changing it before delivery is normal).
+ * A delivered order's date can't move past the day it was delivered.
  */
-export type EditContext = { held: ReadonlySet<string>; shopUnchanged: boolean };
+export type EditContext = { held: ReadonlySet<string>; shopUnchanged: boolean; pending?: boolean; deliveredOn?: string | null };
 
+/**
+ * A collected order (T134) or the changes to an invoice. No payment: money is
+ * received when an order is delivered (validateCompletion).
+ */
 export type ValidDelivery = {
   requestId: string;
-  /** Why the invoice was edited (edits only). */
+  /** Why the invoice was edited (edits only; may be empty for an order not yet delivered). */
   reason: string | null;
   shopId: string;
   deliveryDate: string;
@@ -67,10 +73,6 @@ export type ValidDelivery = {
   total: string;
   cogs: string;
   shopProfit: string;
-  payment: { amount: string; method: PaymentMethodValue | null; reference: string | null };
-  /** T132: the shop order this delivery fulfils, and what happens to anything delivered short of it. */
-  orderId: string | null;
-  orderAfter: AfterDelivery;
 };
 
 type Errors = Record<string, string[]>;
@@ -111,8 +113,6 @@ export function validateDelivery(
     shop: { isActive: boolean } | null;
     batches: Map<string, DeliveryBatchInfo>;
     edit?: EditContext;
-    /** T132: what the shop owes before this delivery (new deliveries): money received may pay it too. */
-    previousOutstanding?: string;
   },
 ): { ok: true; value: ValidDelivery } | { ok: false; errors: Errors } {
   const errors: Errors = {};
@@ -124,18 +124,19 @@ export function validateDelivery(
   const requestId = text(formData.get("requestId"));
   if (!edit && !UUID_RE.test(requestId)) fail("form", "This form has expired. Reload the page and try again.");
   const reason = text(formData.get("editReason"));
-  if (edit && reason.length < 3) fail("editReason", "Say why the invoice is being changed (at least 3 characters).");
+  if (edit && !edit.pending && reason.length < 3) fail("editReason", "Say why the invoice is being changed (at least 3 characters).");
   else if (edit && reason.length > 500) fail("editReason", "Use 500 characters or fewer.");
 
   const shopId = text(formData.get("shopId"));
-  if (!shopId) fail("shopId", "Choose the shop you're delivering to.");
+  if (!shopId) fail("shopId", "Choose the shop.");
   else if (!UUID_RE.test(shopId) || !context.shop) fail("shopId", "Choose a valid shop.");
-  else if (!context.shop.isActive && !edit?.shopUnchanged) fail("shopId", "This shop is inactive. Reactivate it before delivering.");
+  else if (!context.shop.isActive && !edit?.shopUnchanged) fail("shopId", "This shop is inactive. Reactivate it before selling to it.");
 
   const deliveryDate = text(formData.get("deliveryDate"));
   const validDate = isCalendarDay(deliveryDate);
-  if (!validDate) fail("deliveryDate", "Enter the delivery date.");
+  if (!validDate) fail("deliveryDate", edit && !edit.pending && edit.deliveredOn === undefined ? "Enter the delivery date." : "Enter the order date.");
   else if (!isRealisticDay(deliveryDate)) fail("deliveryDate", REALISTIC_DAY_TEXT);
+  else if (edit?.deliveredOn && deliveryDate > edit.deliveredOn) fail("deliveryDate", `The order date can't be after the day it was delivered (${edit.deliveredOn}).`);
 
   const invoiceNote = text(formData.get("invoiceNote"));
   if (invoiceNote.length > 500) fail("invoiceNote", "Use 500 characters or fewer.");
@@ -148,26 +149,26 @@ export function validateDelivery(
   if (!lines) {
     fail("lines", "The delivery lines couldn't be read. Reload the page and try again.");
   } else if (lines.length === 0) {
-    fail("lines", "Add at least one product and choose the batch to deliver from.");
+    fail("lines", "Add at least one product and choose the batch to take it from.");
   } else if (lines.length > MAX_LINES) {
-    fail("lines", `A delivery can have at most ${MAX_LINES} batch lines.`);
+    fail("lines", `An order can have at most ${MAX_LINES} batch lines.`);
   } else {
     const seen = new Set<string>();
     lines.forEach((line, index) => {
       const key = (field: string) => `lines.${index}.${field}`;
       const batch = UUID_RE.test(line.batchId) ? context.batches.get(line.batchId) : undefined;
       if (!batch) {
-        fail(key("batchId"), "Choose a batch to deliver from.");
+        fail(key("batchId"), "Choose a batch to take it from.");
         return;
       }
       if (seen.has(batch.id)) {
-        fail(key("batchId"), `Batch ${batch.number} is already on this delivery. Change its quantity instead.`);
+        fail(key("batchId"), `Batch ${batch.number} is already on this order. Change its quantity instead.`);
         return;
       }
       seen.add(batch.id);
       // An edit may keep a batch the invoice already holds even if the product was deactivated since.
       if (!batch.product.isActive && !edit?.held.has(batch.id)) {
-        fail(key("batchId"), `${batch.product.nameEn} is inactive and can't be delivered.`);
+        fail(key("batchId"), `${batch.product.nameEn} is inactive and can't be sold.`);
         return;
       }
       if (batch.status !== "ACTIVE") {
@@ -175,7 +176,7 @@ export function validateDelivery(
         return;
       }
       if (validDate && batch.receivedDay && deliveryDate < batch.receivedDay) {
-        fail("deliveryDate", `Batch ${batch.number} was received on ${batch.receivedDay}; the delivery can't be dated earlier.`);
+        fail("deliveryDate", `Batch ${batch.number} was received on ${batch.receivedDay}; the sale can't be dated earlier.`);
       }
 
       const quantity = parseFixed(line.quantity, 3, 11);
@@ -217,31 +218,7 @@ export function validateDelivery(
   const totals = deliveryTotals(figures);
   if (compare(totals.total, MAX_MONEY) > 0) fail("lines", "The invoice total is too large.");
 
-  // Amount received now (SRS 7.4 step 10, FR-PAY-01): full, partial or nothing.
-  // An edit never takes money: payments are separate records (Collect payment).
-  const amountRaw = edit ? "0" : text(formData.get("amountReceived")) || "0";
-  const amount = parseFixed(amountRaw, 2, 12);
-  if (!amount) fail("amountReceived", "Enter an amount of 0 or more (up to 2 decimals).");
-  else if (Object.keys(errors).length === 0) {
-    // T132: up to everything the shop owes with this delivery (it pays this invoice first, then the oldest).
-    // No advance payments: money is always allocated to something owed.
-    const limit = context.previousOutstanding === undefined ? totals.total : parseFixed(maxReceivable(context.previousOutstanding, fmt(totals.total)), 2, 13)!;
-    if (compare(amount, limit) > 0) {
-      fail(
-        "amountReceived",
-        context.previousOutstanding === undefined || parseFixed(context.previousOutstanding, 2, 13)?.units === 0n
-          ? "The amount received can't be more than the invoice total."
-          : `The amount received can't be more than the shop owes with this delivery (${formatMoney(fmt(limit))}).`,
-      );
-    }
-  }
-  const methodRaw = edit ? "" : text(formData.get("paymentMethod"));
-  const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
-  if (amount && amount.units > 0n && !method) fail("paymentMethod", "Choose how the shop paid.");
-  const reference = edit ? "" : text(formData.get("paymentReference"));
-  if (reference.length > 100) fail("paymentReference", "Use 100 characters or fewer.");
-
-  if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {
     ok: true,
     value: {
@@ -255,11 +232,56 @@ export function validateDelivery(
       total: fmt(totals.total),
       cogs: fmt(totals.cost),
       shopProfit: fmt(totals.shopProfit),
-      payment: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: amount.units > 0n ? reference || null : null },
-      orderId: !edit && UUID_RE.test(text(formData.get("orderId"))) ? text(formData.get("orderId")) : null,
-      orderAfter: text(formData.get("orderAfter")) === "close" ? "close" : "keep",
     },
   };
+}
+
+export type ValidCompletion = { deliveredOn: string; amount: string; method: PaymentMethodValue | null; reference: string | null };
+
+/**
+ * Completing an order's delivery (T134): the day it was delivered (not before
+ * its order date) and the money received now: full, part or nothing (0). It
+ * pays this order first, then what the shop owed before, never more than
+ * everything the shop owes with it (no advance payments).
+ */
+export function validateCompletion(
+  formData: FormData,
+  context: { orderDay: string; previousOutstanding: string; total: string },
+): { ok: true; value: ValidCompletion } | { ok: false; errors: Errors } {
+  const errors: Errors = {};
+  const fail = (key: string, message: string) => {
+    (errors[key] ??= []).push(message);
+  };
+  const deliveredOn = text(formData.get("deliveredOn"));
+  if (!isCalendarDay(deliveredOn)) fail("deliveredOn", "Enter the delivery date.");
+  else if (!isRealisticDay(deliveredOn)) fail("deliveredOn", REALISTIC_DAY_TEXT);
+  else {
+    const problem = deliveryDayProblem(context.orderDay, deliveredOn);
+    if (problem) fail("deliveredOn", problem);
+  }
+
+  const amount = parseFixed(text(formData.get("amountReceived")) || "0", 2, 12);
+  if (!amount) fail("amountReceived", "Enter an amount of 0 or more (up to 2 decimals).");
+  else {
+    const limit = parseFixed(maxReceivable(context.previousOutstanding, context.total), 2, 13)!;
+    if (compare(amount, limit) > 0) {
+      fail(
+        "amountReceived",
+        parseFixed(context.previousOutstanding, 2, 13)?.units === 0n
+          ? "The amount received can't be more than the order total."
+          : `The amount received can't be more than the shop owes with this order (${formatMoney(fmt(limit))}).`,
+      );
+    }
+  }
+  const methodRaw = text(formData.get("paymentMethod"));
+  const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
+  if (amount && amount.units > 0n && !method) fail("paymentMethod", "Choose how the shop paid.");
+  const reference = text(formData.get("paymentReference"));
+  if (reference.length > 100) fail("paymentReference", "Use 100 characters or fewer.");
+
+  if (Object.keys(errors).length > 0 || !amount) return { ok: false, errors };
+  const paid = amount.units > 0n;
+  return { ok: true, value: { deliveredOn, amount: fmt(amount), method: paid ? method : null, reference: paid ? reference || null : null } };
 }
 
 function trimZeros(value: string): string {

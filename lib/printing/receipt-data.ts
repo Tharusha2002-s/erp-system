@@ -2,6 +2,7 @@ import { customerInvoiceRows, hasPreviousBalance } from "@/lib/deliveries/rules"
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
 import type { OrderConfirmation } from "@/lib/orders/queries";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
+import { PAYMENT_METHOD_LABEL } from "@/lib/finance/rules";
 
 /**
  * What the shop's thermal receipt prints (owner's design, Stage 9): business
@@ -16,7 +17,7 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
  * none of those can reach the receipt, its image, its PDF or the printer.
  */
 export type ReceiptData = {
-  /** T132: an order confirmation prints the same way, titled ORDER CONFIRMATION, with no payment lines. */
+  /** T134: an order confirmation prints the same way, titled ORDER CONFIRMATION – PENDING DELIVERY, with no payment lines. */
   kind?: "invoice" | "order";
   business: { name: string; address: string | null; phone: string | null; email: string | null; signatoryName: string | null; signatoryTitle: string | null; footer: string };
   number: string;
@@ -28,6 +29,8 @@ export type ReceiptData = {
   rows: { name: string; qty: string; unit: string; unitPrice: string; retailPrice: string; total: string }[];
   /** "Total Products": the product lines on the invoice (each row once, never the quantities). */
   productCount: number;
+  /** T134 order confirmation: the total quantity of the order. */
+  quantityTotal?: string;
   total: string;
   paid: string;
   outstanding: string;
@@ -42,7 +45,7 @@ export type ReceiptData = {
    * owed before, this delivery, total payable, received today, unpaid on this
    * delivery, and what it owes after. Printed instead of `balance`.
    */
-  summary?: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string } | null;
+  summary?: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string; method?: string | null } | null;
   /** The shop's own estimated margin at its retail prices; null when Settings hide it. */
   shopMargin: string | null;
   note: string | null;
@@ -101,6 +104,7 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
           received: money(invoice.paymentSummary.received),
           unpaid: money(invoice.paymentSummary.unpaid),
           final: money(invoice.paymentSummary.final),
+          method: invoice.paymentMethod ? PAYMENT_METHOD_LABEL[invoice.paymentMethod] : null,
         }
       : null,
     shopMargin: invoice.showShopProfit && !voided ? money(invoice.shopProfit) : null,
@@ -110,8 +114,10 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
 }
 
 /**
- * T132: the order confirmation for the thermal printer, from the shop-facing
- * OrderConfirmation only (no balance, payment, cost or profit).
+ * T134: the ORDER CONFIRMATION – PENDING DELIVERY for the thermal printer,
+ * from the shop-facing OrderConfirmation only (no balance, payment, cost or
+ * profit). One row per batch: product (code, batch number), quantity, selling
+ * price, shop retail price and line total.
  */
 export function orderReceiptDataOf(order: OrderConfirmation): ReceiptData {
   const [y, m, d] = order.date.split("-");
@@ -125,30 +131,31 @@ export function orderReceiptDataOf(order: OrderConfirmation): ReceiptData {
       email: order.business.email,
       signatoryName: order.business.signatoryName,
       signatoryTitle: order.business.signatoryTitle,
-      footer: "Order confirmation – not a sales invoice. Payment is due on delivery.",
+      footer: "Order confirmation. The sales invoice is given on delivery.",
     },
     number: order.number,
     date: `${d}/${m}/${y}`,
     time: timeOf(order.issuedAt, order.timezone),
-    voided: order.cancelled,
+    voided: order.state === "CANCELLED",
     paymentStatus: "",
     shop: { name: order.shop.name, owner: order.shop.ownerName, address: order.shop.address, phone: order.shop.phone },
     rows: order.lines.map((l) => ({
-      name: l.displayName,
+      name: [l.displayName, [l.sku, l.batch].filter(Boolean).join(" · ")].join(" – "),
       qty: formatQuantity(l.quantity),
       unit: l.unitSymbol,
-      unitPrice: formatUnitPrice(l.unitPrice),
-      retailPrice: "",
+      unitPrice: formatUnitPrice(l.price),
+      retailPrice: formatUnitPrice(l.retailPrice),
       total: formatUnitPrice(l.lineTotal),
     })),
-    productCount: order.lines.length,
+    productCount: order.products,
+    quantityTotal: formatQuantity(order.quantity),
     total: money(order.total),
     paid: "",
     outstanding: "",
     balance: null,
     summary: null,
-    shopMargin: null,
-    note: null,
+    shopMargin: order.showShopMargin && order.state !== "CANCELLED" ? money(order.shopMargin) : null,
+    note: order.note,
     paper: order.business.receiptPaperMm,
   };
 }

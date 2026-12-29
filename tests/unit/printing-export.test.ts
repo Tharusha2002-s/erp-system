@@ -167,6 +167,9 @@ describe("thermal receipt data", () => {
     balanceDue: "2833.33",
     paymentSummary: null,
     orderNumber: null,
+    pending: false,
+    deliveredOn: null,
+    paymentMethod: null,
     paymentStatus: "PARTIALLY_PAID",
     note: null,
     currency: "LKR",
@@ -220,32 +223,49 @@ describe("thermal receipt data", () => {
     const summary = { previous: "5000.00", total: "3833.33", payable: "8833.33", received: "6000.00", unpaid: "0.00", final: "2833.33" };
     const r = receiptDataOf({ ...invoice, previousBalance: "5000.00", balanceDue: "7833.33", paymentSummary: summary });
     assert.equal(r.balance, null);
-    assert.deepEqual(r.summary, { previous: "Rs. 5,000.00", total: "Rs. 3,833.33", payable: "Rs. 8,833.33", received: "Rs. 6,000.00", unpaid: "Rs. 0.00", final: "Rs. 2,833.33" });
+    assert.deepEqual(r.summary, { previous: "Rs. 5,000.00", total: "Rs. 3,833.33", payable: "Rs. 8,833.33", received: "Rs. 6,000.00", unpaid: "Rs. 0.00", final: "Rs. 2,833.33", method: null });
+    // T134: how the money received at delivery was paid.
+    assert.equal(receiptDataOf({ ...invoice, paymentSummary: summary, paymentMethod: "BANK_TRANSFER" }).summary?.method, "Bank transfer");
   });
-  it("an order confirmation has no payment, balance or margin lines, and no retail prices (T132)", () => {
+  it("an order confirmation (T134): per batch with retail prices and the shop margin; no payment or balance lines", () => {
     const order = {
+      id: "0190a000-0000-7000-8000-00000000d001",
       number: "ORD-2026-000001",
+      invoiceNumber: "INV-2026-000100",
       date: "2026-12-29",
       issuedAt: "2026-12-29T04:00:00.000Z",
       timezone: "Asia/Colombo",
-      cancelled: false,
-      business: { ...invoice.business },
+      state: "PENDING_DELIVERY" as const,
+      business: { ...invoice.business, registrationNo: null, logoUrl: null, receiptPaperMm: 80 as const },
+      showShopMargin: true,
       shop: invoice.shop,
-      lines: [{ displayName: "සබන්", nameEn: "Soap", unit: "Piece", unitSymbol: "pcs", quantity: "10", unitPrice: "150.00", lineTotal: "1500.00" }],
-      total: "1500.00",
+      lines: [
+        { id: "l1", displayName: "සබන්", nameEn: "Soap", sku: "SOAP-1", batch: "B-2026-000053", unit: "Packet", unitSymbol: "pkt", quantity: "2", price: "760.00", retailPrice: "1000.00", lineTotal: "1520.00", shopMargin: "480.00" },
+      ],
+      products: 1,
+      quantity: "2",
+      total: "1520.00",
+      shopMargin: "480.00",
+      note: null,
       currency: "LKR",
     };
     const r = orderReceiptDataOf(order);
     assert.equal(r.kind, "order");
-    assert.equal(r.total, "Rs. 1,500.00");
+    assert.equal(r.total, "Rs. 1,520.00");
+    assert.equal(r.quantityTotal, "2");
     assert.equal(r.paid, "");
     assert.equal(r.outstanding, "");
     assert.equal(r.balance, null);
     assert.equal(r.summary, null);
-    assert.equal(r.shopMargin, null);
-    assert.equal(r.rows[0].retailPrice, "");
-    assert.match(r.business.footer, /not a sales invoice/i);
+    assert.equal(r.shopMargin, "Rs. 480.00");
+    assert.equal(r.rows[0].retailPrice, "1,000.00");
+    assert.match(r.rows[0].name, /SOAP-1 · B-2026-000053/);
+    assert.match(r.business.footer, /sales invoice is given on delivery/i);
     assert.equal(receiptProblem(r), null);
+    // No buying price, cost or profit can reach it: the confirmation has none.
+    assert.equal(JSON.stringify(r).includes("750"), false);
+    assert.equal(orderReceiptDataOf({ ...order, state: "CANCELLED" }).voided, true);
+    assert.equal(orderReceiptDataOf({ ...order, showShopMargin: false }).shopMargin, null);
   });
   it("refuses an empty or broken receipt", () => {
     const r = receiptDataOf(invoice);

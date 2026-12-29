@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { formatMoney } from "../../lib/format";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
 import { queryOne, withTestDb } from "./fixtures/db";
-import { OWNER, expect, login, test } from "./helpers";
+import { OWNER, completeDelivery, expect, login, test } from "./helpers";
 
 /**
  * Business balance (T129, owner's decisions 28 Dec 2026), end to end: the
@@ -147,20 +147,21 @@ test.describe("business balance (T129)", () => {
     const before = await expectPage(page);
     const cashBefore = await row<{ c: string }>("SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::numeric(14,2)::text AS c FROM cashbook_entries");
 
-    await page.goto("/deliveries/new");
+    await page.goto("/orders/new");
     await v(page.getByRole("combobox", { name: "Search shops" })).fill("Balance Spec Shop");
     await v(page.getByRole("option", { name: /Balance Spec Shop/ })).first().click();
-    await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill("Balance Spec Soap");
+    await v(page.getByRole("combobox", { name: "Search products" })).fill("Balance Spec Soap");
     await v(page.getByRole("option", { name: /Balance Spec Soap/ })).first().click();
     const batch = v(page.getByTestId("delivery-batch")).filter({ hasText: "B-BAL-001" });
-    await batch.getByRole("checkbox", { name: /Deliver from batch B-BAL-001\b/ }).check();
+    await batch.getByRole("checkbox", { name: /Take from batch B-BAL-001\b/ }).check();
     await batch.getByLabel(/^Quantity/).fill("4");
     await batch.getByLabel("Your price / unit").fill("80");
     await batch.getByLabel("Shop retail price / unit").fill("95");
-    await v(page.getByLabel("Amount received now")).fill("320");
-    await v(page.getByRole("button", { name: "Review delivery" })).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+    await v(page.getByRole("button", { name: "Review order" })).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
     await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
+    // T134: collected, then delivered with the money received.
+    await completeDelivery(page, page.url().match(/deliveries\/([0-9a-f-]{36})/)![1], { amount: "320" });
 
     const after = await expectPage(page);
     expect(after.current).toBe(before.current); // no automatic change

@@ -39,10 +39,10 @@ async function newPurchase(page: Page) {
 }
 
 async function newDelivery(page: Page): Promise<Locator> {
-  await page.goto("/deliveries/new");
+  await page.goto("/orders/new");
   await v(page.getByRole("combobox", { name: "Search shops" })).fill("Retail Price Shop");
   await v(page.getByRole("option", { name: /Retail Price Shop/ })).first().click();
-  await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill("RP-MILK");
+  await v(page.getByRole("combobox", { name: "Search products" })).fill("RP-MILK");
   await v(page.getByRole("option", { name: /Milk Powder RP/ })).first().click();
   const group = v(page.getByTestId("delivery-product")).filter({ hasText: "Milk Powder RP" });
   await expect(group.getByTestId("delivery-batch").first()).toBeVisible();
@@ -53,7 +53,7 @@ function batchRow(group: Locator, number: string) {
   const row = group.getByTestId("delivery-batch").filter({ hasText: number });
   return {
     row,
-    tick: row.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${number}\\b`) }),
+    tick: row.getByRole("checkbox", { name: new RegExp(`Take from batch ${number}\\b`) }),
     quantity: row.getByLabel(/^Quantity/),
     selling: row.getByLabel("Your price / unit"),
     retail: row.getByLabel("Shop retail price / unit"),
@@ -62,8 +62,8 @@ function batchRow(group: Locator, number: string) {
 }
 
 async function confirmDelivery(page: Page): Promise<string> {
-  await v(page.getByRole("button", { name: "Review delivery" })).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+  await v(page.getByRole("button", { name: "Review order" })).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
   await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
   return page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
 }
@@ -192,7 +192,7 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     await expect(b1.selling).toHaveValue("2200.00"); // our price from the last delivery
     await b1.quantity.fill("1");
     await b1.retail.fill("2600");
-    await expect(b1.row.getByTestId("save-batch-prices")).toContainText(`future deliveries from batch ${batch.withRetail}`);
+    await expect(b1.row.getByTestId("save-batch-prices")).toContainText(`future orders from batch ${batch.withRetail}`);
     await b1.keep.check();
     const d2 = await confirmDelivery(page);
     expect(await row("SELECT recommended_retail_price::text AS retail, recommended_unit_price::text AS selling FROM stock_batches WHERE batch_number = $1", [batch.withRetail])).toEqual({
@@ -235,15 +235,21 @@ test.describe("shop retail price from purchasing to deliveries", () => {
     expect(await row("SELECT shop_retail_unit_price::text AS retail FROM delivery_lines WHERE delivery_id = $1", [firstInvoice])).toEqual({ retail: "2500.00" });
   });
 
-  test("the shop's receipt and invoice show selling and retail prices, never buying costs", async ({ page }) => {
+  test("the shop's receipt, confirmation and invoice show selling and retail prices, never buying costs", async ({ page }) => {
     await login(page);
-    for (const path of ["receipt", "invoice"]) {
+    // T134: an order not yet delivered prints its order confirmation (the invoice page leads there);
+    // batch numbers are printed on it, buying prices and costs never are.
+    for (const path of ["receipt", "invoice", "confirmation"]) {
       const html = await (await page.request.get(`/deliveries/${firstInvoice}/${path}`)).text();
-      for (const secret of ["2000.0000", "2,000.00", batch.withRetail, batch.withoutRetail, "Retail Price Supplier", "cogs", "unitCost"]) {
+      // (The invoice page of an order not yet delivered only redirects to the confirmation.)
+      if (path !== "invoice") {
+        expect(html).toContain(batch.withRetail);
+        expect(html).toContain("2,500.00");
+        expect(html).toContain("2,200.00");
+      }
+      for (const secret of ["2000.0000", "2,000.00", batch.withoutRetail, "Retail Price Supplier", "cogs", "unitCost", "lineCost", "Gross profit"]) {
         expect(html, `${path} must not contain ${secret}`).not.toContain(secret);
       }
-      expect(html).toContain("2,500.00");
-      expect(html).toContain("2,200.00");
     }
   });
 });

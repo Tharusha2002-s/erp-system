@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { FileText, Scale, Wallet } from "lucide-react";
 import { Money } from "@/components/finance/parts";
 import { DetailHeader, DetailSkeleton } from "@/components/page-parts";
-import { ActiveBadge, DeliveryStatusBadge, PaymentStatusBadge, RecordStatusBadge } from "@/components/status-badge";
+import { ActiveBadge, DeliveryStatusBadge, OrderStatusBadge, PaymentStatusBadge, RecordStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getBusinessContext } from "@/lib/business-context";
@@ -237,7 +237,13 @@ async function Account({ params }: { params: PageProps<"/payments/shops/[id]">["
                   </span>
                   <span className="flex items-center gap-2">
                     <Money value={inv.outstanding} currency={currency} className="font-medium" testId="account-invoice-outstanding" />
-                    {inv.status === "VOIDED" ? <DeliveryStatusBadge status="VOIDED" /> : <PaymentStatusBadge status={inv.paymentStatus} />}
+                    {inv.status === "VOIDED" ? (
+                      <DeliveryStatusBadge status="VOIDED" />
+                    ) : inv.pending ? (
+                      <OrderStatusBadge status="PENDING_DELIVERY" />
+                    ) : (
+                      <PaymentStatusBadge status={inv.paymentStatus} />
+                    )}
                   </span>
                 </li>
               ))}

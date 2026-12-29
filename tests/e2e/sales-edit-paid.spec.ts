@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { formatMoney } from "../../lib/format";
 import { INTEGRITY_CHECKS, runIntegrityChecks } from "../../lib/integrity/checks";
 import { queryOne, withTestDb } from "./fixtures/db";
-import { expect, login, test } from "./helpers";
+import { completeDelivery, expect, login, test } from "./helpers";
 
 /**
  * Editing PAID delivery invoices (T129, owner's decisions 28 Dec 2026), end to
@@ -69,30 +69,30 @@ const productGroup = (page: Page, name: string) => v(page.getByTestId("delivery-
 const batchRow = (page: Page, product: string, batch: string) => productGroup(page, product).getByTestId("delivery-batch").filter({ hasText: batch });
 
 async function addProduct(page: Page, name: string): Promise<Locator> {
-  await v(page.getByRole("combobox", { name: "Search products to deliver" })).fill(name);
+  await v(page.getByRole("combobox", { name: "Search products" })).fill(name);
   await v(page.getByRole("option", { name: new RegExp(name) })).first().click();
   const group = productGroup(page, name);
   await expect(group.getByTestId("delivery-batch").first()).toBeVisible();
   return group;
 }
 
-/** A delivery through the real form, with "Amount received now". */
+/** A sale through the real forms (T134): the order collected, then delivered with the amount received. */
 async function deliver(page: Page, shop: string, line: { product: string; batch: string; quantity: string; price: string; retail: string }, received: string) {
-  await page.goto("/deliveries/new");
+  await page.goto("/orders/new");
   await v(page.getByRole("combobox", { name: "Search shops" })).fill(shop);
   await v(page.getByRole("option", { name: new RegExp(shop) })).first().click();
   await expect(v(page.getByTestId("delivery-shop"))).toContainText(shop);
   const group = await addProduct(page, line.product);
   const batch = group.getByTestId("delivery-batch").filter({ hasText: line.batch });
-  await batch.getByRole("checkbox", { name: new RegExp(`Deliver from batch ${line.batch}\\b`) }).check();
+  await batch.getByRole("checkbox", { name: new RegExp(`Take from batch ${line.batch}\\b`) }).check();
   await batch.getByLabel(/^Quantity/).fill(line.quantity);
   await batch.getByLabel("Your price / unit").fill(line.price);
   await batch.getByLabel("Shop retail price / unit").fill(line.retail);
-  await v(page.getByLabel("Amount received now")).fill(received);
-  await v(page.getByRole("button", { name: "Review delivery" })).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm delivery" }).click();
+  await v(page.getByRole("button", { name: "Review order" })).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save order" }).click();
   await expect(page).toHaveURL(/\/deliveries\/[0-9a-f-]{36}(\?|$)/, { timeout: 30_000 });
   const id = page.url().match(/deliveries\/([0-9a-f-]{36})/)![1];
+  await completeDelivery(page, id, { amount: received });
   return { id, number: (await invoice(id)).number };
 }
 

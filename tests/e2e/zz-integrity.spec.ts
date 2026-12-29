@@ -122,7 +122,7 @@ test.describe("stage 11 integrity audit", () => {
               (SELECT COALESCE(sum(total_amount - cogs_amount), 0) FROM deliveries WHERE status = 'POSTED')::text AS gross,
               (SELECT COALESCE(sum(total_amount), 0) FROM purchases WHERE status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'))::text AS purchases,
               (SELECT COALESCE(sum(round(remaining_quantity * unit_cost, 2)), 0) FROM stock_batches WHERE status = 'ACTIVE' AND remaining_quantity > 0)::text AS stock,
-              ((SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0) FROM deliveries WHERE status = 'POSTED')
+              ((SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED')
                + (SELECT COALESCE(sum(amount - paid_amount - adjusted_amount), 0) FROM shop_balance_adjustments a WHERE direction = 'INCREASE' AND type <> 'REVERSAL'
                   AND NOT EXISTS (SELECT 1 FROM shop_balance_adjustments r WHERE r.reversal_of_id = a.id)))::text AS receivables,
               (SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0) FROM purchases WHERE status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'))::text AS payables,
@@ -180,7 +180,7 @@ test.describe("stage 11 integrity audit", () => {
         "/grn", "/grn/new", `/grn/${r.grn}`,
         "/inventory", "/inventory/batches", `/inventory/batches/${r.batch}`, "/inventory/movements", "/inventory/low-stock", `/inventory/products/${r.product}`,
         "/inventory/adjustments", "/inventory/adjustments/new", `/inventory/adjustments/${r.stockAdjustment}`, "/inventory/reports",
-        "/deliveries", "/deliveries/new", `/deliveries/${r.delivery}`, `/deliveries/${r.delivery}/invoice`, `/deliveries/${r.delivery}/receipt`, "/invoices",
+        "/deliveries", "/orders", "/orders/new", `/deliveries/${r.delivery}`, `/deliveries/${r.delivery}/invoice`, `/deliveries/${r.delivery}/receipt`, "/invoices",
         "/payments", "/payments/receivables", "/payments/collect", "/payments/received", `/payments/received/${r.payment}`, `/payments/received/${r.payment}/receipt`,
         `/payments/shops/${r.shop}`, `/payments/shops/${r.shop}/statement`, "/payments/adjustments", "/payments/adjustments/new",
         `/payments/adjustments/${r.shopAdjustment}`, `/payments/adjustments/${r.shopAdjustment}/note`,
@@ -206,14 +206,14 @@ test.describe("stage 11 integrity audit", () => {
         if (overflow > 0) problems.push(`${path}: ${overflow}px wider than the phone screen`);
       }
       // Touch screens get finger-sized controls (44 px), checked on the busiest phone form.
-      await page.goto("/deliveries/new");
+      await page.goto("/orders/new");
       const small = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('[data-slot="button"], [data-slot="input"], [data-slot="native-select"]')]
           .filter((el) => el.offsetParent !== null)
           .map((el) => ({ slot: el.dataset.slot, text: (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30), h: Math.round(el.getBoundingClientRect().height) }))
           .filter((el) => el.h < 44),
       );
-      if (small.length) problems.push(`/deliveries/new: controls under 44 px on a touch screen: ${JSON.stringify(small)}`);
+      if (small.length) problems.push(`/orders/new: controls under 44 px on a touch screen: ${JSON.stringify(small)}`);
       console.log(`Page load times (production build, phone viewport, test database on Neon):\n${timings.join("\n")}`);
       expect(problems).toEqual([]);
     });

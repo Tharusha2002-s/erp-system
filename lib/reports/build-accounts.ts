@@ -210,7 +210,7 @@ export async function supplierPerformance(f: ReportFilters, tz: string): Promise
 export async function receivables(f: ReportFilters): Promise<ReportTable> {
   const [balances, counts] = await Promise.all([
     shopBalances(f.shop ? [f.shop] : undefined),
-    prisma.delivery.groupBy({ by: ["shopId", "paymentStatus"], where: { status: "POSTED", paymentStatus: { not: "PAID" }, ...(f.shop ? { shopId: f.shop } : {}) }, _count: true }),
+    prisma.delivery.groupBy({ by: ["shopId", "paymentStatus"], where: { status: "POSTED", fulfilmentStatus: "DELIVERED", paymentStatus: { not: "PAID" }, ...(f.shop ? { shopId: f.shop } : {}) }, _count: true }),
   ]);
   const count = (shop: string, status: "UNPAID" | "PARTIALLY_PAID") => counts.find((c) => c.shopId === shop && c.paymentStatus === status)?._count ?? 0;
   const rows = [...balances.values()].filter((s) => f.shop || D(s.invoiced).greaterThan(0) || D(s.increases).greaterThan(0)).sort((a, b) => Number(b.outstanding) - Number(a.outstanding) || a.name.localeCompare(b.name));

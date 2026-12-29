@@ -2,13 +2,14 @@ import { customerInvoiceRows, hasPreviousBalance } from "@/lib/deliveries/rules"
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
 import { DocumentPageStyle, DocumentTitle, LetterheadBlock, MetaGrid } from "@/components/reports/report-document";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
+import { PAYMENT_METHOD_LABEL } from "@/lib/finance/rules";
 
 const PAYMENT_LABEL = { UNPAID: "Unpaid", PARTIALLY_PAID: "Partially paid", PAID: "Paid" } as const;
 
 /**
  * The SHOP-FACING invoice / receipt (SRS 4.9, 7.5, Appendix D). It receives
- * only a CustomerInvoice, which has no buying price, cost, profit, batch or
- * supplier fields at all (FR-INV-04, SRS 5.3). Product names are the Sinhala
+ * only a CustomerInvoice, which has no buying price, cost, profit or supplier
+ * fields at all (FR-INV-04, SRS 5.3); batch numbers are printed (T134). Product names are the Sinhala
  * snapshot when there was one, else English (FR-INV-06/07), rendered with the
  * embedded Noto Sans Sinhala font (FR-INV-09/10).
  */
@@ -39,10 +40,11 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
       <MetaGrid
         items={[
           { label: "Invoice no.", value: invoice.number, testId: "invoice-number" },
-          { label: "Invoice date", value: formatCalendarDate(invoice.date) },
+          ...(invoice.orderNumber ? [{ label: "Order ID", value: invoice.orderNumber, testId: "invoice-order" }] : []),
+          { label: invoice.orderNumber ? "Order date" : "Invoice date", value: formatCalendarDate(invoice.date) },
+          ...(invoice.deliveredOn ? [{ label: "Delivery date", value: formatCalendarDate(invoice.deliveredOn), testId: "invoice-delivered-on" }] : []),
           { label: "Payment", value: invoice.status === "VOIDED" ? "Void" : PAYMENT_LABEL[invoice.paymentStatus], testId: "invoice-payment-status" },
           { label: "Invoice total", value: money(invoice.total) },
-          ...(invoice.orderNumber ? [{ label: "For order", value: invoice.orderNumber, testId: "invoice-order" }] : []),
         ]}
       />
 
@@ -79,7 +81,15 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
                   <span className="font-medium break-words" lang={row.displayName === row.nameEn ? "en" : "si"} data-testid="invoice-line-name">
                     {row.displayName}
                   </span>
-                  <span className="block text-xs text-neutral-500">{row.unit}</span>
+                  <span className="block text-xs text-neutral-500">
+                    {row.unit}
+                    {row.batches.length > 0 && (
+                      <span data-testid="invoice-line-batch">
+                        {" "}
+                        · Batch {row.batches.join(", ")}
+                      </span>
+                    )}
+                  </span>
                 </td>
                 <td className="py-2 pr-2 text-right tabular-nums" data-testid="invoice-line-qty">
                   {formatQuantity(row.quantity)}
@@ -111,7 +121,10 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
             <p className="rounded-lg border border-neutral-300 px-3 py-2" data-testid="invoice-shop-profit">
               <span className="block text-xs font-semibold tracking-wide text-neutral-500 uppercase">Estimated shop margin</span>
               <span className="text-base font-semibold tabular-nums">{money(invoice.shopProfit)}</span>
-              <span className="block text-xs text-neutral-500">Potential profit if every item is sold at the retail prices above. An estimate, not guaranteed.</span>
+              <span className="block text-xs text-neutral-500">
+                Shop retail price − your price, per unit (column “Est. margin / unit”), times the quantity. Potential profit if every item is sold at the retail prices
+                above. An estimate, not guaranteed.
+              </span>
             </p>
           )}
           {invoice.note && (
@@ -159,6 +172,14 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
               <dd className="text-right tabular-nums" data-testid="invoice-summary-received">
                 {money(summary.received)}
               </dd>
+              {invoice.paymentMethod && (
+                <>
+                  <dt className="text-neutral-600">Payment method</dt>
+                  <dd className="text-right" data-testid="invoice-summary-method">
+                    {PAYMENT_METHOD_LABEL[invoice.paymentMethod]}
+                  </dd>
+                </>
+              )}
               <dt className="text-neutral-600">This delivery unpaid</dt>
               <dd className="text-right tabular-nums" data-testid="invoice-summary-unpaid">
                 {money(summary.unpaid)}

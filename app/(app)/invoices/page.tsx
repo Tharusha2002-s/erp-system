@@ -12,12 +12,12 @@ export default function InvoicesPage({ searchParams }: PageProps<"/invoices">) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <PageIntro
-        description="Shop invoices: one per delivery, with what has been paid and what is still outstanding. Filter by shop or product for its history."
+        description="Shop invoices: one per order, with what has been paid and what is still outstanding (an order joins it when delivered). Filter by shop or product for its history."
         actions={
           <Button asChild className="h-9 px-4">
-            <Link href="/deliveries/new">
+            <Link href="/orders/new">
               <Plus aria-hidden />
-              New delivery
+              Collect order
             </Link>
           </Button>
         }

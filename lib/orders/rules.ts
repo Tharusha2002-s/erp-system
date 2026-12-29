@@ -1,103 +1,49 @@
-import { type Fixed, add, compare, multiply, parseFixed, parseSignedFixed, rescale, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
-import type { ShopOrderStatus } from "@/lib/generated/prisma/enums";
+import { type Fixed, add, compare, parseSignedFixed, rescale, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
+import type { FulfilmentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 
 /**
- * Two-stage shop orders (T132, owner's decisions 29 Dec 2026). Pure rules
- * shared by the order form, the delivery form and the server.
+ * Collect order, then deliver (T134, owner's decisions 29 Dec 2026). Pure
+ * rules shared by the forms, the pages and the server.
  *
- *  1. Collect: an order (products, quantities, agreed selling prices). Not a
- *     sale: no stock, revenue, profit, payment or balance moves.
- *  2. Deliver: a normal delivery linked to the order is the sale. It starts
- *     from what is still to deliver, each product on its oldest batches with
- *     stock (a suggestion the owner confirms or changes). Delivering less than
- *     ordered: the owner keeps the rest pending or closes the order.
- *
- *  Money taken at delivery pays today's invoice first, then the shop's oldest
- *  open items, up to everything the shop owes (no advance payments).
+ *  1. Collect: the owner picks the shop, the products and the exact batches,
+ *     quantities and prices. Saving it is the sale: an invoice with an order
+ *     number, dated the order day. Stock leaves the chosen batches; revenue,
+ *     cost and profit count from that day. The shop's outstanding balance does
+ *     NOT change yet and nothing can be paid on it: it is pending delivery.
+ *  2. Before delivery the order can be changed (a new revision of the same
+ *     invoice: stock, revenue, cost and profit follow the difference) or
+ *     cancelled (voided: stock back to its batches, the sale reversed).
+ *  3. Complete delivery: the order joins the shop's balance, with any money
+ *     received paying this order first, then the shop's oldest open items, up
+ *     to everything the shop owes (no advance payments).
  */
 
-export const ORDER_STATUS_LABEL: Record<ShopOrderStatus, string> = {
-  PENDING: "Pending delivery",
-  PARTIALLY_DELIVERED: "Partially delivered",
+export type OrderState = "PENDING_DELIVERY" | "DELIVERED" | "CANCELLED";
+
+export const ORDER_STATE_LABEL: Record<OrderState, string> = {
+  PENDING_DELIVERY: "Pending delivery",
   DELIVERED: "Delivered",
   CANCELLED: "Cancelled",
 };
 
+/** An order is cancelled when its invoice is voided, whatever its delivery stage. */
+export function orderStateOf(status: RecordStatus, fulfilment: FulfilmentStatus): OrderState {
+  if (status === "VOIDED") return "CANCELLED";
+  return fulfilment === "PENDING_DELIVERY" ? "PENDING_DELIVERY" : "DELIVERED";
+}
+
 /** Before delivery there is nothing to pay on an order. */
 export const ORDER_PAYMENT_LABEL = "Not paid – awaiting delivery";
 
-/** What a delivery does with an order line it delivers less of. */
-export const AFTER_DELIVERY = ["keep", "close"] as const;
-export type AfterDelivery = (typeof AFTER_DELIVERY)[number];
-
-const qty = (value: string): Fixed => parseSignedFixed(value, 3, 11) ?? zero(3);
 const money = (value: string): Fixed => parseSignedFixed(value, 2, 13) ?? zero(2);
-const q3 = (value: Fixed) => toPlainString(rescale(value, 3));
 const m2 = (value: Fixed) => toPlainString(rescale(value, 2));
 const max0 = (value: Fixed) => (value.units < 0n ? zero(value.scale) : value);
 
-/** round(quantity x unit price, 2), as the database checks it. */
-export function orderLineTotal(quantity: string, unitPrice: string): string {
-  return m2(multiply(qty(quantity), money(unitPrice), 2));
-}
-
-export function orderTotal(lines: { lineTotal: string }[]): string {
-  return m2(lines.reduce((sum, l) => add(sum, money(l.lineTotal)), zero(2)));
-}
-
-/** Quantities delivered per product, from deliveries' current lines (several batches add up). */
-export function deliveredByProduct(lines: { productId: string; quantity: string }[]): Map<string, string> {
-  const totals = new Map<string, Fixed>();
-  for (const line of lines) totals.set(line.productId, add(totals.get(line.productId) ?? zero(3), qty(line.quantity)));
-  return new Map([...totals].map(([productId, value]) => [productId, q3(value)]));
-}
-
-export type OrderProgressLine = { productId: string; ordered: string; delivered: string; remaining: string };
-
-/** Ordered, delivered and still to deliver, per order line; complete when nothing remains. */
-export function orderProgress(lines: { productId: string; quantity: string }[], delivered: Map<string, string>): { lines: OrderProgressLine[]; complete: boolean } {
-  const result = lines.map((line) => {
-    const done = qty(delivered.get(line.productId) ?? "0");
-    return { productId: line.productId, ordered: q3(qty(line.quantity)), delivered: q3(done), remaining: q3(max0(subtract(qty(line.quantity), done))) };
-  });
-  return { lines: result, complete: result.every((l) => qty(l.remaining).units === 0n) };
-}
-
-/** The order's status once a delivery is saved: everything delivered, or the owner's choice for the rest. */
-export function statusAfterDelivery(complete: boolean, after: AfterDelivery): Extract<ShopOrderStatus, "DELIVERED" | "PARTIALLY_DELIVERED"> {
-  return complete || after === "close" ? "DELIVERED" : "PARTIALLY_DELIVERED";
-}
-
-/** The order's status after one of its deliveries is voided (what is left of its deliveries decides). */
-export function statusAfterVoid(postedDeliveries: number, complete: boolean): Exclude<ShopOrderStatus, "CANCELLED"> {
-  if (postedDeliveries === 0) return "PENDING";
-  return complete ? "DELIVERED" : "PARTIALLY_DELIVERED";
-}
-
 /**
- * The batches suggested for what is still to deliver: the oldest first (the
- * list comes oldest first), each up to what it holds. `short` is what no batch
- * can cover (0 when there is enough stock).
- */
-export function suggestBatches(batches: { id: string; available: string }[], remaining: string): { allocations: { batchId: string; quantity: string }[]; short: string } {
-  let left = qty(remaining);
-  const allocations: { batchId: string; quantity: string }[] = [];
-  for (const batch of batches) {
-    if (left.units <= 0n) break;
-    const available = qty(batch.available);
-    if (available.units <= 0n) continue;
-    const take = compare(available, left) < 0 ? available : left;
-    allocations.push({ batchId: batch.id, quantity: q3(take) });
-    left = subtract(left, take);
-  }
-  return { allocations, short: q3(max0(left)) };
-}
-
-/**
- * The payment summary printed with a delivery: what the shop owed before, this
- * delivery, the total payable, what was received with it (it pays this
- * delivery first), what is still unpaid on this delivery, and what the shop
- * owes after. Built from the snapshot saved with the delivery.
+ * The payment summary of a delivery visit: what the shop owed before, this
+ * order, the total payable, what was received with it (it pays this order
+ * first), what is still unpaid on this order, and what the shop owes after.
+ * Built from the snapshot saved when the order was delivered.
  */
 export function deliveryPaymentSummary(input: { previous: string; total: string; received: string }) {
   const previous = money(input.previous);
@@ -127,10 +73,14 @@ export function splitDeliveryPayment(amount: string, invoiceTotal: string): { on
   return { onInvoice: m2(onInvoice), toOlder: m2(subtract(paid, onInvoice)) };
 }
 
-/** Whether a quantity typed for a product is acceptable for its unit (3 decimals at most; whole numbers when the unit says so). */
-export function quantityProblem(value: string, allowsDecimal: boolean): string | null {
-  const parsed = parseFixed(value, 3, 11);
-  if (!parsed || parsed.units === 0n) return "Enter a quantity greater than 0 (up to 3 decimals).";
-  if (!allowsDecimal && parsed.units % 1000n !== 0n) return "This product's unit only allows whole numbers.";
+/** Why an order can't be delivered on this day (null when it can): never before its order day. */
+export function deliveryDayProblem(orderDay: string, deliveredDay: string): string | null {
+  return deliveredDay < orderDay ? `The delivery date can't be before the order date (${orderDay}).` : null;
+}
+
+/** Why an order can't be completed as it stands (null when it can). */
+export function completeBlock(input: { status: RecordStatus; fulfilment: FulfilmentStatus; orderNumber: string | null }): string | null {
+  if (input.status !== "POSTED") return "This order was cancelled, so it can't be delivered.";
+  if (!input.orderNumber || input.fulfilment === "DELIVERED") return "This order has already been delivered.";
   return null;
 }
