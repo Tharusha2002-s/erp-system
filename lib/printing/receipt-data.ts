@@ -1,5 +1,6 @@
 import { customerInvoiceRows, hasPreviousBalance } from "@/lib/deliveries/rules";
 import type { CustomerInvoice } from "@/lib/deliveries/queries";
+import type { OrderConfirmation } from "@/lib/orders/queries";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 
 /**
@@ -15,6 +16,8 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
  * none of those can reach the receipt, its image, its PDF or the printer.
  */
 export type ReceiptData = {
+  /** T132: an order confirmation prints the same way, titled ORDER CONFIRMATION, with no payment lines. */
+  kind?: "invoice" | "order";
   business: { name: string; address: string | null; phone: string | null; email: string | null; signatoryName: string | null; signatoryTitle: string | null; footer: string };
   number: string;
   date: string; // dd/mm/yyyy
@@ -34,6 +37,12 @@ export type ReceiptData = {
    * owed before (or the invoice is void), so the receipt stays as it was.
    */
   balance: { previous: string; totalDue: string } | null;
+  /**
+   * T132: the delivery visit's payment summary (newer invoices): what the shop
+   * owed before, this delivery, total payable, received today, unpaid on this
+   * delivery, and what it owes after. Printed instead of `balance`.
+   */
+  summary?: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string } | null;
   /** The shop's own estimated margin at its retail prices; null when Settings hide it. */
   shopMargin: string | null;
   note: string | null;
@@ -83,10 +92,64 @@ export function receiptDataOf(invoice: CustomerInvoice): ReceiptData {
     total: money(invoice.total),
     paid: money(invoice.paid),
     outstanding: money(invoice.outstanding),
-    balance: hasPreviousBalance(invoice) ? { previous: money(invoice.previousBalance!), totalDue: money(invoice.balanceDue!) } : null,
+    balance: !invoice.paymentSummary && hasPreviousBalance(invoice) ? { previous: money(invoice.previousBalance!), totalDue: money(invoice.balanceDue!) } : null,
+    summary: invoice.paymentSummary
+      ? {
+          previous: money(invoice.paymentSummary.previous),
+          total: money(invoice.paymentSummary.total),
+          payable: money(invoice.paymentSummary.payable),
+          received: money(invoice.paymentSummary.received),
+          unpaid: money(invoice.paymentSummary.unpaid),
+          final: money(invoice.paymentSummary.final),
+        }
+      : null,
     shopMargin: invoice.showShopProfit && !voided ? money(invoice.shopProfit) : null,
     note: invoice.note,
     paper: invoice.business.receiptPaperMm,
+  };
+}
+
+/**
+ * T132: the order confirmation for the thermal printer, from the shop-facing
+ * OrderConfirmation only (no balance, payment, cost or profit).
+ */
+export function orderReceiptDataOf(order: OrderConfirmation): ReceiptData {
+  const [y, m, d] = order.date.split("-");
+  const money = (v: string) => formatMoney(v, order.currency);
+  return {
+    kind: "order",
+    business: {
+      name: order.business.name,
+      address: order.business.address,
+      phone: order.business.phone,
+      email: order.business.email,
+      signatoryName: order.business.signatoryName,
+      signatoryTitle: order.business.signatoryTitle,
+      footer: "Order confirmation – not a sales invoice. Payment is due on delivery.",
+    },
+    number: order.number,
+    date: `${d}/${m}/${y}`,
+    time: timeOf(order.issuedAt, order.timezone),
+    voided: order.cancelled,
+    paymentStatus: "",
+    shop: { name: order.shop.name, owner: order.shop.ownerName, address: order.shop.address, phone: order.shop.phone },
+    rows: order.lines.map((l) => ({
+      name: l.displayName,
+      qty: formatQuantity(l.quantity),
+      unit: l.unitSymbol,
+      unitPrice: formatUnitPrice(l.unitPrice),
+      retailPrice: "",
+      total: formatUnitPrice(l.lineTotal),
+    })),
+    productCount: order.lines.length,
+    total: money(order.total),
+    paid: "",
+    outstanding: "",
+    balance: null,
+    summary: null,
+    shopMargin: null,
+    note: null,
+    paper: order.business.receiptPaperMm,
   };
 }
 
@@ -98,6 +161,12 @@ export function businessContact(data: Pick<ReceiptData, "business">): string[] {
 
 /** Why the receipt can't be printed, or null. Guards against an empty or broken invoice reaching the printer. */
 export function receiptProblem(data: ReceiptData): string | null {
+  if (data.kind === "order") {
+    if (!data.number.trim()) return "The order has no number.";
+    if (data.rows.length === 0) return "The order has no items to print.";
+    if (data.rows.some((r) => !r.name.trim() || !r.qty || !r.total)) return "An item on the order is missing its name, quantity or total.";
+    return data.total ? null : "The order total is missing.";
+  }
   if (!data.number.trim()) return "The invoice has no number.";
   if (data.rows.length === 0) return "The invoice has no items to print.";
   if (data.rows.some((r) => !r.name.trim() || !r.qty || !r.total)) return "An item on the invoice is missing its name, quantity or total.";

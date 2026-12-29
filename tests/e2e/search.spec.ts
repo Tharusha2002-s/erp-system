@@ -165,6 +165,8 @@ test.describe("desktop header", () => {
     await expect(box(page)).toHaveAttribute("placeholder", "Search anything...");
 
     const account = header.getByRole("button", { name: "Account menu" });
+    // The account button streams in after the header (behind its own Suspense): measure once it is there.
+    await expect(account).toBeVisible();
     const sw = (await toggle(page).boundingBox())!;
     const acc = (await account.boundingBox())!;
     expect(sw.x + sw.width).toBeLessThanOrEqual(acc.x);

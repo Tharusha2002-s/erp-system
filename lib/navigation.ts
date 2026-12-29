@@ -2,6 +2,7 @@ import {
   BarChart3,
   Boxes,
   ClipboardCheck,
+  ClipboardList,
   FileText,
   LayoutDashboard,
   type LucideIcon,
@@ -97,6 +98,13 @@ export const NAV_ITEMS: NavItem[] = [
       "Adjustments with mandatory reasons",
       "Inventory valuation",
     ],
+  },
+  {
+    href: "/orders",
+    label: "Orders",
+    icon: ClipboardList,
+    description: "Shop orders collected on a visit, delivered on a later one (T132).",
+    planned: ["Collect an order without taking stock or money", "Print an order confirmation", "Deliver it with the actual quantities and payment"],
   },
   {
     href: "/deliveries",
@@ -228,8 +236,10 @@ export const NAV_TREE: NavEntry[] = [
     label: "Sales",
     icon: Truck,
     children: [
-      { href: "/deliveries", label: "Deliveries" },
+      { href: "/orders/new", label: "Collect order" },
+      { href: "/orders", label: "Pending orders" },
       { href: "/deliveries/new", label: "New delivery" },
+      { href: "/deliveries", label: "Deliveries" },
       { href: "/invoices", label: "Invoices" },
     ],
   },

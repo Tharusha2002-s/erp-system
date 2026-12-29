@@ -2,12 +2,12 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText, Scale, Truck, Wallet } from "lucide-react";
+import { ClipboardList, FileText, Scale, Truck, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { OpeningBalanceCard } from "@/components/finance/opening-balance-card";
 import { ShopRecordActions } from "@/components/master-data/party-record-actions";
 import { DetailHeader, DetailList, DetailSkeleton } from "@/components/page-parts";
-import { ActiveBadge, DeliveryStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
+import { ActiveBadge, DeliveryStatusBadge, OrderStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getBusinessContext } from "@/lib/business-context";
@@ -15,6 +15,7 @@ import { getShopDeliveryHistory } from "@/lib/deliveries/queries";
 import { formatCalendarDate, formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 import { getShop } from "@/lib/master-data/shops";
 import { isUuid } from "@/lib/master-data/validation";
+import { listShopOpenOrders } from "@/lib/orders/queries";
 
 export const metadata: Metadata = { title: "Shop" };
 
@@ -31,7 +32,7 @@ export default function ShopPage({ params }: PageProps<"/shops/[id]">) {
 async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params"] }) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [shop, history, { currency }] = await Promise.all([getShop(id), getShopDeliveryHistory(id), getBusinessContext()]);
+  const [shop, history, { currency }, openOrders] = await Promise.all([getShop(id), getShopDeliveryHistory(id), getBusinessContext(), listShopOpenOrders(id)]);
   if (!shop) notFound();
 
   return (
@@ -43,6 +44,14 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
         subtitle={shop.city && <p className="text-sm text-muted-foreground">{shop.city}</p>}
         actions={
           <div className="flex flex-wrap gap-2 md:justify-end">
+            {shop.isActive && (
+              <Button asChild variant="outline" className="h-9 px-3">
+                <Link href={`/orders/new?shop=${shop.id}`}>
+                  <ClipboardList aria-hidden />
+                  Collect order
+                </Link>
+              </Button>
+            )}
             {shop.isActive && (
               <Button asChild className="h-9 px-3">
                 <Link href={`/deliveries/new?shop=${shop.id}`}>
@@ -124,6 +133,43 @@ async function ShopDetail({ params }: { params: PageProps<"/shops/[id]">["params
       </div>
 
       <OpeningBalanceCard party="shop" id={shop.id} opening={shop.opening} currency={currency} />
+
+      {/* T132: orders waiting to be delivered, kept apart from what the shop owes. */}
+      <Card data-testid="shop-open-orders">
+        <CardHeader>
+          <CardTitle>
+            <h3>Pending orders</h3>
+          </CardTitle>
+          <CardDescription>
+            {openOrders.length === 0
+              ? "No orders waiting to be delivered."
+              : `${openOrders.length} waiting, expected ${formatMoney(openOrders.reduce((sum, o) => sum + Number(o.expectedTotal), 0).toFixed(2), currency)} · not owed until delivered`}
+          </CardDescription>
+        </CardHeader>
+        {openOrders.length > 0 && (
+          <CardContent className="flex flex-col gap-2">
+            {openOrders.map((o) => (
+              <div key={o.id} className="flex flex-col gap-1 rounded-lg border p-3 text-sm sm:flex-row sm:items-center sm:justify-between" data-testid="shop-open-order">
+                <span className="min-w-0">
+                  <Link href={`/orders/${o.id}`} className="font-medium hover:underline">
+                    {o.number}
+                  </Link>
+                  <span className="text-muted-foreground"> · {formatCalendarDate(o.date)} · expected {formatMoney(o.expectedTotal, currency)}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{o.items.map((i) => `${i.name} ${formatQuantity(i.quantity)} ${i.unit}`).join(" · ")}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-3">
+                  <OrderStatusBadge status={o.status} />
+                  {shop.isActive && (
+                    <Link href={`/deliveries/new?order=${o.id}`} className="font-medium underline underline-offset-2">
+                      Deliver
+                    </Link>
+                  )}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        )}
+      </Card>
 
       <Card>
         <CardHeader>

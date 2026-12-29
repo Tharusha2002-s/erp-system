@@ -10,6 +10,7 @@ import {
   Boxes,
   ChartLine,
   CircleDollarSign,
+  ClipboardList,
   Coins,
   Flag,
   HandCoins,
@@ -38,6 +39,7 @@ import { getDashboardPeriod, getDashboardSummary, getMonthlySeries } from "@/lib
 import { getFinanceOverview, getProfitSummary } from "@/lib/finance/reports";
 import { formatCalendarDate, formatCount, formatMoney, formatMonthKey } from "@/lib/format";
 import { getInventorySummary } from "@/lib/inventory/queries";
+import { pendingOrdersSummary } from "@/lib/orders/queries";
 
 /**
  * Dashboard KPI cards, in six groups: today's results (compared with
@@ -74,7 +76,7 @@ export async function KpiCards() {
   // The month figures use the same calculation as the Profit and loss report, so the two always agree.
   const yesterday = previousDay(period.today);
   const range = (day: string) => `period=custom&from=${day}&to=${day}`;
-  const [s, now, before, series, stock, bb, today, prior] = await Promise.all([
+  const [s, now, before, series, stock, bb, today, prior, orders] = await Promise.all([
     getDashboardSummary(),
     getFinanceOverview({ from: period.monthStart, to: period.today }),
     getFinanceOverview({ from: previous.from, to: previous.to }),
@@ -84,6 +86,7 @@ export async function KpiCards() {
     // Today's results by transaction date, in the business's time zone, with the Profit and loss calculation.
     getProfitSummary({ from: period.today, to: period.today }),
     getProfitSummary({ from: yesterday, to: yesterday }),
+    pendingOrdersSummary(),
   ]);
   const { currency } = s.period;
   const rs = (value: string) => formatMoney(value, currency);
@@ -269,6 +272,15 @@ export async function KpiCards() {
           icon: Scale,
           href: "/payments",
           negative: Number(s.netPosition) < 0,
+        },
+        {
+          // T132: collected, not yet delivered: never part of what shops owe.
+          id: "pending-orders",
+          label: "Pending orders",
+          value: rs(orders.value),
+          detail: `${plural(orders.count, "order")} · ${plural(orders.shops, "shop")} · not owed until delivered`,
+          icon: ClipboardList,
+          href: "/orders",
         },
       ],
     },

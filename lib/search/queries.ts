@@ -4,7 +4,7 @@ import { verifySession } from "@/lib/auth/dal";
 import { sqlTable } from "@/lib/db/sql";
 import { ADJUSTMENT_TYPE_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/finance/rules";
 import { formatCalendarDate, formatMoney, formatQuantity } from "@/lib/format";
-import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus, ShopOrderStatus } from "@/lib/generated/prisma/enums";
 import { ADJUSTMENT_REASON_LABEL, BATCH_STATE_LABEL, type BatchState, batchStateOf } from "@/lib/inventory/rules";
 import { prisma } from "@/lib/prisma";
 import { fromDbDate } from "@/lib/time";
@@ -54,6 +54,12 @@ const GRN_STATUS: Record<GrnStatus, SearchStatus> = {
   CONFIRMED: { label: "Confirmed", tone: "good" },
   VOIDED,
 };
+const ORDER_STATUS: Record<ShopOrderStatus, SearchStatus> = {
+  PENDING: { label: "Pending delivery", tone: "warning" },
+  PARTIALLY_DELIVERED: { label: "Partially delivered", tone: "warning" },
+  DELIVERED: { label: "Delivered", tone: "good" },
+  CANCELLED: { label: "Cancelled", tone: "void" },
+};
 const BATCH_TONE: Record<BatchState, SearchStatus["tone"]> = { PENDING: "neutral", IN_STOCK: "good", DEPLETED: "neutral", VOIDED: "void" };
 
 const recordStatus = (status: RecordStatus) => (status === "VOIDED" ? VOIDED : COMPLETED);
@@ -94,7 +100,7 @@ export async function searchRecords(query: string): Promise<SearchGroup[]> {
   const all = (path: string) => `${path}?q=${encodeURIComponent(q)}`;
   const phones = phoneMatches(phoneDigits(q));
 
-  const [products, categories, expenseCategories, shops, suppliers, invoices, purchases, grns, batches, shopPayments, supplierPayments, balanceAdjustments, stockAdjustments, expenses] =
+  const [products, categories, expenseCategories, shops, suppliers, invoices, purchases, grns, batches, shopPayments, supplierPayments, balanceAdjustments, stockAdjustments, expenses, orders] =
     await Promise.all([
       prisma.product.findMany({
         where: { OR: [{ nameEn: ci(like) }, { nameSi: { contains: like } }, { sku: { contains: upper } }] },
@@ -211,6 +217,12 @@ export async function searchRecords(query: string): Promise<SearchGroup[]> {
         take: TAKE,
         select: { id: true, expenseNumber: true, description: true, payee: true, reference: true, expenseDate: true, amount: true, status: true, category: { select: { name: true } } },
       }),
+      prisma.shopOrder.findMany({
+        where: { orderNumber: ci(like) },
+        orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
+        take: TAKE,
+        select: { id: true, orderNumber: true, shopNameSnapshot: true, orderDate: true, expectedTotal: true, status: true },
+      }),
     ]);
 
   const payments = [
@@ -316,6 +328,18 @@ export async function searchRecords(query: string): Promise<SearchGroup[]> {
         href: `/deliveries/${d.id}`,
       })),
       all("/invoices"),
+    ),
+    group(
+      "orders",
+      orders.length,
+      rankBy(orders, (o) => [o.orderNumber], q).map((o) => ({
+        key: `order:${o.id}`,
+        title: o.orderNumber,
+        subtitle: join(o.shopNameSnapshot, date(o.orderDate), `expected ${formatMoney(o.expectedTotal)}`),
+        status: ORDER_STATUS[o.status],
+        href: `/orders/${o.id}`,
+      })),
+      `/orders?status=all&q=${encodeURIComponent(q)}`,
     ),
     group(
       "purchases",

@@ -5,7 +5,7 @@ import type { CustomerInvoice } from "../../lib/deliveries/queries";
 import { buildXlsx, columnName, excelDate, xlsxFileName } from "../../lib/export/xlsx";
 import { PRINT_DOTS, chunks, rasterJob, toMonochrome, trimBottom } from "../../lib/printing/escpos";
 import { RAWBT_PACKAGE, bytesToBase64, isAndroid, rawbtIntentUrl, rawbtUri } from "../../lib/printing/rawbt";
-import { businessContact, receiptDataOf, receiptProblem } from "../../lib/printing/receipt-data";
+import { businessContact, orderReceiptDataOf, receiptDataOf, receiptProblem } from "../../lib/printing/receipt-data";
 import { webFontNames, wrap } from "../../lib/printing/receipt-canvas";
 import { receiptPdf } from "../../lib/printing/receipt-pdf";
 
@@ -165,6 +165,8 @@ describe("thermal receipt data", () => {
     outstanding: "2833.33",
     previousBalance: "0.00",
     balanceDue: "2833.33",
+    paymentSummary: null,
+    orderNumber: null,
     paymentStatus: "PARTIALLY_PAID",
     note: null,
     currency: "LKR",
@@ -211,7 +213,39 @@ describe("thermal receipt data", () => {
     for (const word of ["cost", "batch", "cogs", "gross", "supplier", "buying"]) assert.doesNotMatch(json, new RegExp(word, "i"));
     // The only profit-like figure is the shop's own estimated margin, exactly the invoice's shopProfit.
     // "balance" is the shop's own previous balance and total outstanding: shop-facing, not internal.
-    assert.deepEqual(Object.keys(r).sort(), ["balance", "business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "productCount", "rows", "shop", "shopMargin", "time", "total", "voided"]);
+    // "summary" (T132) is the delivery visit's payment summary: what the shop owed, paid and owes.
+    assert.deepEqual(Object.keys(r).sort(), ["balance", "business", "date", "note", "number", "outstanding", "paid", "paper", "paymentStatus", "productCount", "rows", "shop", "shopMargin", "summary", "time", "total", "voided"]);
+  });
+  it("prints the delivery's payment summary instead of the older balance lines (T132)", () => {
+    const summary = { previous: "5000.00", total: "3833.33", payable: "8833.33", received: "6000.00", unpaid: "0.00", final: "2833.33" };
+    const r = receiptDataOf({ ...invoice, previousBalance: "5000.00", balanceDue: "7833.33", paymentSummary: summary });
+    assert.equal(r.balance, null);
+    assert.deepEqual(r.summary, { previous: "Rs. 5,000.00", total: "Rs. 3,833.33", payable: "Rs. 8,833.33", received: "Rs. 6,000.00", unpaid: "Rs. 0.00", final: "Rs. 2,833.33" });
+  });
+  it("an order confirmation has no payment, balance or margin lines, and no retail prices (T132)", () => {
+    const order = {
+      number: "ORD-2026-000001",
+      date: "2026-12-29",
+      issuedAt: "2026-12-29T04:00:00.000Z",
+      timezone: "Asia/Colombo",
+      cancelled: false,
+      business: { ...invoice.business },
+      shop: invoice.shop,
+      lines: [{ displayName: "සබන්", nameEn: "Soap", unit: "Piece", unitSymbol: "pcs", quantity: "10", unitPrice: "150.00", lineTotal: "1500.00" }],
+      total: "1500.00",
+      currency: "LKR",
+    };
+    const r = orderReceiptDataOf(order);
+    assert.equal(r.kind, "order");
+    assert.equal(r.total, "Rs. 1,500.00");
+    assert.equal(r.paid, "");
+    assert.equal(r.outstanding, "");
+    assert.equal(r.balance, null);
+    assert.equal(r.summary, null);
+    assert.equal(r.shopMargin, null);
+    assert.equal(r.rows[0].retailPrice, "");
+    assert.match(r.business.footer, /not a sales invoice/i);
+    assert.equal(receiptProblem(r), null);
   });
   it("refuses an empty or broken receipt", () => {
     const r = receiptDataOf(invoice);

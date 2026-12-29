@@ -10,7 +10,9 @@ import { getBusinessContext } from "@/lib/business-context";
 import { sqlTable } from "@/lib/db/sql";
 import { nextDocumentNumber } from "@/lib/document-numbers";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { lockShop } from "@/lib/finance/posting";
+import { balanceOf, lockShop, shopItems } from "@/lib/finance/posting";
+import { allocateOldestFirst } from "@/lib/finance/rules";
+import { deliveredByProduct, orderProgress, splitDeliveryPayment, statusAfterDelivery, statusAfterVoid } from "@/lib/orders/rules";
 import { InsufficientStockError, InventoryRuleError, moveStock } from "@/lib/inventory/posting";
 import { type DeliveryBatch, listDeliveryBatches } from "./queries";
 import { isUuid } from "@/lib/master-data/validation";
@@ -88,7 +90,7 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
   }
 
   const submitted = parseDeliveryLines(String(formData.get("lines") ?? "")) ?? [];
-  let created: { id: string; shopId: string; productIds: string[] };
+  let created: { id: string; shopId: string; productIds: string[]; orderId: string | null };
   try {
     const { timezone } = await getBusinessContext();
     const today = calendarDateIn(timezone);
@@ -106,9 +108,13 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
           await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
         }
         if (isUuid(requestId)) {
-          const already = await tx.delivery.findUnique({ where: { requestId }, select: { id: true, shopId: true } });
-          if (already) return { id: already.id, shopId: already.shopId, productIds: [] as string[] };
+          const already = await tx.delivery.findUnique({ where: { requestId }, select: { id: true, shopId: true, orderId: true } });
+          if (already) return { id: already.id, shopId: already.shopId, productIds: [] as string[], orderId: already.orderId };
         }
+        // T132: delivering a shop order. Its row is locked so it is never delivered twice at once.
+        const orderIdInput = String(formData.get("orderId") ?? "").trim();
+        const order = isUuid(orderIdInput) ? await lockShopOrder(tx, orderIdInput) : null;
+        if (isUuid(orderIdInput) && !order) throw new DeliveryRuleError("This order no longer exists.");
 
         const rows = await tx.stockBatch.findMany({
           where: { id: { in: batchIds } },
@@ -145,13 +151,27 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
           ? await tx.shop.findUnique({ where: { id: shopIdInput }, select: { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } })
           : null;
 
-        const parsed = validateDelivery(formData, { today, shop, batches });
+        // What the shop owes just before this delivery (under its lock): printed in the payment summary,
+        // and the most that can be paid on top of this delivery.
+        const items = shop ? await shopItems(tx, shop.id) : [];
+        const previousOutstanding = balanceOf(items).toFixed(2);
+        const parsed = validateDelivery(formData, { today, shop, batches, previousOutstanding });
         if (!parsed.ok) throw new FieldErrors(parsed.errors);
         const delivery = parsed.value;
         if (!shop) throw new DeliveryRuleError("Choose a valid shop.");
+        if (order) {
+          if (order.shopId !== shop.id) throw new DeliveryRuleError(`Order ${order.orderNumber} belongs to another shop.`);
+          if (order.status !== "PENDING" && order.status !== "PARTIALLY_DELIVERED") {
+            throw new DeliveryRuleError(order.status === "CANCELLED" ? `Order ${order.orderNumber} was cancelled.` : `Order ${order.orderNumber} has already been delivered.`);
+          }
+        }
 
         const invoiceNumber = await nextDocumentNumber(tx, "INVOICE", today);
-        const paid = D(delivery.payment.amount);
+        // Money received pays this invoice first; anything above its total pays the oldest open items.
+        const split = splitDeliveryPayment(delivery.payment.amount, delivery.total);
+        const paid = D(split.onInvoice);
+        const older = D(split.toOlder).greaterThan(0) ? allocateOldestFirst(items, split.toOlder) : [];
+        if (older === null) throw new DeliveryRuleError("The amount received is more than the shop owes with this delivery.");
         const address = [shop.address, shop.city].map((part) => part?.trim()).filter(Boolean).join(", ") || null;
         const saved = await tx.delivery.create({
           data: {
@@ -171,6 +191,9 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
             internalNotes: delivery.internalNotes,
             requestId: delivery.requestId,
             createdById: user.id,
+            orderId: order?.id ?? null,
+            previousBalance: previousOutstanding,
+            receivedAtDelivery: delivery.payment.amount,
           },
           select: { id: true },
         });
@@ -226,13 +249,15 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
         }
 
         let receipt: string | null = null;
-        if (paid.greaterThan(0) && delivery.payment.method) {
+        if (D(delivery.payment.amount).greaterThan(0) && delivery.payment.method) {
           receipt = (
             await recordPaymentAtDelivery(tx, {
               deliveryId: saved.id,
               invoiceNumber,
               shopId: shop.id,
               amount: delivery.payment.amount,
+              onInvoice: split.onInvoice,
+              older: older.map((o) => ({ kind: o.kind, id: o.id, amount: o.amount })),
               method: delivery.payment.method,
               reference: delivery.payment.reference,
               day: delivery.deliveryDate,
@@ -254,6 +279,10 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
               total: delivery.total,
               cogs: delivery.cogs,
               paid: delivery.payment.amount,
+              paidOnInvoice: split.onInvoice,
+              paidOlder: older.map((o) => ({ number: o.number, amount: o.amount })),
+              previousBalance: previousOutstanding,
+              order: order?.orderNumber ?? null,
               receipt,
               lines: delivery.lines.map((l) => ({
                 batch: batches.get(l.batchId)?.number,
@@ -267,7 +296,15 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
           },
           tx,
         );
-        return { id: saved.id, shopId: shop.id, productIds: [...new Set(delivery.lines.map((l) => l.productId))] };
+        // T132: the order follows what has now been delivered, and the owner's choice for any shortfall.
+        if (order) {
+          const status = await refreshOrderStatus(tx, order.id, { after: delivery.orderAfter, userId: user.id, invoiceNumber });
+          await writeAuditLog(
+            { actorId: user.id, action: "order.deliver", entityType: "shop_order", entityId: order.id, before: { status: order.status }, after: { status, invoice: invoiceNumber, rest: delivery.orderAfter }, ...meta },
+            tx,
+          );
+        }
+        return { id: saved.id, shopId: shop.id, productIds: [...new Set(delivery.lines.map((l) => l.productId))], orderId: order?.id ?? null };
       },
       { timeout: 30_000 },
     );
@@ -291,6 +328,10 @@ export async function createDelivery(_prev: DeliveryFormState, formData: FormDat
   }
 
   revalidateDeliveries({ deliveryId: created.id, shopId: created.shopId, productIds: created.productIds });
+  if (created.orderId) {
+    revalidatePath("/orders");
+    revalidatePath(`/orders/${created.orderId}`);
+  }
   redirect(`/deliveries/${created.id}?notice=delivery-created`);
 }
 
@@ -672,6 +713,7 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
             invoiceNumber: true,
             status: true,
             shopId: true,
+            orderId: true,
             // Only the current lines hold stock; replaced ones (earlier revisions) already gave it back.
             lines: { where: { replacedAt: null }, orderBy: { lineNo: "asc" }, select: { id: true, batchId: true, productId: true, quantity: true } },
             allocations: {
@@ -727,6 +769,17 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
           where: { id },
           data: { status: "VOIDED", voidedAt: new Date(), voidedById: user.id, voidReason: reason, paidAmount: 0, paymentStatus: "UNPAID" },
         });
+        // T132: its order is waiting again for what this delivery no longer delivers.
+        if (delivery.orderId) {
+          const order = await lockShopOrder(tx, delivery.orderId);
+          if (order && order.status !== "CANCELLED") {
+            const status = await refreshOrderStatus(tx, order.id, { after: "keep", userId: user.id, invoiceNumber: delivery.invoiceNumber, voided: true });
+            await writeAuditLog(
+              { actorId: user.id, action: "order.reopen", entityType: "shop_order", entityId: order.id, reason, before: { status: order.status }, after: { status, voidedInvoice: delivery.invoiceNumber }, ...meta },
+              tx,
+            );
+          }
+        }
         await writeAuditLog(
           {
             actorId: user.id,
@@ -753,4 +806,40 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
   }
   revalidateDeliveries({ deliveryId: id, shopId, productIds });
   return { ok: true, message: `${number} voided. Its stock went back to the original batches.` };
+}
+
+// ------------------------------------------------------------ shop orders ---
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/** Locks a shop order row (after the shop's: the same lock order everywhere). */
+async function lockShopOrder(tx: Tx, id: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM ${sqlTable("shop_orders")} WHERE id = ${id}::uuid FOR UPDATE`;
+  if (rows.length === 0) return null;
+  return tx.shopOrder.findUnique({ where: { id }, select: { id: true, orderNumber: true, shopId: true, status: true } });
+}
+
+/**
+ * Sets an order's status from its valid deliveries (their current lines) and,
+ * after a delivery, the owner's choice for what was delivered short: keep it
+ * pending (Partially delivered) or close the order (Delivered). After a void,
+ * nothing delivered means Pending again.
+ */
+async function refreshOrderStatus(tx: Tx, orderId: string, input: { after: "keep" | "close"; userId: string; invoiceNumber: string; voided?: boolean }) {
+  const [lines, deliveredLines, posted] = await Promise.all([
+    tx.shopOrderLine.findMany({ where: { orderId }, select: { productId: true, quantity: true } }),
+    tx.deliveryLine.findMany({ where: { replacedAt: null, delivery: { orderId, status: "POSTED" } }, select: { productId: true, quantity: true } }),
+    tx.delivery.count({ where: { orderId, status: "POSTED" } }),
+  ]);
+  const progress = orderProgress(
+    lines.map((l) => ({ productId: l.productId, quantity: l.quantity.toString() })),
+    deliveredByProduct(deliveredLines.map((l) => ({ productId: l.productId, quantity: l.quantity.toString() }))),
+  );
+  const status = input.voided ? statusAfterVoid(posted, progress.complete) : statusAfterDelivery(progress.complete, input.after);
+  const closed =
+    status === "DELIVERED"
+      ? { closedAt: new Date(), closedById: input.userId, closeReason: progress.complete ? null : `The rest is not needed (closed at delivery ${input.invoiceNumber}).` }
+      : { closedAt: null, closedById: null, closeReason: null };
+  await tx.shopOrder.update({ where: { id: orderId }, data: { status, ...closed } });
+  return status;
 }

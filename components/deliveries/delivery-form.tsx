@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type ReactNode, useRef, useState, useTransition } from "react";
-import { AlertTriangle, Info, Loader2, Lock, MapPin, PackagePlus, PencilLine, Phone, Store, Trash2, User } from "lucide-react";
+import { AlertTriangle, ClipboardList, Info, Loader2, Lock, MapPin, PackagePlus, PencilLine, Phone, Store, Trash2, User } from "lucide-react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { Field, FormSection, controlProps } from "@/components/forms/field";
@@ -10,6 +10,7 @@ import { FormAlert } from "@/components/forms/form-alert";
 import { FreshOnNavigate, useFieldIds } from "@/components/forms/fresh-on-navigate";
 import { SearchCombobox } from "@/components/forms/search-combobox";
 import { useFormAction } from "@/components/forms/use-form-action";
+import { ShopPendingOrders } from "@/components/orders/shop-pending-orders";
 import { ProductImage } from "@/components/products/product-image";
 import {
   AlertDialog,
@@ -30,6 +31,7 @@ import { type AllocationFigures, PRICE_WARNING_TEXT, allocationFigures, delivery
 import { type Fixed, add, compare, parseFixed, subtract, toPlainString, zero } from "@/lib/fixed-decimal";
 import { formatCalendarDate, formatMoney, formatQuantity, formatUnitPrice } from "@/lib/format";
 import { PAYMENT_METHODS } from "@/lib/purchases/validation";
+import type { OrderForDelivery } from "@/lib/orders/queries";
 
 type Allocation = { batchId: string; quantity: string; distributorPrice: string; retailPrice: string; saveAsBatchPrices: boolean };
 type Group = { key: string; product: DeliveryProductOption; batches: DeliveryBatch[] | null; loadError: string | null; allocations: Allocation[] };
@@ -61,6 +63,7 @@ function DeliveryFormInner({
   currency,
   prefill,
   edit,
+  order,
 }: {
   action: (state: DeliveryFormState, formData: FormData) => Promise<DeliveryFormState>;
   requestId: string;
@@ -69,6 +72,8 @@ function DeliveryFormInner({
   prefill: DeliveryFormPrefill;
   /** Editing a posted invoice (T121): same number, new revision; no payment fields, a reason instead. */
   edit?: DeliveryEditInfo;
+  /** T132: delivering a shop order (its shop is fixed; what is still to deliver is pre-filled). */
+  order?: OrderForDelivery;
 }) {
   const { state, pending, onSubmit } = useFormAction(action, {} as DeliveryFormState);
   const fid = useFieldIds();
@@ -85,6 +90,7 @@ function DeliveryFormInner({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [orderAfter, setOrderAfter] = useState<"keep" | "close">("keep");
   const [, startLoading] = useTransition();
   const editing = edit ?? null;
 
@@ -145,7 +151,24 @@ function DeliveryFormInner({
   const incomplete = checks.length - complete.length;
   const margin = marginPercent(totals.profit, totals.total);
   const received = editing ? null : parseFixed(amountReceived || "0", 2, 12);
-  const outstandingAfter = received && compare(received, totals.total) <= 0 ? subtract(totals.total, received) : null;
+  // T132: money received pays this delivery first, then what the shop owed before (no advance payments).
+  const previousOwed = !editing && shop ? (parseFixed(shop.outstanding, 2, 13) ?? zero(2)) : zero(2);
+  const payable = add(previousOwed, totals.total);
+  const outstandingAfter = received ? (compare(received, totals.total) >= 0 ? zero(2) : subtract(totals.total, received)) : null;
+  const owesAfter = received && compare(received, payable) <= 0 ? subtract(payable, received) : null;
+  // T132: the order's lines against what this delivery now carries.
+  const nowByProduct = new Map<string, Fixed>();
+  for (const { group, allocation } of flat) {
+    const q = parseFixed(allocation.quantity, 3, 11);
+    if (q) nowByProduct.set(group.product.id, add(nowByProduct.get(group.product.id) ?? zero(3), q));
+  }
+  const orderRows = (order?.lines ?? []).map((line) => {
+    const now = nowByProduct.get(line.productId) ?? zero(3);
+    const remaining = parseFixed(line.remaining, 3, 11) ?? zero(3);
+    const left = subtract(remaining, now);
+    return { ...line, now, left: left.units < 0n ? zero(3) : left };
+  });
+  const shortOfOrder = orderRows.some((r) => r.left.units > 0n);
   // Editing: payments and reductions already on the invoice stay. Below what was paid (T129),
   // the paid amount follows the new total: the excess comes off the receipts (handed back).
   const settled = editing ? add(parseFixed(editing.paid, 2, 12)!, parseFixed(editing.adjusted, 2, 12)!) : null;
@@ -173,7 +196,8 @@ function DeliveryFormInner({
       if (reason.trim().length < 3) return setLocalError("Say why the invoice is being changed (at least 3 characters).");
     } else {
       if (!received) return setLocalError("Enter the amount received now (0 if nothing was paid).");
-      if (compare(received, totals.total) > 0) return setLocalError("The amount received can't be more than the invoice total.");
+      if (compare(received, payable) > 0)
+        return setLocalError(previousOwed.units > 0n ? `The amount received can't be more than the shop owes with this delivery (${money(payable)}).` : "The amount received can't be more than the invoice total.");
     }
     setLocalError(null);
     setConfirmOpen(true);
@@ -184,6 +208,12 @@ function DeliveryFormInner({
       <input type="hidden" name="requestId" value={requestId} />
       <input type="hidden" name="shopId" value={shop?.id ?? ""} />
       <input type="hidden" name="lines" value={linesPayload} />
+      {order && (
+        <>
+          <input type="hidden" name="orderId" value={order.id} />
+          <input type="hidden" name="orderAfter" value={orderAfter} />
+        </>
+      )}
       {editing && (
         <>
           <input type="hidden" name="deliveryId" value={editing.id} />
@@ -202,6 +232,80 @@ function DeliveryFormInner({
             </span>
           </p>
         )}
+        {order && (
+          <section className="flex flex-col gap-3 rounded-xl border border-foreground/30 bg-muted/30 p-4" data-testid="order-banner" aria-labelledby={fid("order-title")}>
+            <h2 id={fid("order-title")} className="flex items-center gap-2 text-sm font-semibold">
+              <ClipboardList className="size-4" aria-hidden />
+              Delivering order {order.number} · ordered {formatCalendarDate(order.date)}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              What is still to deliver is filled in below on each product&apos;s oldest batches with stock, at the order&apos;s prices. Check and change any batch, quantity or price, remove
+              products or add others: the invoice is what you deliver now. The order keeps what was ordered.
+            </p>
+            <div className="overflow-x-auto rounded-lg border bg-card">
+              <table className="w-full text-sm" data-testid="order-progress">
+                <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Product</th>
+                    <th className="px-3 py-2 text-right font-medium">Ordered</th>
+                    <th className="px-3 py-2 text-right font-medium">Delivered before</th>
+                    <th className="px-3 py-2 text-right font-medium">Now</th>
+                    <th className="px-3 py-2 text-right font-medium">Still to deliver</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {orderRows.map((r) => (
+                    <tr key={r.productId} data-testid="order-progress-row">
+                      <td className="px-3 py-2">{r.name}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatQuantity(r.ordered)} {r.unit}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatQuantity(r.delivered)}</td>
+                      <td className="px-3 py-2 text-right font-medium tabular-nums" data-testid="order-progress-now">
+                        {formatQuantity(plain(r.now))}
+                      </td>
+                      <td className={cn("px-3 py-2 text-right tabular-nums", r.left.units > 0n && "font-medium text-status-warning")} data-testid="order-progress-left">
+                        {formatQuantity(plain(r.left))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {order.outOfStock.length > 0 && (
+              <p className="flex items-start gap-1.5 text-sm" data-testid="order-out-of-stock">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
+                No stock now for: {order.outOfStock.map((p) => `${p.name} (${formatQuantity(p.remaining)} ${p.unit})`).join(", ")}.
+              </p>
+            )}
+            {order.short.length > 0 && (
+              <p className="flex items-start gap-1.5 text-sm" data-testid="order-short-stock">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden />
+                Not enough stock for all of: {order.short.map((p) => `${p.name} (${formatQuantity(p.short)} ${p.unit} short)`).join(", ")}. What is in stock is filled in.
+              </p>
+            )}
+            {shortOfOrder && (
+              <fieldset className="grid gap-2 sm:grid-cols-2" data-testid="order-after">
+                <legend className="mb-1.5 text-sm font-medium">This delivery is less than what is still to deliver. The rest:</legend>
+                {(
+                  [
+                    { value: "keep", title: "Keep it pending", hint: "The order stays Partially delivered; deliver the rest on a later visit." },
+                    { value: "close", title: "Close the order", hint: "The rest is not needed; the order becomes Delivered." },
+                  ] as const
+                ).map((option) => (
+                  <label key={option.value} className={cn("flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card px-3 py-2", orderAfter === option.value ? "border-foreground/40" : "")}>
+                    <input type="radio" name="orderAfterChoice" value={option.value} checked={orderAfter === option.value} onChange={() => setOrderAfter(option.value)} className="mt-1 size-4 accent-foreground" />
+                    <span className="flex flex-col">
+                      <span className="text-sm font-medium">{option.title}</span>
+                      <span className="text-xs text-muted-foreground">{option.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </section>
+        )}
+        {shop && !editing && !order && <ShopPendingOrders shopId={shop.id} currency={currency} />}
         {prefill.fromNumber && (
           <p className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="copied-from">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -255,7 +359,12 @@ function DeliveryFormInner({
                 <span className="text-xs text-muted-foreground">
                   {shop.openInvoices === 0 ? "No unpaid invoices" : `${shop.openInvoices} unpaid invoice${shop.openInvoices === 1 ? "" : "s"}`}
                 </span>
-                {editing?.shopLocked ? (
+                {order ? (
+                  <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground sm:text-right" data-testid="shop-locked">
+                    <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    The shop of order {order.number}.
+                  </span>
+                ) : editing?.shopLocked ? (
                   <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground sm:text-right" data-testid="shop-locked">
                     <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                     Payments are recorded on this invoice for this shop, so the shop can&apos;t be changed.
@@ -395,7 +504,10 @@ function DeliveryFormInner({
               </dl>
             </FormSection>
           ) : (
-          <FormSection title="Payment now" description="Leave 0 if the shop pays later; the balance stays outstanding on the invoice.">
+          <FormSection
+            title="Payment now"
+            description="Full, part or nothing (0). It pays this delivery first, then what the shop owed before; never more than the total payable."
+          >
             <Field id={fid("amountReceived")} label="Amount received now" error={err("amountReceived")}>
               <Input
                 {...controlProps(fid("amountReceived"), err("amountReceived"), false, "amountReceived")}
@@ -466,11 +578,23 @@ function DeliveryFormInner({
             </>
           ) : (
             <>
+              <dt className="text-muted-foreground">Previous outstanding</dt>
+              <dd className="text-right tabular-nums" data-testid="delivery-previous">
+                {money(previousOwed)}
+              </dd>
+              <dt className="text-muted-foreground">Total payable</dt>
+              <dd className="text-right font-medium tabular-nums" data-testid="delivery-payable">
+                {money(payable)}
+              </dd>
               <dt className="text-muted-foreground">Received now</dt>
               <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
-              <dt className="text-muted-foreground">Outstanding on this invoice</dt>
+              <dt className="text-muted-foreground">Unpaid on this delivery</dt>
               <dd className="text-right font-medium tabular-nums" data-testid="delivery-outstanding">
                 {outstandingAfter ? money(outstandingAfter) : "—"}
+              </dd>
+              <dt className="border-t pt-1.5 font-semibold">Shop owes after</dt>
+              <dd className={cn("border-t pt-1.5 text-right font-semibold tabular-nums", !owesAfter && received && "text-destructive")} data-testid="delivery-owes-after">
+                {owesAfter ? money(owesAfter) : "—"}
               </dd>
             </>
           )}
@@ -513,7 +637,7 @@ function DeliveryFormInner({
             {pending ? (editing ? "Saving changes…" : "Saving delivery…") : editing ? "Review changes" : "Review delivery"}
           </Button>
           <Button asChild variant="outline" className="h-9">
-            <Link href={editing ? `/deliveries/${editing.id}` : "/deliveries"}>Cancel</Link>
+            <Link href={editing ? `/deliveries/${editing.id}` : order ? `/orders/${order.id}` : "/deliveries"}>Cancel</Link>
           </Button>
         </div>
       </aside>
@@ -577,8 +701,24 @@ function DeliveryFormInner({
               </>
             ) : (
               <>
+                <dt className="text-muted-foreground">Previous outstanding</dt>
+                <dd className="text-right tabular-nums">{money(previousOwed)}</dd>
+                <dt className="text-muted-foreground">Total payable</dt>
+                <dd className="text-right tabular-nums">{money(payable)}</dd>
                 <dt className="text-muted-foreground">Received now</dt>
                 <dd className="text-right tabular-nums">{received ? money(received) : "—"}</dd>
+                <dt className="text-muted-foreground">Shop owes after</dt>
+                <dd className="text-right font-medium tabular-nums" data-testid="review-owes-after">
+                  {owesAfter ? money(owesAfter) : "—"}
+                </dd>
+                {order && shortOfOrder && (
+                  <>
+                    <dt className="text-muted-foreground">Rest of {order.number}</dt>
+                    <dd className="text-right" data-testid="review-order-after">
+                      {orderAfter === "keep" ? "Kept pending" : "Order closed"}
+                    </dd>
+                  </>
+                )}
               </>
             )}
             <dt className="text-muted-foreground">Gross profit (owner only)</dt>

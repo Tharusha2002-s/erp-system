@@ -9,7 +9,7 @@
  * e2e suite (tests/e2e/zz-integrity.spec.ts) over everything the suite created.
  */
 
-export type IntegrityCheck = { id: string; area: "stock" | "sales" | "receivables" | "purchases" | "cash" | "business balance"; rule: string; sql: string };
+export type IntegrityCheck = { id: string; area: "stock" | "sales" | "receivables" | "purchases" | "cash" | "business balance" | "orders"; rule: string; sql: string };
 
 /** Reductions still in force: not a reversal themselves and not reversed. */
 const ACTIVE_REDUCTIONS = `
@@ -260,6 +260,32 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
           WHERE e.source = 'OPENING' AND e.reversal_of_id IS NULL
             AND NOT EXISTS (SELECT 1 FROM business_balance_entries r WHERE r.reversal_of_id = e.id)
           HAVING COUNT(*) > 1`,
+  },
+  // ----------------------------------------------------------------- orders
+  {
+    id: "O1",
+    area: "orders",
+    rule: "A shop order's expected total equals the sum of its lines (T132)",
+    sql: `SELECT o.order_number, o.expected_total::text AS expected, COALESCE(SUM(l.line_total), 0)::text AS lines_total
+          FROM shop_orders o LEFT JOIN shop_order_lines l ON l.order_id = o.id
+          GROUP BY o.id HAVING o.expected_total <> COALESCE(SUM(l.line_total), 0)`,
+  },
+  {
+    id: "O2",
+    area: "orders",
+    rule: "A delivery that fulfils an order is for that order's shop",
+    sql: `SELECT d.invoice_number, o.order_number
+          FROM deliveries d JOIN shop_orders o ON o.id = d.order_id
+          WHERE d.shop_id <> o.shop_id`,
+  },
+  {
+    id: "O3",
+    area: "orders",
+    rule: "An order's status matches its deliveries: pending or cancelled with none valid, partially delivered or delivered with at least one",
+    sql: `SELECT o.order_number, o.status::text AS status, COUNT(d.id) FILTER (WHERE d.status = 'POSTED')::int AS valid_deliveries
+          FROM shop_orders o LEFT JOIN deliveries d ON d.order_id = o.id
+          GROUP BY o.id
+          HAVING (o.status IN ('PENDING', 'CANCELLED')) <> (COUNT(d.id) FILTER (WHERE d.status = 'POSTED') = 0)`,
   },
 ];
 

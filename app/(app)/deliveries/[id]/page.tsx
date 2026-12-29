@@ -89,6 +89,18 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <DetailList
               items={[
                 { label: "Shop", value: d.shop.name },
+                ...(d.order
+                  ? [
+                      {
+                        label: "For order",
+                        value: (
+                          <Link href={`/orders/${d.order.id}`} className="font-medium hover:underline" data-testid="delivery-order">
+                            {d.order.number}
+                          </Link>
+                        ),
+                      },
+                    ]
+                  : []),
                 { label: "Owner / contact", value: d.shop.ownerName },
                 { label: "Phone", value: d.shop.phone },
                 { label: "Address", value: d.shop.address, wide: true },
