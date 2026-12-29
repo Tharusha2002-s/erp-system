@@ -6,6 +6,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod, PaymentStatus, RecordStatus, StockMovementType } from "@/lib/generated/prisma/enums";
 import { openShopItems, shopBalances } from "@/lib/finance/queries";
 import { balanceBefore } from "@/lib/finance/rules";
+import { deliveryPaymentSummary } from "@/lib/orders/rules";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
@@ -557,6 +558,7 @@ export async function getDelivery(id: string) {
       createdBy: { select: { name: true } },
       voidedBy: { select: { name: true } },
       editedBy: { select: { name: true } },
+      order: { select: { id: true, orderNumber: true } },
       // Every revision's lines: the current ones are shown, all of them carry the stock history.
       lines: {
         orderBy: { lineNo: "asc" },
@@ -682,6 +684,8 @@ export async function getDelivery(id: string) {
     movements,
     revision: delivery.revision,
     edited: delivery.editedAt ? { at: delivery.editedAt.toISOString(), by: delivery.editedBy?.name ?? "" } : null,
+    /** T132: the shop order this delivery fulfils. */
+    order: delivery.order ? { id: delivery.order.id, number: delivery.order.orderNumber } : null,
     history: edits.map((e) => ({
       id: e.id,
       at: e.occurredAt.toISOString(),
@@ -742,6 +746,14 @@ export type CustomerInvoice = {
    */
   previousBalance: string | null;
   balanceDue: string | null;
+  /**
+   * T132: the payment summary of the delivery visit, from what was saved with
+   * the invoice (what the shop owed before it, what it paid with it). Null on
+   * older invoices (they print previousBalance / balanceDue) and when voided.
+   */
+  paymentSummary: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string } | null;
+  /** T132: the shop order this delivery fulfils, if any (its number only). */
+  orderNumber: string | null;
   paymentStatus: PaymentStatus;
   note: string | null;
   currency: string;
@@ -764,6 +776,9 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
         deliveryDate: true,
         createdAt: true,
         status: true,
+        previousBalance: true,
+        receivedAtDelivery: true,
+        order: { select: { orderNumber: true } },
         shopNameSnapshot: true,
         shopOwnerNameSnapshot: true,
         shopPhoneSnapshot: true,
@@ -859,6 +874,11 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
     outstanding: outstanding.toFixed(2),
     previousBalance,
     balanceDue: previousBalance === null ? null : outstanding.plus(previousBalance).toFixed(2),
+    paymentSummary:
+      voided || delivery.previousBalance === null || delivery.receivedAtDelivery === null
+        ? null
+        : deliveryPaymentSummary({ previous: delivery.previousBalance.toFixed(2), total: delivery.totalAmount.toFixed(2), received: delivery.receivedAtDelivery.toFixed(2) }),
+    orderNumber: delivery.order?.orderNumber ?? null,
     paymentStatus: delivery.paymentStatus,
     note: delivery.invoiceNote,
     currency,

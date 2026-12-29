@@ -183,8 +183,19 @@ enum DocumentType {
   SHOP_ADJUSTMENT // manual shop balance adjustment (SBA-), Stage 9
   SUPPLIER_OPENING_BALANCE // what was owed to a supplier before the ERP (SOB-), T124
   BUSINESS_BALANCE_ENTRY // manual business balance entry (BAL-), T129
+  SHOP_ORDER // a shop's order collected before delivery (ORD-), T132
 
   @@map("document_type")
+}
+
+/// A shop order's progress (T132): collected, then delivered (once or over several visits), or cancelled.
+enum ShopOrderStatus {
+  PENDING // collected, nothing delivered yet
+  PARTIALLY_DELIVERED // some delivered, the rest still to deliver
+  DELIVERED // everything delivered, or closed at a delivery (the rest not needed)
+  CANCELLED // cancelled before anything was delivered
+
+  @@map("shop_order_status")
 }
 
 /// Business balance (T129): where a manual entry's money comes from.
@@ -233,6 +244,8 @@ model User {
   grnsReceived               GoodsReceivedNote[]      @relation("GrnReceivedBy")
   grnsVoided                 GoodsReceivedNote[]      @relation("GrnVoidedBy")
   deliveriesCreated          Delivery[]               @relation("DeliveryCreatedBy")
+  shopOrdersCreated          ShopOrder[]              @relation("ShopOrderCreatedBy")
+  shopOrdersClosed           ShopOrder[]              @relation("ShopOrderClosedBy")
   deliveriesVoided           Delivery[]               @relation("DeliveryVoidedBy")
   deliveriesEdited           Delivery[]               @relation("DeliveryEditedBy")
   customerPaymentsCreated    CustomerPayment[]        @relation("CustomerPaymentCreatedBy")
@@ -401,6 +414,7 @@ model Product {
   grnLines       GrnLine[]
   deliveryLines  DeliveryLine[]
   stockMovements StockMovement[]
+  orderLines     ShopOrderLine[]
 
   @@index([nameEn])
   @@index([nameSi])
@@ -449,6 +463,7 @@ model Shop {
   deliveries         Delivery[]
   customerPayments   CustomerPayment[]
   balanceAdjustments ShopBalanceAdjustment[]
+  orders             ShopOrder[]
 
   @@index([name])
   @@index([city])
@@ -742,7 +757,16 @@ model Delivery {
   editedAt   DateTime? @map("edited_at") @db.Timestamptz(6)
   editedById String?   @map("edited_by_id") @db.Uuid
 
+  /// T132: the shop order this delivery fulfils (null: a direct delivery without an order).
+  orderId            String?  @map("order_id") @db.Uuid
+  /// T132, set once when the delivery is saved (null on older invoices): what the shop owed just
+  /// before it, and the money received with it (part may have paid older invoices). The printed
+  /// payment summary is built from these, so a reprint shows the visit as it happened.
+  previousBalance    Decimal? @map("previous_balance") @db.Decimal(14, 2)
+  receivedAtDelivery Decimal? @map("received_at_delivery") @db.Decimal(14, 2)
+
   shop                  Shop                        @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  order                 ShopOrder?                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
   createdBy             User                        @relation("DeliveryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   voidedBy              User?                       @relation("DeliveryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
   editedBy              User?                       @relation("DeliveryEditedBy", fields: [editedById], references: [id], onDelete: Restrict)
@@ -755,7 +779,74 @@ model Delivery {
   @@index([deliveryDate])
   @@index([paymentStatus])
   @@index([status])
+  @@index([orderId])
   @@map("deliveries")
+}
+
+/// A shop's order, collected on a visit before the goods are delivered (T132).
+/// Not a sale: no stock, revenue, profit, payment, receivable, cash or
+/// business balance changes. Delivered later by one or more deliveries
+/// (deliveries.order_id), which are the actual sales. The ordered lines stay
+/// as collected (append-only, trigger); what was delivered is read from the
+/// deliveries' current lines, so ordered and delivered are both kept.
+model ShopOrder {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  orderNumber String          @unique @map("order_number") /// ORD-YYYY-NNNNNN
+  shopId      String          @map("shop_id") @db.Uuid
+  orderDate   DateTime        @map("order_date") @db.Date
+  status      ShopOrderStatus @default(PENDING)
+
+  // Shop details as printed on the order confirmation
+  shopNameSnapshot      String  @map("shop_name_snapshot")
+  shopOwnerNameSnapshot String? @map("shop_owner_name_snapshot")
+  shopPhoneSnapshot     String? @map("shop_phone_snapshot")
+  shopAddressSnapshot   String? @map("shop_address_snapshot")
+
+  expectedTotal Decimal @map("expected_total") @db.Decimal(14, 2) /// Σ line_total, what the order is expected to come to
+  notes         String? /// owner only, never printed
+  requestId     String? @unique @map("request_id") @db.Uuid /// one per form submission
+
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// When it became DELIVERED or CANCELLED, by whom and why (cancelled, or closed with the rest not needed).
+  closedAt    DateTime? @map("closed_at") @db.Timestamptz(6)
+  closedById  String?   @map("closed_by_id") @db.Uuid
+  closeReason String?   @map("close_reason")
+
+  shop       Shop            @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  createdBy  User            @relation("ShopOrderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  closedBy   User?           @relation("ShopOrderClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
+  lines      ShopOrderLine[]
+  deliveries Delivery[]
+
+  @@index([shopId, orderDate])
+  @@index([status, orderDate])
+  @@map("shop_orders")
+}
+
+/// One product of an order: the quantity and selling price agreed when it was collected.
+///   line_total = round(quantity x unit_price, 2)
+model ShopOrderLine {
+  id                         String  @id @default(uuid(7)) @db.Uuid
+  orderId                    String  @map("order_id") @db.Uuid
+  lineNo                     Int     @map("line_no")
+  productId                  String  @map("product_id") @db.Uuid
+  productNameEnSnapshot      String  @map("product_name_en_snapshot")
+  productNameSiSnapshot      String? @map("product_name_si_snapshot")
+  invoiceDisplayNameSnapshot String  @map("invoice_display_name_snapshot") /// Sinhala when available, else English
+  unitNameSnapshot           String  @map("unit_name_snapshot")
+  quantity                   Decimal @db.Decimal(14, 3) /// ordered
+  unitPrice                  Decimal @map("unit_price") @db.Decimal(14, 2) /// selling price to the shop
+  lineTotal                  Decimal @map("line_total") @db.Decimal(14, 2)
+
+  order   ShopOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, lineNo])
+  @@unique([orderId, productId])
+  @@index([productId])
+  @@map("shop_order_lines")
 }
 
 /// One line per BATCH ALLOCATION: delivering one product from two batches

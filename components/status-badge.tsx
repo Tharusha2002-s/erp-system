@@ -1,6 +1,6 @@
 import { Ban, CheckCircle2, CircleAlert, CircleDashed, CirclePause, CircleX, ClipboardList, Clock, FilePen, PackageCheck, PackageMinus, PackageOpen, PackageX, Truck, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
-import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus } from "@/lib/generated/prisma/enums";
+import type { GrnStatus, PaymentStatus, PurchaseStatus, RecordStatus, ShopOrderStatus } from "@/lib/generated/prisma/enums";
 import { BATCH_STATE_LABEL, type BatchState, STOCK_STATUS_LABEL, type StockStatus } from "@/lib/inventory/rules";
 
 type Tone = "good" | "warning" | "critical" | "neutral";
@@ -115,4 +115,16 @@ const BATCH: Record<BatchState, { icon: LucideIcon; tone: Tone }> = {
 
 export function BatchStateBadge({ state }: { state: BatchState }) {
   return <StatusBadge {...BATCH[state]} label={BATCH_STATE_LABEL[state]} />;
+}
+
+const ORDER: Record<ShopOrderStatus, { icon: LucideIcon; tone: Tone; label: string }> = {
+  PENDING: { icon: Clock, tone: "warning", label: "Pending delivery" },
+  PARTIALLY_DELIVERED: { icon: PackageOpen, tone: "warning", label: "Partially delivered" },
+  DELIVERED: { icon: PackageCheck, tone: "good", label: "Delivered" },
+  CANCELLED: { icon: Ban, tone: "neutral", label: "Cancelled" },
+};
+
+/** A shop order's progress (T132): collected, partly or fully delivered, or cancelled. */
+export function OrderStatusBadge({ status }: { status: ShopOrderStatus }) {
+  return <StatusBadge {...ORDER[status]} />;
 }

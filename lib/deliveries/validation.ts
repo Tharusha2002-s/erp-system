@@ -2,6 +2,8 @@ import { compare, parseFixed, toPlainString as fmt } from "@/lib/fixed-decimal";
 import { PAYMENT_METHODS, type PaymentMethodValue } from "@/lib/purchases/validation";
 import { type AllocationFigures, deliveryTotals, figuresOf } from "./rules";
 import { isCalendarDay } from "@/lib/time";
+import { formatMoney } from "@/lib/format";
+import { type AfterDelivery, maxReceivable } from "@/lib/orders/rules";
 
 /**
  * Server-side validation of the delivery form (SRS 7.4). The browser's
@@ -66,6 +68,9 @@ export type ValidDelivery = {
   cogs: string;
   shopProfit: string;
   payment: { amount: string; method: PaymentMethodValue | null; reference: string | null };
+  /** T132: the shop order this delivery fulfils, and what happens to anything delivered short of it. */
+  orderId: string | null;
+  orderAfter: AfterDelivery;
 };
 
 type Errors = Record<string, string[]>;
@@ -101,7 +106,14 @@ export function submittedBatchIds(formData: FormData): string[] {
 
 export function validateDelivery(
   formData: FormData,
-  context: { today: string; shop: { isActive: boolean } | null; batches: Map<string, DeliveryBatchInfo>; edit?: EditContext },
+  context: {
+    today: string;
+    shop: { isActive: boolean } | null;
+    batches: Map<string, DeliveryBatchInfo>;
+    edit?: EditContext;
+    /** T132: what the shop owes before this delivery (new deliveries): money received may pay it too. */
+    previousOutstanding?: string;
+  },
 ): { ok: true; value: ValidDelivery } | { ok: false; errors: Errors } {
   const errors: Errors = {};
   const fail = (key: string, message: string) => {
@@ -210,7 +222,19 @@ export function validateDelivery(
   const amountRaw = edit ? "0" : text(formData.get("amountReceived")) || "0";
   const amount = parseFixed(amountRaw, 2, 12);
   if (!amount) fail("amountReceived", "Enter an amount of 0 or more (up to 2 decimals).");
-  else if (compare(amount, totals.total) > 0 && Object.keys(errors).length === 0) fail("amountReceived", "The amount received can't be more than the invoice total.");
+  else if (Object.keys(errors).length === 0) {
+    // T132: up to everything the shop owes with this delivery (it pays this invoice first, then the oldest).
+    // No advance payments: money is always allocated to something owed.
+    const limit = context.previousOutstanding === undefined ? totals.total : parseFixed(maxReceivable(context.previousOutstanding, fmt(totals.total)), 2, 13)!;
+    if (compare(amount, limit) > 0) {
+      fail(
+        "amountReceived",
+        context.previousOutstanding === undefined || parseFixed(context.previousOutstanding, 2, 13)?.units === 0n
+          ? "The amount received can't be more than the invoice total."
+          : `The amount received can't be more than the shop owes with this delivery (${formatMoney(fmt(limit))}).`,
+      );
+    }
+  }
   const methodRaw = edit ? "" : text(formData.get("paymentMethod"));
   const method = (PAYMENT_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as PaymentMethodValue) : null;
   if (amount && amount.units > 0n && !method) fail("paymentMethod", "Choose how the shop paid.");
@@ -232,6 +256,8 @@ export function validateDelivery(
       cogs: fmt(totals.cost),
       shopProfit: fmt(totals.shopProfit),
       payment: { amount: fmt(amount), method: amount.units > 0n ? method : null, reference: amount.units > 0n ? reference || null : null },
+      orderId: !edit && UUID_RE.test(text(formData.get("orderId"))) ? text(formData.get("orderId")) : null,
+      orderAfter: text(formData.get("orderAfter")) === "close" ? "close" : "keep",
     },
   };
 }

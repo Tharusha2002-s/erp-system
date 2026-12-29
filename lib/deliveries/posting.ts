@@ -1,7 +1,8 @@
 import "server-only";
 
 import { nextDocumentNumber } from "@/lib/document-numbers";
-import { cashEntry, reverseCashEntry } from "@/lib/finance/posting";
+import { cashEntry, changeItem, reverseCashEntry } from "@/lib/finance/posting";
+import type { ItemKind } from "@/lib/finance/rules";
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { PaymentMethod } from "@/lib/generated/prisma/enums";
 import { toDbDate } from "@/lib/time";
@@ -20,8 +21,10 @@ export class DeliveryRuleError extends Error {}
 
 /**
  * "Amount received now" (SRS 7.4 step 10, FR-PAY-01): a customer payment
- * (RCPT number) fully allocated to this invoice plus exactly one money-in
- * cashbook entry (FR-FIN-02, FR-FIN-04).
+ * (RCPT number) plus exactly one money-in cashbook entry (FR-FIN-02, FR-FIN-04).
+ * T132: it pays this invoice first (`onInvoice`, up to its total) and any rest
+ * the shop's oldest open items (`older`, from allocateOldestFirst), so a shop
+ * can settle what it owed before with the same payment. Never more than owed.
  */
 export async function recordPaymentAtDelivery(
   tx: Tx,
@@ -30,6 +33,9 @@ export async function recordPaymentAtDelivery(
     invoiceNumber: string;
     shopId: string;
     amount: string;
+    /** The part that pays this invoice (the rest pays `older`). Defaults to the whole amount. */
+    onInvoice?: string;
+    older?: { kind: ItemKind; id: string; amount: string }[];
     method: PaymentMethod;
     reference: string | null;
     day: string;
@@ -50,7 +56,14 @@ export async function recordPaymentAtDelivery(
     },
     select: { id: true },
   });
-  await tx.customerPaymentAllocation.create({ data: { paymentId: payment.id, deliveryId: input.deliveryId, amount: input.amount } });
+  const onInvoice = input.onInvoice ?? input.amount;
+  if (Number(onInvoice) > 0) await tx.customerPaymentAllocation.create({ data: { paymentId: payment.id, deliveryId: input.deliveryId, amount: onInvoice } });
+  for (const item of input.older ?? []) {
+    await tx.customerPaymentAllocation.create({
+      data: { paymentId: payment.id, amount: item.amount, ...(item.kind === "invoice" ? { deliveryId: item.id } : { balanceAdjustmentId: item.id }) },
+    });
+    await changeItem(tx, item.kind, item.id, { paid: new Prisma.Decimal(item.amount) });
+  }
   await tx.cashbookEntry.create({
     data: {
       entryDate: toDbDate(input.day),

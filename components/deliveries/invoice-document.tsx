@@ -17,7 +17,8 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
   const rows = customerInvoiceRows(invoice.lines);
   const showMargin = invoice.showShopProfit;
   const adjusted = Number(invoice.adjusted) > 0;
-  const balance = hasPreviousBalance(invoice);
+  const summary = invoice.paymentSummary; // T132: newer invoices print the delivery visit's payment summary
+  const balance = !summary && hasPreviousBalance(invoice);
 
   return (
     <article
@@ -41,6 +42,7 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
           { label: "Invoice date", value: formatCalendarDate(invoice.date) },
           { label: "Payment", value: invoice.status === "VOIDED" ? "Void" : PAYMENT_LABEL[invoice.paymentStatus], testId: "invoice-payment-status" },
           { label: "Invoice total", value: money(invoice.total) },
+          ...(invoice.orderNumber ? [{ label: "For order", value: invoice.orderNumber, testId: "invoice-order" }] : []),
         ]}
       />
 
@@ -140,6 +142,33 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
           <dd className="text-right font-semibold tabular-nums" data-testid="invoice-outstanding">
             {money(invoice.outstanding)}
           </dd>
+          {summary && (
+            <>
+              <dt className="col-span-2 mt-2 border-t border-neutral-300 pt-1.5 text-xs font-semibold tracking-wide text-neutral-500 uppercase">Payment summary</dt>
+              <dt className="text-neutral-600">Previous outstanding</dt>
+              <dd className="text-right tabular-nums" data-testid="invoice-summary-previous">
+                {money(summary.previous)}
+              </dd>
+              <dt className="text-neutral-600">This delivery</dt>
+              <dd className="text-right tabular-nums">{money(summary.total)}</dd>
+              <dt className="font-medium">Total payable</dt>
+              <dd className="text-right font-medium tabular-nums" data-testid="invoice-summary-payable">
+                {money(summary.payable)}
+              </dd>
+              <dt className="text-neutral-600">Received today</dt>
+              <dd className="text-right tabular-nums" data-testid="invoice-summary-received">
+                {money(summary.received)}
+              </dd>
+              <dt className="text-neutral-600">This delivery unpaid</dt>
+              <dd className="text-right tabular-nums" data-testid="invoice-summary-unpaid">
+                {money(summary.unpaid)}
+              </dd>
+              <dt className="border-t border-neutral-900 pt-1 font-semibold">Final outstanding</dt>
+              <dd className="border-t border-neutral-900 pt-1 text-right text-base font-semibold tabular-nums" data-testid="invoice-summary-final">
+                {money(summary.final)}
+              </dd>
+            </>
+          )}
           {balance && (
             <>
               <dt className="mt-1 border-t border-neutral-300 pt-1 text-neutral-600">Previous balance</dt>

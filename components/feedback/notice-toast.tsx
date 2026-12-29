@@ -31,6 +31,7 @@ const NOTICES: Record<string, string> = {
   "expense-recorded": "Expense recorded, with one money-out cashbook entry.",
   "balance-entry-recorded": "Business balance entry recorded. No cash, sale or payment was recorded with it.",
   "balance-opening-set": "Opening business balance set. No cash, sale or payment was recorded with it.",
+  "order-created": "Order saved as Pending delivery. No stock, payment or balance changed. Print the order confirmation for the shop.",
   "delivery-created": "Delivery confirmed. Stock was taken from the chosen batches and the invoice is ready to print.",
   "delivery-updated": "Invoice updated. Stock, totals and the shop's balance follow the new lines; the change is in the edit history.",
   "delivery-updated-paid-reduced":

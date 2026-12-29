@@ -39,6 +39,7 @@ export type SearchGroupKey =
   | "shops"
   | "suppliers"
   | "invoices"
+  | "orders"
   | "purchases"
   | "grns"
   | "batches"
@@ -63,6 +64,7 @@ export const GROUP_ORDER: SearchGroupKey[] = [
   "shops",
   "suppliers",
   "invoices",
+  "orders",
   "purchases",
   "grns",
   "batches",
@@ -79,6 +81,7 @@ export const GROUP_LABEL: Record<SearchGroupKey, string> = {
   shops: "Shops",
   suppliers: "Suppliers",
   invoices: "Invoices",
+  orders: "Shop orders",
   purchases: "Purchases",
   grns: "Goods received (GRN)",
   batches: "Stock batches",
@@ -187,6 +190,8 @@ const KEYWORDS: Record<string, string[]> = {
   "/payments/payables": ["payables", "supplier outstanding", "owed to suppliers"],
   "/deliveries": ["sales", "deliver", "delivery"],
   "/deliveries/new": ["new sale", "create invoice", "deliver"],
+  "/orders/new": ["new order", "take order", "shop order", "first visit"],
+  "/orders": ["orders", "pending orders", "awaiting delivery", "order confirmation"],
   "/invoices": ["bills", "sales invoices", "shop invoices"],
   "/shops": ["customers", "outlets"],
   "/shops/new": ["new customer", "create shop"],
