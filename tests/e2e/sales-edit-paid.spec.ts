@@ -42,9 +42,9 @@ const invoice = (id: string) =>
 /** The shop's outstanding from the source records: valid invoices − posted receipts' allocations to them. */
 const outstanding = async (shopId: string) =>
   (await row<{ o: string }>(
-    `SELECT (COALESCE((SELECT sum(total_amount) FROM deliveries WHERE shop_id = $1 AND status = 'POSTED'), 0)
+    `SELECT (COALESCE((SELECT sum(total_amount) FROM deliveries WHERE shop_id = $1 AND status = 'POSTED' AND fulfilment_status = 'DELIVERED'), 0)
            - COALESCE((SELECT sum(a.amount) FROM customer_payment_allocations a JOIN customer_payments p ON p.id = a.payment_id JOIN deliveries d ON d.id = a.delivery_id
-                       WHERE p.status = 'POSTED' AND d.shop_id = $1 AND d.status = 'POSTED'), 0))::numeric(14,2)::text AS o`,
+                       WHERE p.status = 'POSTED' AND d.shop_id = $1 AND d.status = 'POSTED' AND d.fulfilment_status = 'DELIVERED'), 0))::numeric(14,2)::text AS o`,
     [shopId],
   )).o;
 const cash = async () => (await row<{ c: string }>("SELECT COALESCE(sum(CASE WHEN direction = 'IN' THEN amount ELSE -amount END), 0)::numeric(14,2)::text AS c FROM cashbook_entries")).c;

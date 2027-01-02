@@ -18,6 +18,7 @@ import { PurchaseRuleError, paymentStatusFor, refreshReceiptStatus } from "@/lib
 import { canReceive } from "@/lib/purchases/rules";
 import { calendarDateIn, toDbDate, zonedLocalToUtc } from "@/lib/time";
 import { validateGrn } from "./validation";
+import { reservedByBatch, reservingOrders } from "@/lib/inventory/reservations";
 
 export type GrnFormState = FormState<string>;
 type Tx = Prisma.TransactionClient;
@@ -367,6 +368,13 @@ export async function voidGrn(id: string, reasonInput: string): Promise<ActionRe
             if (!grnLineVoidable({ accepted: line.quantityAccepted.toString(), remaining: batch.remainingQuantity.toString(), initial: batch.initialQuantity.toString() })) {
               throw new PurchaseRuleError(
                 `Stock in batch ${batch.batchNumber} has been delivered or adjusted since this GRN, so it can't be voided. Reverse those stock changes first.`,
+              );
+            }
+            // T135: stock reserved by orders waiting for delivery can't be taken back either.
+            if ((await reservedByBatch(tx, [line.batchId])).has(line.batchId)) {
+              const orders = await reservingOrders(tx, line.batchId);
+              throw new PurchaseRuleError(
+                `Stock in batch ${batch.batchNumber} is reserved for orders waiting for delivery (${orders.join(", ")}), so this GRN can't be voided. Change or cancel those orders first.`,
               );
             }
             const initial = batch.initialQuantity.minus(line.quantityAccepted);

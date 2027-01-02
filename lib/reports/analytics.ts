@@ -31,7 +31,7 @@ export async function getAnalytics(period: Period) {
     getInventorySummary(),
     q<{ b: Date; sales: unknown; cogs: unknown }>(Prisma.sql`
       SELECT date_trunc(${grain}, delivery_date)::date AS b, SUM(total_amount) AS sales, SUM(cogs_amount) AS cogs
-      FROM ${T("deliveries")} WHERE status = 'POSTED' AND delivery_date ${range} GROUP BY 1`),
+      FROM ${T("deliveries")} WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date ${range} GROUP BY 1`),
     q<{ b: Date; amount: unknown }>(Prisma.sql`
       SELECT date_trunc(${grain}, payment_date)::date AS b, SUM(amount) AS amount FROM ${T("customer_payments")} WHERE status = 'POSTED' AND payment_date ${range} GROUP BY 1`),
     q<{ b: Date; amount: unknown }>(Prisma.sql`
@@ -40,10 +40,10 @@ export async function getAnalytics(period: Period) {
     q<{ id: string; name: string; si: string | null; sales: unknown; qty: unknown; unit: string }>(Prisma.sql`
       SELECT l.product_id::text AS id, MIN(p.product_name_en) AS name, MIN(p.product_name_si) AS si, SUM(l.line_total) AS sales, SUM(l.quantity) AS qty, MIN(u.symbol) AS unit
       FROM ${T("delivery_lines")} l JOIN ${T("deliveries")} d ON d.id = l.delivery_id AND l.replaced_at IS NULL JOIN ${T("products")} p ON p.id = l.product_id JOIN ${T("units")} u ON u.id = p.unit_id
-      WHERE d.status = 'POSTED' AND d.delivery_date ${range} GROUP BY l.product_id ORDER BY SUM(l.line_total) DESC LIMIT 8`),
+      WHERE d.status = 'POSTED' AND d.fulfilment_status = 'DELIVERED' AND d.delivery_date ${range} GROUP BY l.product_id ORDER BY SUM(l.line_total) DESC LIMIT 8`),
     q<{ id: string; name: string; sales: unknown }>(Prisma.sql`
       SELECT d.shop_id::text AS id, MIN(s.name) AS name, SUM(d.total_amount) AS sales
-      FROM ${T("deliveries")} d JOIN ${T("shops")} s ON s.id = d.shop_id WHERE d.status = 'POSTED' AND d.delivery_date ${range}
+      FROM ${T("deliveries")} d JOIN ${T("shops")} s ON s.id = d.shop_id WHERE d.status = 'POSTED' AND d.fulfilment_status = 'DELIVERED' AND d.delivery_date ${range}
       GROUP BY d.shop_id ORDER BY SUM(d.total_amount) DESC LIMIT 8`),
     shopBalances(),
     supplierBalances(),

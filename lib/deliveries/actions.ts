@@ -15,6 +15,7 @@ import { allocateOldestFirst } from "@/lib/finance/rules";
 import { completeBlock, splitDeliveryPayment } from "@/lib/orders/rules";
 import { listShopPendingOrders } from "@/lib/orders/queries";
 import { InsufficientStockError, InventoryRuleError, moveStock } from "@/lib/inventory/posting";
+import { reservedByBatch } from "@/lib/inventory/reservations";
 import { type DeliveryBatch, listDeliveryBatches } from "./queries";
 import { isUuid } from "@/lib/master-data/validation";
 import { prisma } from "@/lib/prisma";
@@ -104,7 +105,12 @@ async function loadBatches(tx: Tx, batchIds: string[]) {
   });
 }
 
-function batchInfo(rows: BatchRow[], timezone: string, held?: Map<string, string>): Map<string, DeliveryBatchInfo> {
+/**
+ * The batches as validation sees them. What an order can use of a batch (T135): its remaining
+ * stock less what other orders waiting for delivery reserve; editing a delivered invoice, also
+ * what that invoice holds (it goes back to the batch on saving).
+ */
+function batchInfo(rows: BatchRow[], timezone: string, input: { reserved: Map<string, Prisma.Decimal>; held?: Map<string, string> }): Map<string, DeliveryBatchInfo> {
   return new Map(
     rows.map((b) => [
       b.id,
@@ -113,7 +119,9 @@ function batchInfo(rows: BatchRow[], timezone: string, held?: Map<string, string
         number: b.batchNumber,
         productId: b.productId,
         status: b.status,
-        available: held ? availableForEdit(b.remainingQuantity.toString(), held.get(b.id)) : b.remainingQuantity.toString(),
+        available: D(input.held ? availableForEdit(b.remainingQuantity.toString(), input.held.get(b.id)) : b.remainingQuantity.toString())
+          .minus(input.reserved.get(b.id) ?? 0)
+          .toString(),
         unitCost: b.unitCost.toFixed(4),
         recommendedPrice: b.recommendedUnitPrice.toFixed(2),
         receivedDay: b.firstReceivedAt ? calendarDateIn(timezone, b.firstReceivedAt) : null,
@@ -125,14 +133,26 @@ function batchInfo(rows: BatchRow[], timezone: string, held?: Map<string, string
 
 /**
  * Saves an invoice's lines (one per batch allocation, with name, price and
- * cost snapshots) and takes each quantity out of exactly its batch
- * (DELIVERY_OUT). Refuses (and so rolls back) a batch that no longer holds
- * enough. "Use this shop retail price for future sales" updates the batch's
+ * cost snapshots). A delivered invoice takes each quantity out of exactly its
+ * batch (DELIVERY_OUT; refuses, and so rolls back, a batch that no longer holds
+ * enough); an order waiting for delivery only reserves it (`takeStock` false,
+ * T135). "Use this shop retail price for future sales" updates the batch's
  * default; invoices keep their own price snapshots.
  */
 async function saveLines(
   tx: Tx,
-  input: { deliveryId: string; firstLineNo: number; revision: number; lines: ValidDeliveryLine[]; rows: BatchRow[]; day: string; number: string; reason: string; userId: string },
+  input: {
+    deliveryId: string;
+    firstLineNo: number;
+    revision: number;
+    lines: ValidDeliveryLine[];
+    rows: BatchRow[];
+    day: string;
+    number: string;
+    reason: string;
+    userId: string;
+    takeStock: boolean;
+  },
   meta: Awaited<ReturnType<typeof getRequestMeta>>,
 ) {
   let lineNo = input.firstLineNo;
@@ -171,6 +191,7 @@ async function saveLines(
         );
       }
     }
+    if (!input.takeStock) continue;
     await moveStock(tx, {
       batchId: line.batchId,
       change: D(line.quantity).negated(),
@@ -187,21 +208,21 @@ async function stockErrorState(error: InsufficientStockError, submitted: { batch
   // Another order or adjustment took this stock after the page was loaded.
   const batch = await prisma.stockBatch.findUnique({ where: { batchNumber: error.batchNumber }, select: { id: true } });
   const index = submitted.findIndex((l) => l.batchId === batch?.id);
-  const message = `Only ${error.available.toString()} left in batch ${error.batchNumber}: stock was just taken by another order or adjustment.${suffix}`;
+  const message = `Only ${error.available.toString()} left in batch ${error.batchNumber}: stock was just taken by another delivery or adjustment.${suffix}`;
   return index >= 0 ? { fieldErrors: { [`lines.${index}.quantity`]: [message] } } : { error: message };
 }
 
 // --------------------------------------------------------------- collect ---
 
 /**
- * Saves an order collected from a shop (T134, first visit). In ONE
+ * Saves an order collected from a shop (T134 / T135, first visit). In ONE
  * transaction: lock the shop and the chosen batches, validate everything
- * against their current quantities, number it (ORD- order number and INV-
- * invoice number), save it with shop/product/price/cost snapshots and one line
- * per batch allocation, take each quantity out of exactly its batch, and audit
- * it. It is a sale from its order date (stock, revenue, cost, profit), pending
- * delivery: no payment, and not in the shop's outstanding until it is delivered.
- * Any failure rolls the whole order back.
+ * against what each batch can still give (its stock less what other pending
+ * orders reserve), number it (ORD- order number and INV- invoice number), save
+ * it with shop/product/price/cost snapshots and one line per batch allocation,
+ * and audit it. Its lines RESERVE the quantities; no stock is taken and it is
+ * not a sale yet: no revenue, cost, profit, payment or shop balance until the
+ * delivery is completed. Any failure rolls the whole order back.
  */
 export async function collectOrder(_prev: DeliveryFormState, formData: FormData): Promise<DeliveryFormState> {
   const { user } = await verifySession();
@@ -234,7 +255,7 @@ export async function collectOrder(_prev: DeliveryFormState, formData: FormData)
           if (already) return { id: already.id, shopId: already.shopId, productIds: [] as string[] };
         }
         const rows = await loadBatches(tx, batchIds);
-        const batches = batchInfo(rows, timezone);
+        const batches = batchInfo(rows, timezone, { reserved: await reservedByBatch(tx, batchIds) });
         const shop = isUuid(shopIdInput)
           ? await tx.shop.findUnique({ where: { id: shopIdInput }, select: { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } })
           : null;
@@ -252,6 +273,7 @@ export async function collectOrder(_prev: DeliveryFormState, formData: FormData)
             orderNumber,
             fulfilmentStatus: "PENDING_DELIVERY",
             shopId: shop.id,
+            orderDate: toDbDate(order.deliveryDate),
             deliveryDate: toDbDate(order.deliveryDate),
             shopNameSnapshot: shop.name,
             shopOwnerNameSnapshot: shop.ownerName,
@@ -271,7 +293,18 @@ export async function collectOrder(_prev: DeliveryFormState, formData: FormData)
         });
         await saveLines(
           tx,
-          { deliveryId: saved.id, firstLineNo: 0, revision: 1, lines: order.lines, rows, day: order.deliveryDate, number: orderNumber, reason: `${orderNumber} for ${shop.name}`, userId: user.id },
+          {
+            deliveryId: saved.id,
+            firstLineNo: 0,
+            revision: 1,
+            lines: order.lines,
+            rows,
+            day: order.deliveryDate,
+            number: orderNumber,
+            reason: `${orderNumber} for ${shop.name}`,
+            userId: user.id,
+            takeStock: false,
+          },
           meta,
         );
         await writeAuditLog(
@@ -285,8 +318,9 @@ export async function collectOrder(_prev: DeliveryFormState, formData: FormData)
               invoiceNumber,
               shop: shop.name,
               date: order.deliveryDate,
-              total: order.total,
-              cogs: order.cogs,
+              estimatedTotal: order.total,
+              estimatedCogs: order.cogs,
+              stock: "reserved",
               lines: order.lines.map((l) => ({ batch: batches.get(l.batchId)?.number, quantity: l.quantity, distributorPrice: l.distributorPrice, retailPrice: l.retailPrice, unitCost: l.unitCost })),
             },
             ...meta,
@@ -368,8 +402,8 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           select: {
             invoiceNumber: true,
             orderNumber: true,
+            orderDate: true,
             fulfilmentStatus: true,
-            deliveredOn: true,
             status: true,
             revision: true,
             shopId: true,
@@ -419,14 +453,16 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
         const number = current.invoiceNumber;
         const label = current.orderNumber ?? number;
 
-        // What the invoice holds now is available to the edit, batch by batch.
+        // What the invoice holds now is available to the edit, batch by batch: a delivered invoice's
+        // stock goes back on saving; an order waiting for delivery holds a reservation (T135), so
+        // only the other orders' reservations count against it.
         const held = heldByBatch(current.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })));
         const batchIds = [...new Set([...held.keys(), ...submittedBatchIds(formData)])].sort();
         if (batchIds.length > 0) {
           await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
         }
         const rows = await loadBatches(tx, batchIds);
-        const batches = batchInfo(rows, timezone, held);
+        const batches = batchInfo(rows, timezone, pending ? { reserved: await reservedByBatch(tx, batchIds, id) } : { held, reserved: await reservedByBatch(tx, batchIds) });
         const shop = isUuid(shopIdInput)
           ? await tx.shop.findUnique({ where: { id: shopIdInput }, select: { id: true, name: true, ownerName: true, phone: true, address: true, city: true, isActive: true } })
           : null;
@@ -440,7 +476,7 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             held: new Set(held.keys()),
             shopUnchanged: !shopChanged,
             pending,
-            deliveredOn: current.orderNumber && !pending ? (current.deliveredOn ? fromDbDate(current.deliveredOn) : null) : undefined,
+            orderedOn: current.orderNumber && !pending && current.orderDate ? fromDbDate(current.orderDate) : undefined,
           },
         });
         // Completing also checks the delivery and payment fields, so every problem shows at once.
@@ -493,8 +529,9 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           const now = new Date();
           const note = `${label} changed (revision ${revision}): ${reason}`;
 
-          // 1. The current lines give their stock back to their own batches and become history.
-          for (const line of current.lines) {
+          // 1. The current lines become history; a delivered invoice's give their stock back to their
+          //    own batches (an order waiting for delivery took none: its reservation simply changes).
+          for (const line of pending ? [] : current.lines) {
             await moveStock(tx, {
               batchId: line.batchId,
               change: line.quantity,
@@ -507,11 +544,22 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           }
           await tx.deliveryLine.updateMany({ where: { deliveryId: id, replacedAt: null }, data: { replacedAt: now } });
 
-          // 2. The new lines take their stock, exactly as on a new order.
+          // 2. The new lines take their stock (delivered) or reserve it (waiting for delivery).
           const lastLine = await tx.deliveryLine.aggregate({ where: { deliveryId: id }, _max: { lineNo: true } });
           await saveLines(
             tx,
-            { deliveryId: id, firstLineNo: lastLine._max.lineNo ?? 0, revision, lines: edit.lines, rows, day: edit.deliveryDate, number: label, reason: `${label} (revision ${revision}) for ${shop.name}`, userId: user.id },
+            {
+              deliveryId: id,
+              firstLineNo: lastLine._max.lineNo ?? 0,
+              revision,
+              lines: edit.lines,
+              rows,
+              day: edit.deliveryDate,
+              number: label,
+              reason: `${label} (revision ${revision}) for ${shop.name}`,
+              userId: user.id,
+              takeStock: !pending,
+            },
             meta,
           );
 
@@ -535,6 +583,8 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
               editedById: user.id,
               shopId: shop.id,
               deliveryDate: toDbDate(edit.deliveryDate),
+              // Waiting for delivery, the date on the form is the order date (T135).
+              ...(pending ? { orderDate: toDbDate(edit.deliveryDate) } : {}),
               // The printed shop details: refreshed when the shop changes, otherwise kept as issued.
               ...(shopChanged ? { shopNameSnapshot: shop.name, shopOwnerNameSnapshot: shop.ownerName, shopPhoneSnapshot: shop.phone, shopAddressSnapshot: address } : {}),
               totalAmount: edit.total,
@@ -593,11 +643,29 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
           );
         }
 
-        // 6. Complete delivery (T134): the order joins the shop's balance, with the money received now.
+        // 6. Complete delivery (T134 / T135): the sale. The reserved stock is taken now from exactly
+        //    the order's batches (dated the delivery day), revenue, cost and profit count on that day,
+        //    and the order joins the shop's balance with the money received now.
         if (completion?.ok) {
           const block = completeBlock({ status: current.status, fulfilment: current.fulfilmentStatus, orderNumber: current.orderNumber });
           if (block) throw new DeliveryRuleError(block);
           const pay = completion.value;
+          const delivering = await tx.deliveryLine.findMany({
+            where: { deliveryId: id, replacedAt: null },
+            orderBy: { lineNo: "asc" },
+            select: { id: true, batchId: true, quantity: true },
+          });
+          for (const line of delivering) {
+            await moveStock(tx, {
+              batchId: line.batchId,
+              change: line.quantity.negated(),
+              type: "DELIVERY_OUT",
+              source: { deliveryLineId: line.id },
+              day: pay.deliveredOn,
+              reason: `${label} delivered to ${shop.name}`,
+              userId: user.id,
+            });
+          }
           // What the shop owed just before this order joins its balance (under its lock; this order is
           // still pending here, so it is not part of it).
           const items = await shopItems(tx, shop.id);
@@ -609,6 +677,8 @@ export async function updateDelivery(_prev: DeliveryFormState, formData: FormDat
             where: { id },
             data: {
               fulfilmentStatus: "DELIVERED",
+              // The sale date: the day it was delivered (T135).
+              deliveryDate: toDbDate(pay.deliveredOn),
               deliveredOn: toDbDate(pay.deliveredOn),
               deliveredAt: new Date(),
               deliveredById: user.id,
@@ -753,10 +823,11 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
         const label = delivery.orderNumber ?? delivery.invoiceNumber;
         const pending = delivery.fulfilmentStatus === "PENDING_DELIVERY";
 
-        // Back to exactly the batches the stock came from.
+        // Back to exactly the batches the stock came from. An order waiting for delivery took none
+        // (T135): cancelling it just ends its reservation.
         const batchIds = [...new Set(delivery.lines.map((l) => l.batchId))].sort();
-        await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
-        for (const line of delivery.lines) {
+        if (!pending) await tx.$queryRaw`SELECT id FROM ${sqlTable("stock_batches")} WHERE id = ANY(${batchIds}::uuid[]) ORDER BY id FOR UPDATE`;
+        for (const line of pending ? [] : delivery.lines) {
           await moveStock(tx, {
             batchId: line.batchId,
             change: line.quantity,
@@ -787,7 +858,13 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
             entityType: "delivery",
             entityId: id,
             reason,
-            after: { status: "VOIDED", orderNumber: delivery.orderNumber, pendingDelivery: pending, stockReturned: delivery.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })), paymentsVoided: voidedReceipts },
+            after: {
+              status: "VOIDED",
+              orderNumber: delivery.orderNumber,
+              pendingDelivery: pending,
+              ...(pending ? { reservationReleased: delivery.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })) } : { stockReturned: delivery.lines.map((l) => ({ batchId: l.batchId, quantity: l.quantity.toString() })) }),
+              paymentsVoided: voidedReceipts,
+            },
             ...meta,
           },
           tx,
@@ -795,9 +872,11 @@ export async function voidDelivery(id: string, reasonInput: string): Promise<Act
         return {
           shopId: delivery.shopId,
           productIds: [...new Set(delivery.lines.map((l) => l.productId))],
-          message: delivery.orderNumber
-            ? `${label} cancelled. Its stock went back to the original batches and the sale was reversed.`
-            : `${label} voided. Its stock went back to the original batches.`,
+          message: pending
+            ? `${label} cancelled. Its reserved stock is free again; no sale was recorded.`
+            : delivery.orderNumber
+              ? `${label} cancelled. Its stock went back to the original batches and the sale was reversed.`
+              : `${label} voided. Its stock went back to the original batches.`,
         };
       },
       { timeout: 30_000 },

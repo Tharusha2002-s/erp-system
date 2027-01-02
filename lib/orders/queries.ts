@@ -62,7 +62,7 @@ export type OrderRow = {
   products: number;
   quantity: string;
   total: string;
-  /** Owner only. */
+  /** Owner only: estimated while the order waits for delivery, actual once delivered. */
   profit: string;
   state: OrderState;
   paymentStatus: PaymentStatus;
@@ -75,8 +75,8 @@ function orderWhere(params: OrderListParams): Prisma.DeliveryWhereInput {
   if (params.state === "delivered") and.push({ status: "POSTED", fulfilmentStatus: "DELIVERED" });
   if (params.state === "cancelled") and.push({ status: "VOIDED" });
   if (params.payment) and.push({ paymentStatus: params.payment, status: "POSTED" });
-  if (params.from) and.push({ deliveryDate: { gte: toDbDate(params.from) } });
-  if (params.to) and.push({ deliveryDate: { lte: toDbDate(params.to) } });
+  if (params.from) and.push({ orderDate: { gte: toDbDate(params.from) } });
+  if (params.to) and.push({ orderDate: { lte: toDbDate(params.to) } });
   if (params.q) {
     and.push({
       OR: [
@@ -99,13 +99,14 @@ export async function listOrders(params: OrderListParams) {
   const direction = params.sort === "oldest" ? "asc" : "desc";
   const orders = await prisma.delivery.findMany({
     where,
-    orderBy: [{ deliveryDate: direction }, { createdAt: direction }],
+    orderBy: [{ orderDate: direction }, { createdAt: direction }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
     select: {
       id: true,
       orderNumber: true,
       invoiceNumber: true,
+      orderDate: true,
       deliveryDate: true,
       deliveredOn: true,
       shopId: true,
@@ -126,7 +127,7 @@ export async function listOrders(params: OrderListParams) {
       id: o.id,
       orderNumber: o.orderNumber ?? "",
       invoiceNumber: o.invoiceNumber,
-      date: fromDbDate(o.deliveryDate),
+      date: fromDbDate(o.orderDate ?? o.deliveryDate),
       deliveredOn: o.deliveredOn ? fromDbDate(o.deliveredOn) : null,
       shop: { id: o.shopId, name: o.shopNameSnapshot },
       products: new Set(o.lines.map((l) => l.productId)).size,
@@ -141,7 +142,7 @@ export async function listOrders(params: OrderListParams) {
   return { rows, total, pageCount, page };
 }
 
-/** Orders waiting for delivery: already sales (stock, revenue, profit), not yet in what shops owe. */
+/** Orders waiting for delivery (T135): not sales yet; their value and estimated profit, shown apart from sales. */
 export async function pendingOrdersSummary(): Promise<{ count: number; value: string; profit: string; shops: number }> {
   await verifySession();
   const [agg, shops] = await Promise.all([
@@ -158,13 +159,13 @@ export async function listShopPendingOrders(shopId: string) {
   if (!UUID_RE.test(shopId)) return [];
   const orders = await prisma.delivery.findMany({
     where: { ...PENDING, shopId },
-    orderBy: [{ deliveryDate: "asc" }, { createdAt: "asc" }],
-    select: { id: true, orderNumber: true, deliveryDate: true, totalAmount: true, lines: { where: { replacedAt: null }, select: { productId: true } } },
+    orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
+    select: { id: true, orderNumber: true, deliveryDate: true, orderDate: true, totalAmount: true, lines: { where: { replacedAt: null }, select: { productId: true } } },
   });
   return orders.map((o) => ({
     id: o.id,
     number: o.orderNumber ?? "",
-    date: fromDbDate(o.deliveryDate),
+    date: fromDbDate(o.orderDate ?? o.deliveryDate),
     total: o.totalAmount.toFixed(2),
     products: new Set(o.lines.map((l) => l.productId)).size,
   }));
@@ -205,6 +206,7 @@ export async function getOrderConfirmation(id: string) {
         orderNumber: true,
         invoiceNumber: true,
         deliveryDate: true,
+        orderDate: true,
         createdAt: true,
         status: true,
         fulfilmentStatus: true,
@@ -247,7 +249,7 @@ export async function getOrderConfirmation(id: string) {
     id: order.id,
     number: order.orderNumber,
     invoiceNumber: order.invoiceNumber,
-    date: fromDbDate(order.deliveryDate),
+    date: fromDbDate(order.orderDate ?? order.deliveryDate),
     issuedAt: order.createdAt.toISOString(),
     timezone,
     state: orderStateOf(order.status, order.fulfilmentStatus),

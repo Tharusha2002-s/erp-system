@@ -278,7 +278,7 @@ export async function KpiCards() {
           id: "pending-orders",
           label: "Pending orders",
           value: rs(orders.value),
-          detail: `${plural(orders.count, "order")} · ${plural(orders.shops, "shop")} · in sales, not owed until delivered`,
+          detail: `${plural(orders.count, "order")} · ${plural(orders.shops, "shop")} · not in sales until delivered`,
           icon: ClipboardList,
           href: "/orders",
         },

@@ -167,6 +167,7 @@ describe("thermal receipt data", () => {
     balanceDue: "2833.33",
     paymentSummary: null,
     orderNumber: null,
+    orderDate: null,
     pending: false,
     deliveredOn: null,
     paymentMethod: null,

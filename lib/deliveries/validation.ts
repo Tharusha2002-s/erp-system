@@ -53,9 +53,9 @@ export type ValidDeliveryLine = {
  * available quantity already includes what it holds) and whether the shop stays
  * the same. An edit has no payment fields and needs a reason, except an order
  * still waiting for delivery (T134: changing it before delivery is normal).
- * A delivered order's date can't move past the day it was delivered.
+ * A delivered order's date is its delivery (sale) date, never before its order date (T135).
  */
-export type EditContext = { held: ReadonlySet<string>; shopUnchanged: boolean; pending?: boolean; deliveredOn?: string | null };
+export type EditContext = { held: ReadonlySet<string>; shopUnchanged: boolean; pending?: boolean; orderedOn?: string };
 
 /**
  * A collected order (T134) or the changes to an invoice. No payment: money is
@@ -134,9 +134,9 @@ export function validateDelivery(
 
   const deliveryDate = text(formData.get("deliveryDate"));
   const validDate = isCalendarDay(deliveryDate);
-  if (!validDate) fail("deliveryDate", edit && !edit.pending && edit.deliveredOn === undefined ? "Enter the delivery date." : "Enter the order date.");
+  if (!validDate) fail("deliveryDate", edit && !edit.pending ? "Enter the delivery date." : "Enter the order date.");
   else if (!isRealisticDay(deliveryDate)) fail("deliveryDate", REALISTIC_DAY_TEXT);
-  else if (edit?.deliveredOn && deliveryDate > edit.deliveredOn) fail("deliveryDate", `The order date can't be after the day it was delivered (${edit.deliveredOn}).`);
+  else if (edit?.orderedOn && deliveryDate < edit.orderedOn) fail("deliveryDate", `The delivery date can't be before the order date (${edit.orderedOn}).`);
 
   const invoiceNote = text(formData.get("invoiceNote"));
   if (invoiceNote.length > 500) fail("invoiceNote", "Use 500 characters or fewer.");

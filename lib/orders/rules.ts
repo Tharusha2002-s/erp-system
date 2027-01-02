@@ -2,20 +2,20 @@ import { type Fixed, add, compare, parseSignedFixed, rescale, subtract, toPlainS
 import type { FulfilmentStatus, RecordStatus } from "@/lib/generated/prisma/enums";
 
 /**
- * Collect order, then deliver (T134, owner's decisions 29 Dec 2026). Pure
- * rules shared by the forms, the pages and the server.
+ * Collect order, then deliver (T134, 29 Dec 2026; T135, 2 Jan 2027: the sale is
+ * recorded on delivery). Pure rules shared by the forms, the pages and the server.
  *
  *  1. Collect: the owner picks the shop, the products and the exact batches,
- *     quantities and prices. Saving it is the sale: an invoice with an order
- *     number, dated the order day. Stock leaves the chosen batches; revenue,
- *     cost and profit count from that day. The shop's outstanding balance does
- *     NOT change yet and nothing can be paid on it: it is pending delivery.
+ *     quantities and prices. It is saved as an order waiting for delivery (an
+ *     order number, its order date). NOT a sale: its quantities are reserved
+ *     in their batches (no stock taken) and nothing counts in revenue, cost,
+ *     profit, the shop's balance or payments; its figures are estimates.
  *  2. Before delivery the order can be changed (a new revision of the same
- *     invoice: stock, revenue, cost and profit follow the difference) or
- *     cancelled (voided: stock back to its batches, the sale reversed).
- *  3. Complete delivery: the order joins the shop's balance, with any money
- *     received paying this order first, then the shop's oldest open items, up
- *     to everything the shop owes (no advance payments).
+ *     invoice: the reservations follow) or cancelled (the reservation ends).
+ *  3. Complete delivery: the sale. The reserved stock is taken, revenue, cost
+ *     and profit count on the delivery date, the order joins the shop's
+ *     balance, and any money received pays this order first, then the shop's
+ *     oldest open items, up to everything the shop owes (no advance payments).
  */
 
 export type OrderState = "PENDING_DELIVERY" | "DELIVERED" | "CANCELLED";

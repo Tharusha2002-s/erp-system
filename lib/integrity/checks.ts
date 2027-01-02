@@ -52,15 +52,14 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "S4",
     area: "stock",
-    rule: "Each delivery line takes its quantity from its own batch; voiding the delivery, or an edit replacing the line, returns it to that same batch",
+    rule: "Each delivery line moves stock only in its own batch: a delivered invoice's current line has taken its quantity; a line replaced by an edit, voided, or of an order waiting for delivery (which only reserves it, T135) holds none",
     sql: `SELECT * FROM (
-            SELECT d.invoice_number, l.line_no, d.status::text AS status, l.quantity, (l.replaced_at IS NOT NULL) AS replaced,
-                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_OUT' AND m.batch_id = l.batch_id), 0) AS taken,
-                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type = 'DELIVERY_REVERSAL' AND m.batch_id = l.batch_id), 0) AS returned,
+            SELECT d.invoice_number, l.line_no, d.status::text AS status, d.fulfilment_status::text AS fulfilment, l.quantity, (l.replaced_at IS NOT NULL) AS replaced,
+                   COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type IN ('DELIVERY_OUT', 'DELIVERY_REVERSAL') AND m.batch_id = l.batch_id), 0) AS net,
                    COUNT(m.id) FILTER (WHERE m.batch_id <> l.batch_id) AS other_batch
             FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id LEFT JOIN stock_movements m ON m.delivery_line_id = l.id
-            GROUP BY d.invoice_number, l.line_no, d.status, l.quantity, l.replaced_at) x
-          WHERE other_batch > 0 OR taken <> -quantity OR returned <> (CASE WHEN status = 'VOIDED' OR replaced THEN quantity ELSE 0 END)`,
+            GROUP BY d.invoice_number, l.line_no, d.status, d.fulfilment_status, l.quantity, l.replaced_at) x
+          WHERE other_batch > 0 OR net <> (CASE WHEN status = 'POSTED' AND fulfilment = 'DELIVERED' AND NOT replaced THEN -quantity ELSE 0 END)`,
   },
   {
     id: "S5",
@@ -69,6 +68,16 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
     sql: `SELECT 'movement' AS kind, m.id::text AS id FROM stock_movements m JOIN stock_batches b ON b.id = m.batch_id WHERE m.product_id <> b.product_id
           UNION ALL
           SELECT 'delivery line', l.id::text FROM delivery_lines l JOIN stock_batches b ON b.id = l.batch_id WHERE l.product_id <> b.product_id`,
+  },
+  {
+    id: "S6",
+    area: "stock",
+    rule: "Orders waiting for delivery never reserve more of a batch than it holds (T135)",
+    sql: `SELECT b.batch_number, b.remaining_quantity::text AS remaining, r.reserved::text AS reserved
+          FROM stock_batches b
+          JOIN (SELECT l.batch_id, SUM(l.quantity) AS reserved FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id
+                WHERE l.replaced_at IS NULL AND d.status = 'POSTED' AND d.fulfilment_status = 'PENDING_DELIVERY' GROUP BY l.batch_id) r ON r.batch_id = b.id
+          WHERE r.reserved > b.remaining_quantity`,
   },
   // ------------------------------------------------------------------ sales
   {
@@ -278,13 +287,14 @@ export const INTEGRITY_CHECKS: IntegrityCheck[] = [
   {
     id: "O2",
     area: "orders",
-    rule: "A delivered order records its delivery once (day on or after the order date, time, who, and the payment summary); an order waiting for delivery has none of it",
-    sql: `SELECT d.order_number, d.fulfilment_status::text AS fulfilment, d.delivery_date::text AS ordered, d.delivered_on::text AS delivered
+    rule: "A delivered order records its delivery once (day on or after the order date, time, who, and the payment summary) and is sold on that day; an order waiting for delivery has none of it",
+    sql: `SELECT d.order_number, d.fulfilment_status::text AS fulfilment, d.order_date::text AS ordered, d.delivered_on::text AS delivered
           FROM deliveries d
           WHERE d.order_number IS NOT NULL
             AND ((d.fulfilment_status = 'DELIVERED') IS DISTINCT FROM (d.delivered_on IS NOT NULL AND d.delivered_at IS NOT NULL AND d.delivered_by_id IS NOT NULL
                                                                       AND d.previous_balance IS NOT NULL AND d.received_at_delivery IS NOT NULL)
-                 OR d.delivered_on < d.delivery_date)`,
+                 OR d.delivered_on < d.order_date
+                 OR (d.fulfilment_status = 'DELIVERED' AND d.revision = 1 AND d.delivery_date <> d.delivered_on))`,
   },
   {
     id: "O3",

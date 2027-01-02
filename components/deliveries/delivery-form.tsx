@@ -221,9 +221,9 @@ function DeliveryFormInner({
           <p className="flex items-start gap-2 rounded-lg border border-foreground/30 bg-muted/40 px-3 py-2 text-sm" data-testid="editing-banner">
             <ClipboardList className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
-              Order <span className="font-medium">{pendingOrder.orderNumber}</span> (invoice {pendingOrder.number}) is waiting for delivery. Change anything below: saving keeps
-              its numbers, the old lines&apos; stock goes back to their batches and the new lines take theirs, so stock, sales and profit follow the difference. The order as
-              it was is kept in its history. When you are at the shop, collect the payment and complete the delivery below.
+              Order <span className="font-medium">{pendingOrder.orderNumber}</span> (invoice {pendingOrder.number}) is waiting for delivery: its quantities are reserved in their
+              batches and nothing is a sale yet. Change anything below: saving keeps its numbers and the reservations follow the new lines; the order as it was is kept in
+              its history. At the shop, confirm what is delivered, collect the payment and complete the delivery below: then the stock is taken and the sale is recorded.
             </span>
           </p>
         )}
@@ -388,6 +388,7 @@ function DeliveryFormInner({
                   index={index}
                   group={group}
                   currency={currency}
+                  estimate={!delivered}
                   fid={fid}
                   lineIndex={lineIndex}
                   checks={checks}
@@ -408,7 +409,7 @@ function DeliveryFormInner({
             description={
               editing
                 ? `It keeps its number${editing.orderNumber ? `s ${editing.orderNumber} and ${editing.number}` : ` ${editing.number}`}.`
-                : "The order number and its invoice number are created when you save. Stock, sales and profit count from the order date."
+                : "The order number and its invoice number are created when you save. Its quantities are reserved in the chosen batches; the sale is recorded when it is delivered."
             }
           >
             <Field id={fid("deliveryDate")} label={editing && !editing.orderNumber ? "Delivery date" : "Order date"} required error={err("deliveryDate")}>
@@ -593,13 +594,13 @@ function DeliveryFormInner({
           )}
         </dl>
         <div className="flex flex-col gap-1.5 rounded-lg border border-dashed p-3 text-sm" data-testid="delivery-internal">
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Owner only, not on the invoice</p>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{delivered ? "Owner only, not on the invoice" : "Estimate, owner only (recorded when delivered)"}</p>
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-            <dt className="text-muted-foreground">Cost of goods (batch prices)</dt>
+            <dt className="text-muted-foreground">{delivered ? "Cost of goods (batch prices)" : "Estimated cost (batch prices)"}</dt>
             <dd className="text-right tabular-nums" data-testid="delivery-cogs">
               {money(totals.cost)}
             </dd>
-            <dt className="text-muted-foreground">Gross profit</dt>
+            <dt className="text-muted-foreground">{delivered ? "Gross profit" : "Estimated gross profit"}</dt>
             <dd className={cn("text-right font-medium tabular-nums", totals.profit.units < 0n && "text-destructive")} data-testid="delivery-profit">
               {money(totals.profit)}
               {margin !== null && <span className="text-xs font-normal text-muted-foreground"> ({margin.toFixed(2)}%)</span>}
@@ -646,17 +647,19 @@ function DeliveryFormInner({
       </aside>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent className="sm:max-w-2xl">
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {intent === "complete" ? `Complete delivery of ${label} to ${shop?.name}?` : editing ? `Save changes to ${label}?` : `Save order for ${shop?.name}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {intent === "complete"
-                ? "The order joins the shop's outstanding balance and the payment received is recorded (it pays this order first). Its stock was already taken when it was collected; any changes below are saved first."
+                ? "The sale is recorded now: the reserved stock is taken from exactly these batches, the revenue and profit count on the delivery date, the order joins the shop's outstanding balance and the payment received is recorded (it pays this order first). Any changes below are saved first."
                 : editing
-                  ? "The old lines' stock goes back to their batches and these lines take theirs from exactly these batches. It keeps its numbers; payments stay as they are."
-                  : "Stock is taken out of exactly these batches and the sale counts from the order date. The shop's balance changes only when the order is delivered. You can change it until then; every change is kept in its history."}
+                  ? pendingOrder
+                    ? "The reservations follow these lines, in exactly these batches. It keeps its numbers; nothing is a sale until it is delivered."
+                    : "The old lines' stock goes back to their batches and these lines take theirs from exactly these batches. It keeps its numbers; payments stay as they are."
+                  : "These quantities are reserved in exactly these batches. Nothing counts in sales, profit or the shop's balance until you complete the delivery. You can change it until then; every change is kept in its history."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-[50vh] overflow-auto rounded-lg border" data-testid="delivery-review">
@@ -756,6 +759,7 @@ function ProductGroup({
   index,
   group,
   currency,
+  estimate,
   fid,
   lineIndex,
   checks,
@@ -767,6 +771,7 @@ function ProductGroup({
   index: number;
   group: Group;
   currency: string;
+  estimate: boolean;
   fid: (name: string) => string;
   lineIndex: Map<string, number>;
   checks: Check[];
@@ -828,6 +833,7 @@ function ProductGroup({
                   check={i === undefined ? null : checks[i]}
                   serverError={(field) => (i === undefined ? undefined : errors[`lines.${i}.${field}`]?.[0])}
                   currency={currency}
+                  estimate={estimate}
                   fid={(name) => fid(`${group.key}-${batch.id}-${name}`)}
                   onToggle={(on) => onToggle(batch, on)}
                   onChange={(patch) => onChange(batch.id, patch)}
@@ -849,6 +855,7 @@ function BatchRow({
   check,
   serverError,
   currency,
+  estimate,
   fid,
   onToggle,
   onChange,
@@ -860,6 +867,8 @@ function BatchRow({
   check: Check | null;
   serverError: (field: string) => string | undefined;
   currency: string;
+  /** The figures are estimates (an order not yet delivered). */
+  estimate: boolean;
   fid: (name: string) => string;
   onToggle: (on: boolean) => void;
   onChange: (patch: Partial<Allocation>) => void;
@@ -887,6 +896,12 @@ function BatchRow({
             <span className="font-mono text-sm font-medium">{batch.number}</span>
             <span className="text-sm font-medium tabular-nums" data-testid="delivery-batch-available">
               {formatQuantity(batch.available)} {unit} available
+              {Number(batch.reserved) > 0 && (
+                <span className="font-normal text-muted-foreground" data-testid="delivery-batch-reserved">
+                  {" "}
+                  · {formatQuantity(batch.reserved)} reserved by other orders
+                </span>
+              )}
             </span>
           </span>
           <span className="text-xs text-muted-foreground">
@@ -958,7 +973,7 @@ function BatchRow({
             <Figure label="Line total" value={figures ? money(figures.total) : "—"} testId="allocation-total" strong />
             <Figure label="Cost (this batch)" value={figures ? money(figures.cost) : "—"} testId="allocation-cost" />
             <Figure
-              label="Gross profit"
+              label={estimate ? "Est. gross profit" : "Gross profit"}
               value={figures ? `${money(figures.profit)}${margin !== null ? ` (${margin.toFixed(2)}%)` : ""}` : "—"}
               testId="allocation-profit"
               negative={Boolean(figures && figures.profit.units < 0n)}
