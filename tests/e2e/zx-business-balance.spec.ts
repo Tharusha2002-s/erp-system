@@ -37,7 +37,7 @@ async function expected() {
        (SELECT COALESCE(sum(CASE WHEN direction = 'ADD' THEN amount ELSE -amount END), 0) FROM business_balance_entries WHERE source = 'CASH')::numeric(14,2)::text AS cash,
        (SELECT COALESCE(sum(CASE WHEN direction = 'ADD' THEN amount ELSE -amount END), 0) FROM business_balance_entries WHERE source = 'SALES_REVENUE')::numeric(14,2)::text AS sales,
        ((SELECT COALESCE(sum(amount), 0) FROM supplier_payments WHERE status = 'POSTED') + (SELECT COALESCE(sum(amount), 0) FROM expenses WHERE status = 'POSTED'))::numeric(14,2)::text AS paid_out,
-       (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED')::numeric(14,2)::text AS total_sales,
+       (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED')::numeric(14,2)::text AS total_sales,
        (SELECT COALESCE(sum(amount), 0) FROM customer_payments WHERE status = 'POSTED')::numeric(14,2)::text AS received,
        (SELECT COALESCE(sum(e.amount), 0) FROM cashbook_entries e WHERE e.entry_type = 'OPENING_BALANCE' AND e.direction = 'IN'
           AND NOT EXISTS (SELECT 1 FROM cashbook_entries r WHERE r.reversal_of_id = e.id))::numeric(14,2)::text AS opening_cash,

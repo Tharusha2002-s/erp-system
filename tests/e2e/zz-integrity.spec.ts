@@ -118,8 +118,8 @@ test.describe("stage 11 integrity audit", () => {
   test("reports reconcile with the records over all test data", async ({ page }) => {
     await login(page);
     const sql = await queryOne<Record<string, string>>(
-      `SELECT (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED')::text AS sales,
-              (SELECT COALESCE(sum(total_amount - cogs_amount), 0) FROM deliveries WHERE status = 'POSTED')::text AS gross,
+      `SELECT (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED')::text AS sales,
+              (SELECT COALESCE(sum(total_amount - cogs_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED')::text AS gross,
               (SELECT COALESCE(sum(total_amount), 0) FROM purchases WHERE status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'))::text AS purchases,
               (SELECT COALESCE(sum(round(remaining_quantity * unit_cost, 2)), 0) FROM stock_batches WHERE status = 'ACTIVE' AND remaining_quantity > 0)::text AS stock,
               ((SELECT COALESCE(sum(total_amount - paid_amount - adjusted_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED')

@@ -25,7 +25,9 @@ const f2 = (v: unknown) => new Prisma.Decimal(String(v ?? 0)).toFixed(2);
 // ------------------------------------------------------------------ sales ---
 
 function salesWhere(f: ReportFilters, opts: { lines: boolean } = { lines: true }): Prisma.Sql {
-  const c: Prisma.Sql[] = [Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date`];
+  // Sales are delivered orders only, on their delivery date (T135); an order still waiting for
+  // delivery (or cancelled before it) was never a sale.
+  const c: Prisma.Sql[] = [Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date`, Prisma.sql`d.fulfilment_status = 'DELIVERED'`];
   if (f.invoiceStatus === "posted") c.push(Prisma.sql`d.status = 'POSTED'`);
   if (f.invoiceStatus === "voided") c.push(Prisma.sql`d.status = 'VOIDED'`);
   if (f.shop) c.push(Prisma.sql`d.shop_id = ${f.shop}::uuid`);
@@ -167,7 +169,7 @@ export async function salesBy(f: ReportFilters, by: "shop" | "product" | "catego
 }
 
 export async function invoices(f: ReportFilters, voidedOnly = false): Promise<ReportTable> {
-  const where = voidedOnly ? Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date AND d.status = 'VOIDED' ${f.shop ? Prisma.sql`AND d.shop_id = ${f.shop}::uuid` : Prisma.empty}` : salesWhere(f, { lines: false });
+  const where = voidedOnly ? Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date AND d.status = 'VOIDED' AND d.fulfilment_status = 'DELIVERED' ${f.shop ? Prisma.sql`AND d.shop_id = ${f.shop}::uuid` : Prisma.empty}` : salesWhere(f, { lines: false });
   const rows = await q<Raw>(Prisma.sql`
     SELECT d.id, d.invoice_number, d.delivery_date, d.shop_name_snapshot AS shop, d.status::text AS status, d.payment_status::text AS payment,
            d.total_amount, d.paid_amount, d.adjusted_amount, d.total_amount - d.paid_amount - d.adjusted_amount AS outstanding,

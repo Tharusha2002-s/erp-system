@@ -41,7 +41,7 @@ export async function getBusinessBalance(): Promise<BusinessBalanceOverview> {
     }),
     prisma.supplierPayment.aggregate({ where: { status: "POSTED" }, _sum: { amount: true }, _count: true }),
     prisma.expense.aggregate({ where: { status: "POSTED" }, _sum: { amount: true }, _count: true }),
-    prisma.delivery.aggregate({ where: { status: "POSTED" }, _sum: { totalAmount: true }, _count: true }),
+    prisma.delivery.aggregate({ where: { status: "POSTED", fulfilmentStatus: "DELIVERED" }, _sum: { totalAmount: true }, _count: true }),
     prisma.customerPayment.aggregate({ where: { status: "POSTED" }, _sum: { amount: true }, _count: true }),
     prisma.cashbookEntry.aggregate({ where: { entryType: "OPENING_BALANCE", direction: "IN", reversedBy: { is: null } }, _sum: { amount: true } }),
   ]);

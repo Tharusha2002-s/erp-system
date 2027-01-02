@@ -387,9 +387,10 @@ describe("editing a posted invoice (T121)", () => {
     assert.equal(ok.ok && ok.value.reason, "Wrong quantity");
     // T134: an order still waiting for delivery can be changed without a reason.
     assert.ok(deliver([line(B1, "5")], { requestId: "" }, { edit: { ...edit, pending: true } }).ok);
-    // A delivered order's date can't move past the day it was delivered.
-    const late = deliver([line(B1, "5")], { requestId: "", editReason: "Fix", deliveryDate: "2026-12-24" }, { edit: { ...edit, deliveredOn: "2026-12-23" } });
-    assert.match(!late.ok ? late.errors.deliveryDate[0] : "", /after the day it was delivered/);
+    // T135: a delivered order's date is its delivery (sale) date, never before its order date.
+    const early = deliver([line(B1, "5")], { requestId: "", editReason: "Fix", deliveryDate: "2026-12-20" }, { edit: { ...edit, orderedOn: "2026-12-21" } });
+    assert.match(!early.ok ? early.errors.deliveryDate[0] : "", /can't be before the order date \(2026-12-21\)/);
+    assert.ok(deliver([line(B1, "5")], { requestId: "", editReason: "Fix", deliveryDate: "2026-12-22" }, { edit: { ...edit, orderedOn: "2026-12-21" } }).ok);
     // The invoice's own shop may have been deactivated since; another inactive shop is refused.
     assert.ok(deliver([line(B1, "5")], { editReason: "Fix" }, { edit, shop: { isActive: false } }).ok);
     assert.equal(deliver([line(B1, "5")], { editReason: "Fix" }, { edit: { ...edit, shopUnchanged: false }, shop: { isActive: false } }).ok, false);

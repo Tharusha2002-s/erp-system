@@ -144,8 +144,8 @@ test.describe("reports & analytics", () => {
     await login(page);
     await page.goto(`/reports?${RANGE}`);
     const sql = await queryOne<{ sales: string; invoices: string; collections: string; expenses: string }>(
-      `SELECT (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED' AND delivery_date BETWEEN $1 AND $2)::text AS sales,
-              (SELECT count(*) FROM deliveries WHERE status = 'POSTED' AND delivery_date BETWEEN $1 AND $2)::text AS invoices,
+      `SELECT (SELECT COALESCE(sum(total_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN $1 AND $2)::text AS sales,
+              (SELECT count(*) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN $1 AND $2)::text AS invoices,
               (SELECT COALESCE(sum(amount), 0) FROM customer_payments WHERE status = 'POSTED' AND payment_date BETWEEN $1 AND $2)::text AS collections,
               (SELECT COALESCE(sum(amount), 0) FROM expenses WHERE status = 'POSTED' AND expense_date BETWEEN $1 AND $2)::text AS expenses`,
       [FROM, TO],
@@ -159,7 +159,7 @@ test.describe("reports & analytics", () => {
     await expect(products.getByTestId("bar-item").filter({ hasText: "Report Rice" })).toContainText(rs(15100));
     await expect(page.getByTestId("chart-top-shops").getByTestId("bar-item").filter({ hasText: "Report Shop A" })).toContainText(rs(12000)); // the voided 1,500 is not a sale
     const sales = page.getByTestId("chart-sales");
-    const day = await queryOne<{ sales: string }>("SELECT COALESCE(sum(total_amount), 0)::text AS sales FROM deliveries WHERE status = 'POSTED' AND delivery_date = $1", [D]);
+    const day = await queryOne<{ sales: string }>("SELECT COALESCE(sum(total_amount), 0)::text AS sales FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date = $1", [D]);
     await sales.getByRole("button", { name: `${formatCalendarDate(D)}:` }).hover();
     await expect(sales.getByText(`Sales: ${rs(day!.sales)}`)).toBeVisible(); // the tooltip
     await sales.getByRole("button", { name: "Show as table" }).click();
@@ -247,7 +247,7 @@ test.describe("reports & analytics", () => {
     // Net = gross - discounts - bad debts - expenses (over everything in the period).
     await view(page, `report=profit-loss&${RANGE}`);
     const sql = await queryOne<{ gross: string; expenses: string }>(
-      `SELECT (SELECT COALESCE(sum(total_amount - cogs_amount), 0) FROM deliveries WHERE status = 'POSTED' AND delivery_date BETWEEN $1 AND $2)::text AS gross,
+      `SELECT (SELECT COALESCE(sum(total_amount - cogs_amount), 0) FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN $1 AND $2)::text AS gross,
               (SELECT COALESCE(sum(amount), 0) FROM expenses WHERE status = 'POSTED' AND expense_date BETWEEN $1 AND $2)::text AS expenses`,
       [FROM, TO],
     );

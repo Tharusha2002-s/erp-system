@@ -14,6 +14,7 @@ import { retailPriceOf } from "@/lib/purchases/validation";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn } from "@/lib/time";
 import { InsufficientStockError, InventoryRuleError, lockBatch, moveStock } from "./posting";
+import { reservedByBatch } from "./reservations";
 import { type SelectableBatch, listSelectableBatches } from "./queries";
 import { ADJUSTMENT_REASON_LABEL, adjustmentReversalBlock } from "./rules";
 import { parseQuantity, validateAdjustment } from "./validation";
@@ -82,10 +83,12 @@ export async function createStockAdjustment(_prev: AdjustmentFormState, formData
             product: { select: { nameEn: true, unit: { select: { allowsDecimal: true } } } },
           },
         });
+        const reserved = (await reservedByBatch(tx, [batchId])).get(batchId);
         const parsed = validateAdjustment(formData, {
           batch: {
             status: batch.status,
             remaining: batch.remainingQuantity.toString(),
+            reserved: reserved?.toString(),
             unitCost: batch.unitCost.toString(),
             allowsDecimal: batch.product.unit.allowsDecimal,
             firstReceivedDay: batch.firstReceivedAt ? calendarDateIn(timezone, batch.firstReceivedAt) : null,
@@ -193,6 +196,7 @@ export async function reverseStockAdjustment(id: string, reasonInput: string): P
           reversed: Boolean(original.reversedBy),
           quantityChange: original.quantityChange.toString(),
           batchRemaining: original.batch.remainingQuantity.toString(),
+          reserved: (await reservedByBatch(tx, [original.batch.id])).get(original.batch.id)?.toString(),
         });
         if (blocked) throw new InventoryRuleError(blocked);
 

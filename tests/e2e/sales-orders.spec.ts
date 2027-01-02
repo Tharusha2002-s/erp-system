@@ -6,18 +6,21 @@ import { queryOne, withTestDb } from "./fixtures/db";
 import { expect, login, test } from "./helpers";
 
 /**
- * Collect order, then deliver (T134, owner's decisions 29 Dec 2026), end to
- * end through the real forms, server actions and database.
+ * Collect order, then deliver (T134; T135, owner's decision 2 Jan 2027: the
+ * sale is recorded on delivery), end to end through the real forms, server
+ * actions and database.
  *
- *  First visit: collect an order from exact batches. It is a sale at once:
- *  stock leaves the chosen batches, sales and profit count today. The shop's
- *  outstanding balance does NOT change and nothing can be paid on it yet.
+ *  First visit: collect an order from exact batches. It is NOT a sale: its
+ *  quantities are only reserved in their batches (no stock taken); no sales,
+ *  profit, shop balance or payment. Other orders can't use the reserved stock.
  *  ORDER CONFIRMATION – PENDING DELIVERY prints per batch, never a balance,
  *  payment or cost (the owner's internal copy adds costs and profit).
- *  Before delivery: changes apply by the difference (quantity down, batch
- *  moved, product added), history kept; cancelling reverses the sale.
+ *  Before delivery: changes move the reservations (quantity down, batch moved,
+ *  product added), history kept, still no sale; cancelling ends the
+ *  reservation and records nothing.
  *  Second visit: complete the delivery with full / part / no payment: the
- *  order joins the shop's balance once, the money pays it first, then the
+ *  stock is taken once, the sale and its profit count on the delivery day,
+ *  the order joins the shop's balance, the money pays it first, then the
  *  older items. A second completion changes nothing.
  *
  * Fixture (received stock, as the GRN workflow writes it; retail prices set):
@@ -79,14 +82,29 @@ const sale = (id: string) =>
      FROM deliveries d WHERE d.id = $1`,
     [id],
   );
+/** A shop's sales and profit today: delivered orders only, on their delivery date (T135). */
 const todaysSales = async (shopId: string) => {
   const r = await row<{ sales: string; profit: string }>(
     `SELECT COALESCE(sum(total_amount), 0)::numeric(14,2)::text AS sales, COALESCE(sum(total_amount - cogs_amount), 0)::numeric(14,2)::text AS profit
-     FROM deliveries WHERE shop_id = $1 AND status = 'POSTED' AND delivery_date = $2::date`,
+     FROM deliveries WHERE shop_id = $1 AND status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date = $2::date`,
     [shopId, TODAY],
   );
   return r;
 };
+/** What orders waiting for delivery reserve, per batch of this spec. */
+const reservedStock = async () => {
+  const rows = (
+    await withTestDb((c) =>
+      c.query<{ batch: string; r: string }>(
+        `SELECT b.batch_number AS batch, sum(l.quantity)::numeric(14,3)::text AS r FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id JOIN stock_batches b ON b.id = l.batch_id
+         WHERE b.batch_number LIKE 'B-ORD-%' AND l.replaced_at IS NULL AND d.status = 'POSTED' AND d.fulfilment_status = 'PENDING_DELIVERY' GROUP BY b.batch_number`,
+      ),
+    )
+  ).rows;
+  const of = (batch: string) => rows.find((r) => r.batch === batch)?.r ?? "0.000";
+  return { a1: of("B-ORD-001"), a2: of("B-ORD-002"), b: of("B-ORD-003"), c: of("B-ORD-004") };
+};
+const NO_SALES = { sales: "0.00", profit: "0.00" };
 
 // ------------------------------------------------------------- form helpers ---
 
@@ -215,7 +233,7 @@ test.beforeAll(async () => {
 // ------------------------------------------------------------------- tests ---
 
 test.describe("collect order, then deliver (T134)", () => {
-  test("collect: a sale at once (stock, sales, profit), the shop's balance waits for delivery", async ({ page }) => {
+  test("collect: not a sale; the stock is reserved, nothing counts in sales, profit or the shop's balance", async ({ page }) => {
     await login(page);
     const before = { money: await money(), owes: await owes(ids.alpha) };
     await page.goto("/orders/new");
@@ -257,15 +275,20 @@ test.describe("collect order, then deliver (T134)", () => {
     expect(s.number).toMatch(/^INV-\d{4}-\d{6}$/);
     ids.order1Number = s.order;
 
-    // Stock left the chosen batches; the sale counts today; no money and no balance moved.
-    expect(await stock()).toEqual({ a1: "98.000", a2: "47.000", b: "100.000", c: "90.000" });
-    expect(await todaysSales(ids.alpha)).toEqual({ sales: "4800.00", profit: "500.00" });
+    // No stock taken: the quantities are reserved. No sale, no money, no balance.
+    expect(await stock()).toEqual({ a1: "100.000", a2: "50.000", b: "100.000", c: "100.000" });
+    expect(await reservedStock()).toEqual({ a1: "2.000", a2: "3.000", b: "0.000", c: "10.000" });
+    expect(await todaysSales(ids.alpha)).toEqual(NO_SALES);
     expect(await money()).toEqual(before.money);
     expect(await owes(ids.alpha)).toBe(before.owes);
-    await expect(v(page.getByTestId("order-pending"))).toBeVisible();
+    await expect(v(page.getByTestId("order-pending"))).toContainText("Not a sale yet");
     await expect(v(page.getByTestId("order-shop-outstanding"))).toHaveText(rs(5000));
-    await page.goto(`/reports/view?report=sales-trend&period=custom&from=${TODAY}&to=${TODAY}&grain=day&shop=${ids.alpha}`);
-    await expect(v(page.getByTestId("report-total-sales"))).toHaveText(rs(4800));
+    // Another order sees only what is left: the batch card shows the reservation.
+    await page.goto("/orders/new");
+    await chooseShop(page, "Order Shop Beta");
+    await addProduct(page, "Order Soap A");
+    await expect(batchRow(page, "Order Soap A", "B-ORD-001").getByTestId("delivery-batch-available")).toContainText("98 pcs available");
+    await expect(batchRow(page, "Order Soap A", "B-ORD-001").getByTestId("delivery-batch-reserved")).toContainText("2 reserved by other orders");
     await page.goto(`/shops/${ids.alpha}`);
     await expect(v(page.getByTestId("shop-outstanding"))).toHaveText(rs(5000));
     await expect(v(page.getByTestId("shop-open-order"))).toContainText(s.order);
@@ -274,7 +297,7 @@ test.describe("collect order, then deliver (T134)", () => {
     await expect(v(page.getByRole("checkbox", { name: /^Pay / })).first()).toBeVisible();
     await expect(v(page.getByRole("checkbox", { name: `Pay ${s.number}` }))).toHaveCount(0);
     await page.goto("/dashboard");
-    await expect(v(page.getByTestId("kpi-pending-orders"))).toContainText("in sales, not owed until delivered");
+    await expect(v(page.getByTestId("kpi-pending-orders"))).toContainText("not in sales until delivered");
   });
 
   test("ORDER CONFIRMATION – PENDING DELIVERY: per batch, no balance, payment or cost; the internal copy has them", async ({ page }) => {
@@ -363,7 +386,9 @@ test.describe("collect order, then deliver (T134)", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Save changes" }).click();
     await expect(toast(page, "Order updated.")).toBeVisible({ timeout: 30_000 });
     expect(await sale(ids.order1)).toMatchObject({ fulfilment: "PENDING_DELIVERY", revision: 2, total: "4600.00", cogs: "4160.00", current: 3, replaced: 3 });
-    expect(await stock()).toEqual({ a1: "98.000", a2: "47.000", b: "95.000", c: "92.000" });
+    // Only the reservation changed: no stock moved, still no sale.
+    expect(await stock()).toEqual({ a1: "100.000", a2: "50.000", b: "100.000", c: "100.000" });
+    expect(await reservedStock()).toEqual({ a1: "2.000", a2: "3.000", b: "5.000", c: "8.000" });
 
     // A batch moved (B-ORD-002 -> B-ORD-001, same quantity and price: revenue unchanged, cost from the new batch) and a product added.
     await page.goto(`/deliveries/${ids.order1}/edit`);
@@ -377,15 +402,15 @@ test.describe("collect order, then deliver (T134)", () => {
     await expect(toast(page, "Order updated.")).toBeVisible({ timeout: 30_000 });
     // 5 x 760 + 8 x 100 + 1 x 700 = 5,300; cost 3,750 + 560 + 150 = 4,460.
     expect(await sale(ids.order1)).toMatchObject({ revision: 3, total: "5300.00", cogs: "4460.00", current: 3, replaced: 6 });
-    expect(await stock()).toEqual({ a1: "95.000", a2: "50.000", b: "94.000", c: "92.000" });
-    // One sale, at its current lines: never counted twice.
-    expect(await todaysSales(ids.alpha)).toEqual({ sales: "5300.00", profit: "840.00" });
+    expect(await stock()).toEqual({ a1: "100.000", a2: "50.000", b: "100.000", c: "100.000" });
+    expect(await reservedStock()).toEqual({ a1: "5.000", a2: "0.000", b: "6.000", c: "8.000" }); // order2 holds 5 kg of rice
+    expect(await todaysSales(ids.alpha)).toEqual(NO_SALES);
     expect(await owes(ids.alpha)).toBe("5000.00"); // still not owed
     await expect(v(page.getByTestId("delivery-history-entry"))).toHaveCount(2);
     await expect(v(page.getByTestId("delivery-history"))).toContainText("Shop asked for rice too");
   });
 
-  test("complete delivery: the order joins the balance once, the payment pays it first, then the older items", async ({ page, context }) => {
+  test("complete delivery: the sale is recorded once (stock, sales, profit), the balance and payment follow", async ({ page, context }) => {
     await login(page);
     const stale = await context.newPage(); // the same order open twice
     await stale.goto(`/deliveries/${ids.order1}/edit#complete`);
@@ -405,10 +430,14 @@ test.describe("collect order, then deliver (T134)", () => {
     await expect(toast(page, "Delivery completed.")).toBeVisible();
     await expect(v(page.getByTestId("order-delivered"))).toBeVisible();
 
-    // Delivered once: no stock moved again, no second sale; the visit's summary saved.
-    expect(await stock()).toEqual(before);
+    // The sale, once: the reserved stock taken from exactly its batches, sales and profit on the delivery day.
+    expect(before).toEqual({ a1: "100.000", a2: "50.000", b: "100.000", c: "100.000" });
+    expect(await stock()).toEqual({ a1: "95.000", a2: "50.000", b: "99.000", c: "92.000" });
+    expect(await reservedStock()).toEqual({ a1: "0.000", a2: "0.000", b: "5.000", c: "0.000" });
     expect(await sale(ids.order1)).toMatchObject({ fulfilment: "DELIVERED", total: "5300.00", paid: "5300.00", payment: "PAID", previous: "5000.00", received: "8000.00", delivered: TODAY });
     expect(await todaysSales(ids.alpha)).toEqual({ sales: "5300.00", profit: "840.00" });
+    await page.goto(`/reports/view?report=sales-trend&period=custom&from=${TODAY}&to=${TODAY}&grain=day&shop=${ids.alpha}`);
+    await expect(v(page.getByTestId("report-total-sales"))).toHaveText(rs(5300));
     expect(await owes(ids.alpha)).toBe("2300.00"); // 5,000 + 5,300 - 8,000
     const receipt = await row<{ n: number; amount: string; method: string; cash: string; older: string }>(
       `SELECT count(*)::int AS n, max(p.amount)::text AS amount, max(p.method::text) AS method,
@@ -439,6 +468,8 @@ test.describe("collect order, then deliver (T134)", () => {
     await expect(stale).toHaveURL(new RegExp(`/deliveries/${ids.order1}(\\?|$)`), { timeout: 30_000 });
     await expect(toast(stale, "This order was already delivered.")).toBeVisible();
     expect(await owes(ids.alpha)).toBe("2300.00");
+    expect(await stock()).toEqual({ a1: "95.000", a2: "50.000", b: "99.000", c: "92.000" }); // never taken twice
+    expect(await todaysSales(ids.alpha)).toEqual({ sales: "5300.00", profit: "840.00" });
     expect((await row<{ n: number }>("SELECT count(*)::int AS n FROM customer_payment_allocations WHERE delivery_id = $1", [ids.order1])).n).toBe(1);
     await stale.close();
 
@@ -459,6 +490,8 @@ test.describe("collect order, then deliver (T134)", () => {
     await expect(toast(page, "Delivery completed.")).toBeVisible({ timeout: 30_000 });
     expect(await sale(ids.order2)).toMatchObject({ fulfilment: "DELIVERED", paid: "0.00", payment: "UNPAID", previous: "5000.00", received: "0.00" });
     expect(await owes(ids.beta)).toBe("8500.00");
+    expect(await todaysSales(ids.beta)).toEqual({ sales: "3500.00", profit: "2750.00" });
+    expect(await remaining("B-ORD-003")).toBe("94.000");
 
     // Gamma, full payment: what it owed before and this order.
     ids.order3 = await collect(page, "Order Shop Gamma", [{ product: "Order Tea C", batch: "B-ORD-004", quantity: "5", price: "100", retail: "120" }]);
@@ -470,18 +503,22 @@ test.describe("collect order, then deliver (T134)", () => {
     expect(await owes(ids.gamma)).toBe("0.00");
   });
 
-  test("cancelling before delivery: stock back, the sale reversed, the balance never moved", async ({ page }) => {
+  test("cancelling before delivery: the reservation ends; no stock moved, no sale, no balance", async ({ page }) => {
     await login(page);
     const beforeOwes = await owes(ids.beta);
     const beforeSales = await todaysSales(ids.beta);
     ids.order4 = await collect(page, "Order Shop Beta", [{ product: "Order Soap A", batch: "B-ORD-002", quantity: "4", price: "760", retail: "1000" }]);
-    expect(await remaining("B-ORD-002")).toBe("46.000");
+    expect(await remaining("B-ORD-002")).toBe("50.000");
+    expect((await reservedStock()).a2).toBe("4.000");
+    expect(await todaysSales(ids.beta)).toEqual(beforeSales);
     expect(await owes(ids.beta)).toBe(beforeOwes);
     await v(page.getByRole("button", { name: "Cancel order" })).click();
     await page.getByRole("dialog").getByLabel("Reason").fill("Shop cancelled the order");
     await page.getByRole("dialog").getByRole("button", { name: "Cancel order" }).click();
-    await expect(toast(page, /cancelled\. Its stock went back to the original batches and the sale was reversed/)).toBeVisible({ timeout: 30_000 });
+    await expect(toast(page, /cancelled\. Its reserved stock is free again; no sale was recorded/)).toBeVisible({ timeout: 30_000 });
     expect(await remaining("B-ORD-002")).toBe("50.000");
+    expect((await reservedStock()).a2).toBe("0.000");
+    expect((await row<{ n: number }>("SELECT count(*)::int AS n FROM stock_movements m JOIN delivery_lines l ON l.id = m.delivery_line_id WHERE l.delivery_id = $1", [ids.order4])).n).toBe(0);
     expect(await sale(ids.order4)).toMatchObject({ status: "VOIDED", fulfilment: "PENDING_DELIVERY", paid: "0.00" });
     expect(await todaysSales(ids.beta)).toEqual(beforeSales);
     expect(await owes(ids.beta)).toBe(beforeOwes);

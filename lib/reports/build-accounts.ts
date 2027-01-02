@@ -122,7 +122,7 @@ export async function shopPerformance(f: ReportFilters): Promise<ReportTable> {
   type Row = { id: string; name: string; invoices: number; sales: unknown; paid: unknown; increases: unknown; reductions: unknown };
   const [period, balances] = await Promise.all([
     q<Row>(Prisma.sql`
-      WITH s AS (SELECT shop_id, COUNT(*)::int AS invoices, SUM(total_amount) AS sales FROM ${T("deliveries")} WHERE status = 'POSTED' AND delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date GROUP BY shop_id),
+      WITH s AS (SELECT shop_id, COUNT(*)::int AS invoices, SUM(total_amount) AS sales FROM ${T("deliveries")} WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date GROUP BY shop_id),
            p AS (SELECT shop_id, SUM(amount) AS paid FROM ${T("customer_payments")} WHERE status = 'POSTED' AND payment_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date GROUP BY shop_id),
            a AS (SELECT a.shop_id,
                    SUM(CASE WHEN COALESCE(o.direction, a.direction) = 'INCREASE' THEN (CASE WHEN a.type = 'REVERSAL' THEN -a.amount ELSE a.amount END) END) AS increases,

@@ -105,11 +105,12 @@ export const getDashboardSummary = cache(async (): Promise<DashboardSummary> => 
       FROM ${sqlTable("stock_batches")}
       WHERE status = 'ACTIVE' AND remaining_quantity > 0`,
     prisma.delivery.aggregate({
-      where: { status: posted, deliveryDate: monthRange },
+      // Sales: delivered orders only, on their delivery date (T135).
+      where: { status: posted, fulfilmentStatus: FulfilmentStatus.DELIVERED, deliveryDate: monthRange },
       _sum: { totalAmount: true, cogsAmount: true },
       _count: true,
     }),
-    prisma.delivery.aggregate({ where: { status: posted, deliveryDate: todayDate }, _sum: { totalAmount: true } }),
+    prisma.delivery.aggregate({ where: { status: posted, fulfilmentStatus: FulfilmentStatus.DELIVERED, deliveryDate: todayDate }, _sum: { totalAmount: true } }),
     prisma.purchase.aggregate({ where: { status: committedPurchase, purchaseDate: monthRange }, _sum: { totalAmount: true }, _count: true }),
     prisma.purchase.aggregate({ where: { status: committedPurchase, purchaseDate: todayDate }, _sum: { totalAmount: true } }),
     // Outstanding = total - payments - approved adjustments (SRS 5.2).
@@ -271,7 +272,7 @@ export type RecentSale = {
 export async function getRecentSales(limit = 5): Promise<RecentSale[]> {
   await verifySession();
   const rows = await prisma.delivery.findMany({
-    where: { status: RecordStatus.POSTED },
+    where: { status: RecordStatus.POSTED, fulfilmentStatus: FulfilmentStatus.DELIVERED },
     orderBy: [{ deliveryDate: "desc" }, { createdAt: "desc" }],
     take: limit,
     select: {
@@ -388,7 +389,7 @@ export const getMonthlySeries = cache(async (): Promise<MonthlySeries> => {
   const [salesByDay, purchasesByDay] = await Promise.all([
     prisma.delivery.groupBy({
       by: ["deliveryDate"],
-      where: { status: RecordStatus.POSTED, deliveryDate: range },
+      where: { status: RecordStatus.POSTED, fulfilmentStatus: FulfilmentStatus.DELIVERED, deliveryDate: range },
       _sum: { totalAmount: true },
     }),
     prisma.purchase.groupBy({

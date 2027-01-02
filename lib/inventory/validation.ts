@@ -17,6 +17,8 @@ export const REORDER_LEVEL_MAX_DIGITS = 11;
 export type AdjustableBatch = {
   status: BatchStatus;
   remaining: string;
+  /** T135: held by orders waiting for delivery; a decrease can't take it. */
+  reserved?: string;
   unitCost: string;
   allowsDecimal: boolean;
   /** Business day the batch first received stock (YYYY-MM-DD), null if never. */
@@ -75,8 +77,16 @@ export function validateAdjustment(
   if (!parsed.ok) fail("quantity", parsed.error);
 
   const remaining = parseFixed(ctx.batch.remaining, 3, 12)!;
-  if (parsed.ok && direction === "decrease" && compare(parseFixed(parsed.value, 3, 12)!, remaining) > 0) {
-    fail("quantity", `Only ${toPlainString(remaining).replace(/\.?0+$/, "") || "0"} available in this batch. Stock can't go below zero.`);
+  const reserved = parseFixed(ctx.batch.reserved ?? "0", 3, 12) ?? { units: 0n, scale: 3 };
+  const free = { units: remaining.units - reserved.units, scale: 3 };
+  const shown = (v: { units: bigint; scale: number }) => toPlainString(v).replace(/\.?0+$/, "") || "0";
+  if (parsed.ok && direction === "decrease" && compare(parseFixed(parsed.value, 3, 12)!, free) > 0) {
+    fail(
+      "quantity",
+      reserved.units > 0n
+        ? `Only ${shown(free)} can be taken from this batch: ${shown(reserved)} of its ${shown(remaining)} is reserved for orders waiting for delivery. Change or cancel those orders first.`
+        : `Only ${shown(remaining)} available in this batch. Stock can't go below zero.`,
+    );
   }
 
   const reason = text(formData.get("reason")) as StockAdjustmentReason;

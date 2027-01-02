@@ -188,12 +188,13 @@ enum DocumentType {
   @@map("document_type")
 }
 
-/// Where a sale is in the two-stage flow (T134): collected as an order (a sale: stock, revenue and
-/// profit count from its order date) and waiting for delivery, or delivered (it joins the shop's
-/// outstanding balance and can be paid). Invoices from before T134 are DELIVERED.
+/// Where a sale is in the two-stage flow (T134, T135): collected as an order and waiting for
+/// delivery (NOT a sale yet: its lines only reserve stock; no revenue, cost, profit, balance or
+/// payment), or delivered (the sale: stock taken, revenue and profit on its delivery date, in the
+/// shop's balance). Invoices from before T134 are DELIVERED.
 enum FulfilmentStatus {
-  PENDING_DELIVERY // collected, not yet delivered: not in the shop's balance, no payments
-  DELIVERED // delivered: in the shop's balance
+  PENDING_DELIVERY // collected, not yet delivered: stock reserved only
+  DELIVERED // delivered: the sale
 
   @@map("fulfilment_status")
 }
@@ -721,7 +722,11 @@ model Delivery {
   id            String       @id @default(uuid(7)) @db.Uuid
   invoiceNumber String       @unique @map("invoice_number")
   shopId        String       @map("shop_id") @db.Uuid
+  /// The sale date: a delivered order's delivery date (T135: revenue, cost and profit count on it).
+  /// While an order waits for delivery it equals the order date.
   deliveryDate  DateTime     @map("delivery_date") @db.Date
+  /// T135: the day an order was collected (null on invoices delivered directly, before T134).
+  orderDate     DateTime?    @map("order_date") @db.Date
   status        RecordStatus @default(POSTED)
 
   // Shop details as printed on the invoice at delivery time
@@ -754,10 +759,10 @@ model Delivery {
   editedAt   DateTime? @map("edited_at") @db.Timestamptz(6)
   editedById String?   @map("edited_by_id") @db.Uuid
 
-  /// T134: a sale starts as an order collected from the shop (ORD- number, delivery_date is the order
-  /// date: stock, revenue and profit count from then). It joins the shop's outstanding balance only
-  /// when it is delivered (fulfilment DELIVERED, delivered_on/at/by set once). Null order number:
-  /// an invoice delivered directly, before T134.
+  /// T134 / T135: a sale starts as an order collected from the shop (ORD- number). Until it is
+  /// delivered it only reserves stock; completing the delivery (fulfilment DELIVERED, delivered_on/
+  /// at/by set once, delivery_date = delivered_on) takes the stock and makes it the sale, owed by the
+  /// shop. Null order number: an invoice delivered directly, before T134.
   orderNumber      String?          @unique @map("order_number")
   fulfilmentStatus FulfilmentStatus @default(DELIVERED) @map("fulfilment_status")
   deliveredOn      DateTime?        @map("delivered_on") @db.Date

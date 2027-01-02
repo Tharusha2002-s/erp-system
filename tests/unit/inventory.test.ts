@@ -148,6 +148,18 @@ describe("reorder level input", () => {
   });
 });
 
+describe("stock reserved by orders waiting for delivery (T135)", () => {
+  it("a decrease can take only what no pending order reserves", () => {
+    const ok = adjust({ quantity: "12" }, { reserved: "5.000" });
+    assert.ok(ok.ok);
+    assert.equal(ok.value.remainingAfter, "5.000"); // the physical stock left still covers the reservations
+    const over = adjust({ quantity: "13" }, { reserved: "5.000" });
+    assert.ok(!over.ok);
+    assert.match(over.errors.quantity[0], /Only 12 can be taken from this batch: 5 of its 17 is reserved for orders waiting for delivery/);
+    assert.ok(adjust({ direction: "increase", quantity: "3", reason: "COUNT_CORRECTION" }, { reserved: "17.000" }).ok); // an increase is always fine
+  });
+});
+
 describe("reversing an adjustment", () => {
   it("allowed once; never for a reversal itself", () => {
     assert.equal(adjustmentReversalBlock({ reason: "DAMAGED", reversed: false, quantityChange: "-2.000", batchRemaining: "0" }), null);
@@ -157,6 +169,9 @@ describe("reversing an adjustment", () => {
   it("an increase can be reversed only while its stock is still in the batch", () => {
     assert.equal(adjustmentReversalBlock({ reason: "COUNT_CORRECTION", reversed: false, quantityChange: "3.000", batchRemaining: "3.000" }), null);
     assert.match(adjustmentReversalBlock({ reason: "COUNT_CORRECTION", reversed: false, quantityChange: "3.000", batchRemaining: "2.999" })!, /already been used/);
+    // T135: never the stock that orders waiting for delivery reserve.
+    assert.equal(adjustmentReversalBlock({ reason: "COUNT_CORRECTION", reversed: false, quantityChange: "3.000", batchRemaining: "5.000", reserved: "2.000" }), null);
+    assert.match(adjustmentReversalBlock({ reason: "COUNT_CORRECTION", reversed: false, quantityChange: "3.000", batchRemaining: "5.000", reserved: "2.001" })!, /reserved for orders waiting for delivery/);
   });
 });
 

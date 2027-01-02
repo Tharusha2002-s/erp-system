@@ -520,7 +520,7 @@ test.describe("overview and reports", () => {
     await login(page);
     const from = `${TODAY.slice(0, 7)}-01`;
     const sql = await row<Record<string, string>>(
-      `WITH s AS (SELECT COALESCE(sum(total_amount), 0) AS sales, COALESCE(sum(cogs_amount), 0) AS cogs FROM deliveries WHERE status = 'POSTED' AND delivery_date BETWEEN $1::date AND $2::date),
+      `WITH s AS (SELECT COALESCE(sum(total_amount), 0) AS sales, COALESCE(sum(cogs_amount), 0) AS cogs FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN $1::date AND $2::date),
             adj AS (SELECT
               COALESCE(sum(CASE WHEN a.type = 'DISCOUNT' THEN a.amount WHEN a.type = 'REVERSAL' AND o.type = 'DISCOUNT' THEN -a.amount END), 0) AS discounts,
               COALESCE(sum(CASE WHEN a.type = 'BAD_DEBT_WRITE_OFF' THEN a.amount WHEN a.type = 'REVERSAL' AND o.type = 'BAD_DEBT_WRITE_OFF' THEN -a.amount END), 0) AS bad

@@ -95,12 +95,15 @@ export const ADJUSTMENT_REASONS: Record<AdjustmentDirection, StockAdjustmentReas
 };
 
 /** Why an adjustment can't be reversed (null = it can). */
-export function adjustmentReversalBlock(a: { reason: StockAdjustmentReason; reversed: boolean; quantityChange: string; batchRemaining: string }): string | null {
+export function adjustmentReversalBlock(a: { reason: StockAdjustmentReason; reversed: boolean; quantityChange: string; batchRemaining: string; reserved?: string }): string | null {
   if (a.reason === "REVERSAL") return "This adjustment is itself a reversal.";
   if (a.reversed) return "This adjustment has already been reversed.";
-  // Reversing an increase takes that quantity back out of the batch.
-  if (!a.quantityChange.trim().startsWith("-") && compare(qty(a.batchRemaining), qty(a.quantityChange)) < 0) {
-    return "The stock this adjustment added has already been used, so it can't be reversed.";
+  // Reversing an increase takes that quantity back out of the batch (never stock reserved by orders, T135).
+  if (!a.quantityChange.trim().startsWith("-")) {
+    if (compare(qty(a.batchRemaining), qty(a.quantityChange)) < 0) return "The stock this adjustment added has already been used, so it can't be reversed.";
+    if (compare(subtract(qty(a.batchRemaining), qty(a.reserved ?? "0")), qty(a.quantityChange)) < 0) {
+      return "Part of this batch is reserved for orders waiting for delivery, so this adjustment can't be reversed now. Change or cancel those orders first.";
+    }
   }
   return null;
 }

@@ -4,9 +4,9 @@ import { queryOne, withTestDb } from "./fixtures/db";
 import { OWNER, completeDelivery, expect, fillLogin, login, test } from "./helpers";
 
 /**
- * Stage 8: shop deliveries and invoices; T134: every sale is collected as an
- * order (stock, sales and profit at once) and then delivered (the shop's
- * balance and the payment). Runs after the GRN spec (file order)
+ * Stage 8: shop deliveries and invoices; T134 / T135: every sale is collected
+ * as an order (its stock only reserved, no sale yet) and becomes the sale when
+ * it is delivered (stock taken, sales and profit, the shop's balance, payment). Runs after the GRN spec (file order)
  * with its own suppliers, shops and products; stock is RECEIVED through real
  * GRN rows (purchase -> batch -> GRN line -> GRN_RECEIPT movement).
  *
@@ -30,6 +30,15 @@ async function row<T extends Record<string, unknown>>(sql: string, params: unkno
 }
 const remaining = async (batch: string) =>
   (await row<{ r: string }>("SELECT remaining_quantity::text AS r FROM stock_batches WHERE batch_number = $1", [batch])).r;
+/** What orders waiting for delivery reserve in a batch (T135). */
+const reserved = async (batch: string) =>
+  (
+    await row<{ r: string }>(
+      `SELECT COALESCE(sum(l.quantity), 0)::numeric(14,3)::text AS r FROM delivery_lines l JOIN deliveries d ON d.id = l.delivery_id JOIN stock_batches b ON b.id = l.batch_id
+       WHERE b.batch_number = $1 AND l.replaced_at IS NULL AND d.status = 'POSTED' AND d.fulfilment_status = 'PENDING_DELIVERY'`,
+      [batch],
+    )
+  ).r;
 
 async function signedIn(browser: Browser) {
   const context = await browser.newContext();
@@ -246,11 +255,12 @@ test.describe("collect order and deliver", () => {
     ids.inv1 = await confirm(page);
     await expect(toast(page, "Order saved: pending delivery.")).toBeVisible();
 
-    // Pending delivery: already a sale (stock taken, profit counted), not yet owed by the shop.
+    // Pending delivery (T135): not a sale yet; its stock is reserved, not taken; nothing owed.
     await expect(v(page.getByTestId("order-pending"))).toBeVisible();
     await expect(v(page.getByTestId("order-shop-outstanding"))).toHaveText(rs("0"));
     await expect(v(page.getByTestId("detail-payment-pending"))).toBeVisible();
-    expect(await remaining("B-DLV-0001")).toBe("40.000");
+    expect(await remaining("B-DLV-0001")).toBe("50.000");
+    expect(await reserved("B-DLV-0001")).toBe("10.000");
     const pending = await row<Record<string, string>>(
       `SELECT order_number, fulfilment_status::text AS fulfilment, paid_amount::text AS paid, total_amount::text AS total FROM deliveries WHERE id = $1`,
       [ids.inv1],
@@ -480,9 +490,10 @@ test.describe("collect order and deliver", () => {
     expect(replay.status()).toBeLessThan(500);
     const counts = await row<Record<string, string>>(`SELECT count(*)::text AS n, max(payment_status::text) AS payment FROM deliveries WHERE shop_id = $1`, [ids.nimal]);
     expect(counts).toEqual({ n: "1", payment: "UNPAID" });
-    expect(await remaining("B-DLV-0003")).toBe("30.000");
+    expect(await remaining("B-DLV-0003")).toBe("35.000"); // reserved, not taken yet
+    expect(await reserved("B-DLV-0003")).toBe("5.000");
 
-    // Delivered with no payment: all of it is owed now; completing it again only opens the invoice.
+    // Delivered with no payment: the stock is taken now and all of it is owed.
     await completeDelivery(page, ids.inv2);
     const done = await row<Record<string, string>>(`SELECT fulfilment_status::text AS f, paid_amount::text AS paid, received_at_delivery::text AS received FROM deliveries WHERE id = $1`, [ids.inv2]);
     expect(done).toEqual({ f: "DELIVERED", paid: "0.00", received: "0.00" });
@@ -510,7 +521,8 @@ test.describe("collect order and deliver", () => {
       }),
     );
     expect(outcomes.sort()).toEqual(["refused", "saved"]);
-    expect(await remaining("B-DLV-0002")).toBe("5.000");
+    expect(await remaining("B-DLV-0002")).toBe("20.000"); // the saved order only reserves its 15
+    expect(await reserved("B-DLV-0002")).toBe("15.000");
     const deliveries = await row<{ n: string }>(
       "SELECT count(*)::text AS n FROM delivery_lines l JOIN stock_batches b ON b.id = l.batch_id WHERE b.batch_number = 'B-DLV-0002' AND l.quantity = 15",
     );
@@ -539,9 +551,9 @@ test.describe("corrections", () => {
     expect(outcomes.sort()).toEqual(["refused", "voided"]);
     await Promise.all([a.context.close(), b.context.close()]);
 
-    // Back to exactly the batches they came from: 40+10, 5+10, 22.5+2.5, 7+3, 30+5.
+    // Back to exactly the batches they came from: 40+10, 20+10, 22.5+2.5, 7+3, 30+5.
     expect(await remaining("B-DLV-0001")).toBe("50.000");
-    expect(await remaining("B-DLV-0002")).toBe("15.000");
+    expect(await remaining("B-DLV-0002")).toBe("30.000");
     expect(await remaining("B-DLV-0004")).toBe("25.000");
     expect(await remaining("B-DLV-0005")).toBe("10.000");
     expect(await remaining("B-DLV-0003")).toBe("35.000");
@@ -588,7 +600,8 @@ test.describe("corrections", () => {
     ids.inv3 = await confirm(page);
     await expect(v(page.getByTestId("detail-total"))).toHaveText(rs("5918.33"));
     await expect(v(page.getByTestId("detail-payment-pending"))).toBeVisible(); // a new order: nothing owed until delivered
-    expect(await remaining("B-DLV-0002")).toBe("5.000");
+    expect(await remaining("B-DLV-0002")).toBe("30.000");
+    expect(await reserved("B-DLV-0002")).toBe("25.000"); // the concurrent order's 15 and this copy's 10
   });
 });
 
@@ -636,7 +649,7 @@ test.describe("lists and history", () => {
     // Delivery summary tiles equal the database.
     const month = await row<Record<string, string>>(
       `SELECT coalesce(sum(total_amount), 0)::text AS sales, coalesce(sum(total_amount - cogs_amount), 0)::text AS profit, count(*)::text AS n
-       FROM deliveries WHERE status = 'POSTED' AND delivery_date >= date_trunc('month', (now() AT TIME ZONE 'Asia/Colombo'))::date
+       FROM deliveries WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date >= date_trunc('month', (now() AT TIME ZONE 'Asia/Colombo'))::date
          AND delivery_date <= (now() AT TIME ZONE 'Asia/Colombo')::date`,
     );
     await page.goto("/deliveries");

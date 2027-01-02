@@ -33,7 +33,7 @@ export default function OrdersPage({ searchParams }: PageProps<"/orders">) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <PageIntro
-        description="Orders collected from shops and waiting for delivery. An order is a sale from its order date; it joins the shop's outstanding balance when it is delivered."
+        description="Orders collected from shops and waiting for delivery. Their stock is reserved; an order becomes a sale (revenue, profit, the shop's balance) when its delivery is completed."
         actions={
           <Button asChild className="h-9 px-4">
             <Link href="/orders/new">
@@ -72,7 +72,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/orders">["sear
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Gross profit (owner only)</dt>
+          <dt className="text-xs text-muted-foreground">Estimated profit (owner only)</dt>
           <dd className="text-lg font-semibold tabular-nums" data-testid="orders-open-profit">
             {money(open.profit)}
           </dd>
@@ -81,7 +81,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/orders">["sear
           <dt className="text-xs text-muted-foreground">Shops waiting</dt>
           <dd className="text-lg font-semibold">{formatCount(open.shops)}</dd>
         </div>
-        <p className="text-xs text-muted-foreground sm:col-span-4">Counted in sales and profit from the order date; not in what shops owe until delivered.</p>
+        <p className="text-xs text-muted-foreground sm:col-span-4">Not in sales, profit or what shops owe until delivered. Their stock is reserved so it can&apos;t be sold twice.</p>
       </dl>
       <nav aria-label="Order status" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
         <div className="flex min-w-max gap-1 border-b">
@@ -148,7 +148,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/orders">["sear
                     <TableHead className="text-right">Products</TableHead>
                     <TableHead className="text-right">Quantity</TableHead>
                     <TableHead className="text-right">Order total</TableHead>
-                    <TableHead className="text-right">Gross profit</TableHead>
+                    <TableHead className="text-right">Profit (est. until delivered)</TableHead>
                     <TableHead>Delivery</TableHead>
                     <TableHead>Payment</TableHead>
                     <TableHead className="pr-4">

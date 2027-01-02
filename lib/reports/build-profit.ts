@@ -33,7 +33,7 @@ export async function profitTrend(f: ReportFilters): Promise<ReportTable> {
   const [sales, exp, adj] = await Promise.all([
     q<{ b: Date; sales: unknown; cogs: unknown; n: number }>(Prisma.sql`
       SELECT date_trunc(${grain}, delivery_date)::date AS b, SUM(total_amount) AS sales, SUM(cogs_amount) AS cogs, COUNT(*)::int AS n
-      FROM ${T("deliveries")} WHERE status = 'POSTED' AND delivery_date ${range} GROUP BY 1`),
+      FROM ${T("deliveries")} WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date ${range} GROUP BY 1`),
     q<{ b: Date; amount: unknown }>(Prisma.sql`
       SELECT date_trunc(${grain}, expense_date)::date AS b, SUM(amount) AS amount FROM ${T("expenses")} WHERE status = 'POSTED' AND expense_date ${range} GROUP BY 1`),
     q<{ b: Date; discounts: unknown; bad: unknown }>(Prisma.sql`
@@ -97,7 +97,7 @@ export async function profitTrend(f: ReportFilters): Promise<ReportTable> {
 }
 
 export async function profitBy(f: ReportFilters, by: "product" | "shop" | "batch"): Promise<ReportTable> {
-  const c: Prisma.Sql[] = [Prisma.sql`d.status = 'POSTED'`, Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date`];
+  const c: Prisma.Sql[] = [Prisma.sql`d.status = 'POSTED'`, Prisma.sql`d.fulfilment_status = 'DELIVERED'`, Prisma.sql`d.delivery_date BETWEEN ${f.period.from}::date AND ${f.period.to}::date`];
   if (f.shop) c.push(Prisma.sql`d.shop_id = ${f.shop}::uuid`);
   if (f.product) c.push(Prisma.sql`l.product_id = ${f.product}::uuid`);
   if (f.category) c.push(Prisma.sql`pr.category_id = ${f.category}::uuid`);

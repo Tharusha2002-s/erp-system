@@ -63,7 +63,8 @@ async function adjustmentTotals(range: Range) {
 
 async function salesTotals(range: Range) {
   const s = await prisma.delivery.aggregate({
-    where: { status: "POSTED", deliveryDate: { gte: toDbDate(range.from), lte: toDbDate(range.to) } },
+    // Sales: delivered orders only, on their delivery date (T135).
+    where: { status: "POSTED", fulfilmentStatus: "DELIVERED", deliveryDate: { gte: toDbDate(range.from), lte: toDbDate(range.to) } },
     _sum: { totalAmount: true, cogsAmount: true },
     _count: true,
   });
@@ -505,7 +506,7 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
         p.report === "sales-collections"
           ? await prisma.$queryRaw<{ period: Date; a: unknown; a_count: number; b: unknown }[]>`
               WITH s AS (SELECT date_trunc(${unit}, delivery_date)::date AS period, SUM(total_amount) AS a, COUNT(*)::int AS a_count
-                         FROM ${sqlTable("deliveries")} WHERE status = 'POSTED' AND delivery_date BETWEEN ${p.from}::date AND ${p.to}::date GROUP BY 1),
+                         FROM ${sqlTable("deliveries")} WHERE status = 'POSTED' AND fulfilment_status = 'DELIVERED' AND delivery_date BETWEEN ${p.from}::date AND ${p.to}::date GROUP BY 1),
                    c AS (SELECT date_trunc(${unit}, payment_date)::date AS period, SUM(amount) AS b
                          FROM ${sqlTable("customer_payments")} WHERE status = 'POSTED' AND payment_date BETWEEN ${p.from}::date AND ${p.to}::date GROUP BY 1)
               SELECT COALESCE(s.period, c.period) AS period, COALESCE(s.a, 0) AS a, COALESCE(s.a_count, 0) AS a_count, COALESCE(c.b, 0) AS b
@@ -547,12 +548,12 @@ export async function getFinanceReport(p: ReportParams): Promise<ReportTable | {
         ? await prisma.$queryRaw<{ id: string; name: string; sku: string | null; qty: unknown; sales: unknown; cost: unknown; lines: number }[]>`
             SELECT d.shop_id AS id, MIN(d.shop_name_snapshot) AS name, NULL AS sku, SUM(l.quantity) AS qty, SUM(l.line_total) AS sales, SUM(l.line_cost) AS cost, COUNT(DISTINCT d.id)::int AS lines
             FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id AND l.replaced_at IS NULL
-            WHERE d.status = 'POSTED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
+            WHERE d.status = 'POSTED' AND d.fulfilment_status = 'DELIVERED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
             GROUP BY d.shop_id ORDER BY SUM(l.line_total) - SUM(l.line_cost) DESC`
         : await prisma.$queryRaw<{ id: string; name: string; sku: string | null; qty: unknown; sales: unknown; cost: unknown; lines: number }[]>`
             SELECT l.product_id AS id, MIN(l.product_name_en_snapshot) AS name, MIN(l.sku_snapshot) AS sku, SUM(l.quantity) AS qty, SUM(l.line_total) AS sales, SUM(l.line_cost) AS cost, COUNT(*)::int AS lines
             FROM ${sqlTable("delivery_lines")} l JOIN ${sqlTable("deliveries")} d ON d.id = l.delivery_id AND l.replaced_at IS NULL
-            WHERE d.status = 'POSTED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
+            WHERE d.status = 'POSTED' AND d.fulfilment_status = 'DELIVERED' AND d.delivery_date BETWEEN ${p.from}::date AND ${p.to}::date ${p.shop ? Prisma.sql`AND d.shop_id = ${p.shop}::uuid` : Prisma.empty}
             GROUP BY l.product_id ORDER BY SUM(l.line_total) - SUM(l.line_cost) DESC`;
       const sales = rows.reduce((t, r) => t.plus(dec(r.sales)), ZERO);
       const cost = rows.reduce((t, r) => t.plus(dec(r.cost)), ZERO);

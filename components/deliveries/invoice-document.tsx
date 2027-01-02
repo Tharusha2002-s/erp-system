@@ -41,8 +41,8 @@ export function InvoiceDocument({ invoice }: { invoice: CustomerInvoice }) {
         items={[
           { label: "Invoice no.", value: invoice.number, testId: "invoice-number" },
           ...(invoice.orderNumber ? [{ label: "Order ID", value: invoice.orderNumber, testId: "invoice-order" }] : []),
-          { label: invoice.orderNumber ? "Order date" : "Invoice date", value: formatCalendarDate(invoice.date) },
-          ...(invoice.deliveredOn ? [{ label: "Delivery date", value: formatCalendarDate(invoice.deliveredOn), testId: "invoice-delivered-on" }] : []),
+          ...(invoice.orderDate ? [{ label: "Order date", value: formatCalendarDate(invoice.orderDate) }] : []),
+          { label: invoice.orderNumber ? "Invoice / delivery date" : "Invoice date", value: formatCalendarDate(invoice.date), testId: "invoice-delivered-on" },
           { label: "Payment", value: invoice.status === "VOIDED" ? "Void" : PAYMENT_LABEL[invoice.paymentStatus], testId: "invoice-payment-status" },
           { label: "Invoice total", value: money(invoice.total) },
         ]}

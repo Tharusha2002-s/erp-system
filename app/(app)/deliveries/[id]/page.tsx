@@ -56,7 +56,7 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             </Link>{" "}
             {d.orderNumber ? (
               <>
-                · ordered {formatCalendarDate(d.date)} · invoice <span data-testid="delivery-invoice-number">{d.number}</span>
+                · ordered {formatCalendarDate(d.orderDate ?? d.date)} · invoice <span data-testid="delivery-invoice-number">{d.number}</span>
                 {d.delivered && <> · delivered {formatCalendarDate(d.delivered.on)}</>}
               </>
             ) : (
@@ -92,8 +92,9 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
           <div className="flex flex-col gap-0.5">
             <p className="font-medium">Pending delivery</p>
             <p className="text-muted-foreground">
-              This order is already a sale: its stock left the batches below and its revenue and profit count on {formatCalendarDate(d.date)}. It is not part of what{" "}
-              {d.shop.name} owes until it is delivered: then the money received is recorded and the order joins the shop&apos;s balance.
+              Not a sale yet: the quantities below are reserved in their batches (no stock taken), and nothing counts in sales, profit or what {d.shop.name} owes.
+              When you complete the delivery, the stock is taken, the sale and its profit are recorded on the delivery date, the order joins the shop&apos;s balance
+              and the money received is recorded.
             </p>
             <p className="text-muted-foreground">
               {d.shop.name} owes now (before this order): <span className="font-medium text-foreground tabular-nums" data-testid="order-shop-outstanding">{money(d.shopOutstanding ?? "0")}</span>
@@ -202,7 +203,7 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <CardTitle>
               <h3>Cost and profit</h3>
             </CardTitle>
-            <CardDescription>Owner only. Never on the shop invoice.</CardDescription>
+            <CardDescription>{pending ? "Owner only. An estimate until the order is delivered." : "Owner only. Never on the shop invoice."}</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm">
@@ -356,7 +357,11 @@ async function DeliveryDetail({ params }: { params: PageProps<"/deliveries/[id]"
             <CardTitle>
               <h3>Stock movements</h3>
             </CardTitle>
-            <CardDescription>Taken out of the chosen batches, and returned to the same batches when the invoice is edited or voided</CardDescription>
+            <CardDescription>
+              {pending
+                ? "Nothing taken yet: the quantities above are reserved in their batches and taken when the delivery is completed"
+                : "Taken out of the chosen batches, and returned to the same batches when the invoice is edited or voided"}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <ul className="divide-y" data-testid="delivery-movements">

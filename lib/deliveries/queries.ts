@@ -8,6 +8,7 @@ import { openShopItems, shopBalances } from "@/lib/finance/queries";
 import { balanceBefore } from "@/lib/finance/rules";
 import { type OrderState, deliveryPaymentSummary, orderStateOf } from "@/lib/orders/rules";
 import { type SelectableBatch, listSelectableBatches } from "@/lib/inventory/queries";
+import { reservedByBatch } from "@/lib/inventory/reservations";
 import { PAGE_SIZE, type RawSearchParams, first } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { calendarDateIn, fromDbDate, toDbDate, isCalendarDay } from "@/lib/time";
@@ -187,8 +188,9 @@ export async function getDeliverySummary() {
   const today = calendarDateIn(timezone);
   const monthStart = `${today.slice(0, 7)}-01`;
   const [month, open, voided] = await Promise.all([
+    // Sales are delivered orders only (T135), on their delivery date.
     prisma.delivery.aggregate({
-      where: { status: "POSTED", deliveryDate: { gte: toDbDate(monthStart), lte: toDbDate(today) } },
+      where: { status: "POSTED", fulfilmentStatus: "DELIVERED", deliveryDate: { gte: toDbDate(monthStart), lte: toDbDate(today) } },
       _count: true,
       _sum: { totalAmount: true, cogsAmount: true },
     }),
@@ -299,41 +301,80 @@ export async function searchProductsForDelivery(q: string): Promise<DeliveryProd
     take: 30,
     select: { id: true, nameEn: true, nameSi: true, sku: true, imageUrl: true, unit: { select: { symbol: true, allowsDecimal: true } } },
   });
-  const stock = await prisma.stockBatch.groupBy({
-    by: ["productId"],
-    where: { productId: { in: products.map((p) => p.id) }, status: "ACTIVE", remainingQuantity: { gt: 0 } },
-    _sum: { remainingQuantity: true },
-    _count: true,
-  });
-  const byProduct = new Map(stock.map((s) => [s.productId, s]));
-  return products.map((p) => ({
-    id: p.id,
-    nameEn: p.nameEn,
-    nameSi: p.nameSi,
-    sku: p.sku,
-    unit: p.unit.symbol,
-    allowsDecimal: p.unit.allowsDecimal,
-    imageUrl: p.imageUrl,
-    available: (byProduct.get(p.id)?._sum.remainingQuantity ?? ZERO).toString(),
-    batches: byProduct.get(p.id)?._count ?? 0,
-  }));
+  const stock = await availableByProduct(products.map((p) => p.id));
+  // Only products that still have stock to sell once pending orders' reservations are counted (T135).
+  return products
+    .filter((p) => (stock.get(p.id)?.available ?? ZERO).greaterThan(0))
+    .map((p) => ({
+      id: p.id,
+      nameEn: p.nameEn,
+      nameSi: p.nameSi,
+      sku: p.sku,
+      unit: p.unit.symbol,
+      allowsDecimal: p.unit.allowsDecimal,
+      imageUrl: p.imageUrl,
+      available: (stock.get(p.id)?.available ?? ZERO).toString(),
+      batches: stock.get(p.id)?.batches ?? 0,
+    }));
 }
 
-/** A batch on the delivery form, with the prices a line from it starts with (lib/deliveries/rules.ts priceDefaults). */
-export type DeliveryBatch = SelectableBatch & { defaults: ReturnType<typeof priceDefaults> };
+/**
+ * Per product: the stock that can still be sold (ACTIVE batches' remaining less what orders
+ * waiting for delivery reserve, T135) and how many batches still have some.
+ */
+async function availableByProduct(productIds: string[]): Promise<Map<string, { available: Prisma.Decimal; batches: number }>> {
+  if (productIds.length === 0) return new Map();
+  const batches = await prisma.stockBatch.findMany({
+    where: { productId: { in: productIds }, status: "ACTIVE", remainingQuantity: { gt: 0 } },
+    select: { id: true, productId: true, remainingQuantity: true },
+  });
+  const reserved = await reservedByBatch(
+    prisma,
+    batches.map((b) => b.id),
+  );
+  const result = new Map<string, { available: Prisma.Decimal; batches: number }>();
+  for (const b of batches) {
+    const free = Prisma.Decimal.max(ZERO, b.remainingQuantity.minus(reserved.get(b.id) ?? ZERO));
+    const entry = result.get(b.productId) ?? { available: ZERO, batches: 0 };
+    result.set(b.productId, { available: entry.available.plus(free), batches: entry.batches + (free.greaterThan(0) ? 1 : 0) });
+  }
+  return result;
+}
+
+/**
+ * A batch on the order form, with the prices a line from it starts with (lib/deliveries/rules.ts
+ * priceDefaults). `available` is what this order can use; `reserved`, what other orders waiting for
+ * delivery hold in it (T135).
+ */
+export type DeliveryBatch = SelectableBatch & { defaults: ReturnType<typeof priceDefaults>; reserved: string };
 
 /**
  * Batches with stock for one product, each with its default selling and
  * retail price: the batch's own, else the product's last delivery (posted).
- * Editing an invoice (editingId): what that invoice holds of a batch counts as
- * available (it goes back on saving), so even a batch it emptied is listed.
+ * Available = the batch's remaining stock less what other orders waiting for
+ * delivery reserve (T135). Editing a delivered invoice (editingId): what it
+ * holds of a batch counts as available too (it goes back on saving); editing
+ * an order waiting for delivery: its own reservation is not counted against it.
+ * A batch the edited invoice holds is listed even when nothing else is left.
  */
 export async function listDeliveryBatches(productId: string, editingId?: string): Promise<DeliveryBatch[]> {
   await verifySession();
-  const held = editingId && UUID_RE.test(editingId) ? await heldByInvoice(editingId) : new Map<string, string>();
-  const batches = (await listSelectableBatches(productId, held.size > 0 ? "received" : "available"))
-    .filter((b) => held.has(b.id) || (parseSignedFixed(b.available, 3)?.units ?? 0n) > 0n)
-    .map((b) => (held.has(b.id) ? { ...b, available: availableForEdit(b.available, held.get(b.id)) } : b));
+  const editing = editingId && UUID_RE.test(editingId) ? await prisma.delivery.findUnique({ where: { id: editingId }, select: { id: true, fulfilmentStatus: true } }) : null;
+  const held = editing ? await heldByInvoice(editing.id) : new Map<string, string>();
+  const pendingEdit = editing?.fulfilmentStatus === "PENDING_DELIVERY";
+  const all = await listSelectableBatches(productId, held.size > 0 ? "received" : "available");
+  const reserved = await reservedByBatch(
+    prisma,
+    all.map((b) => b.id),
+    pendingEdit ? editing!.id : undefined,
+  );
+  const batches = all
+    .map((b) => {
+      const own = held.has(b.id) && !pendingEdit ? availableForEdit(b.available, held.get(b.id)) : b.available;
+      const taken = reserved.get(b.id) ?? ZERO;
+      return { ...b, available: Prisma.Decimal.max(ZERO, new Prisma.Decimal(own).minus(taken)).toString(), reserved: taken.toString() };
+    })
+    .filter((b) => held.has(b.id) || (parseSignedFixed(b.available, 3)?.units ?? 0n) > 0n);
   if (batches.length === 0) return [];
   const last = await prisma.deliveryLine.findFirst({
     where: { productId, replacedAt: null, delivery: { status: "POSTED" } },
@@ -435,15 +476,9 @@ async function productOptions(ids: string[], scope: "deliverable" | "any" = "del
     where: { id: { in: ids }, ...(scope === "deliverable" ? { isActive: true, stockBatches: { some: { status: "ACTIVE", remainingQuantity: { gt: 0 } } } } : {}) },
     select: { id: true, nameEn: true, nameSi: true, sku: true, imageUrl: true, unit: { select: { symbol: true, allowsDecimal: true } } },
   });
-  const stock = await prisma.stockBatch.groupBy({
-    by: ["productId"],
-    where: { productId: { in: ids }, status: "ACTIVE", remainingQuantity: { gt: 0 } },
-    _sum: { remainingQuantity: true },
-    _count: true,
-  });
-  const byProduct = new Map(stock.map((s) => [s.productId, s]));
+  const stock = await availableByProduct(ids);
   return new Map(
-    products.map((p) => [
+    products.filter((p) => scope === "any" || (stock.get(p.id)?.available ?? ZERO).greaterThan(0)).map((p) => [
       p.id,
       {
         id: p.id,
@@ -453,8 +488,8 @@ async function productOptions(ids: string[], scope: "deliverable" | "any" = "del
         unit: p.unit.symbol,
         allowsDecimal: p.unit.allowsDecimal,
         imageUrl: p.imageUrl,
-        available: (byProduct.get(p.id)?._sum.remainingQuantity ?? ZERO).toString(),
-        batches: byProduct.get(p.id)?._count ?? 0,
+        available: (stock.get(p.id)?.available ?? ZERO).toString(),
+        batches: stock.get(p.id)?.batches ?? 0,
       },
     ]),
   );
@@ -658,6 +693,8 @@ export async function getDelivery(id: string) {
     number: delivery.invoiceNumber,
     /** T134: the order number (null: delivered directly before T134). */
     orderNumber: delivery.orderNumber,
+    /** T135: the day the order was collected (`date` is the sale date: the delivery day once delivered). */
+    orderDate: delivery.orderDate ? fromDbDate(delivery.orderDate) : null,
     state: (delivery.orderNumber ? orderStateOf(delivery.status, delivery.fulfilmentStatus) : null) as OrderState | null,
     pending,
     delivered: delivery.deliveredAt
@@ -792,6 +829,8 @@ export type CustomerInvoice = {
   paymentSummary: { previous: string; total: string; payable: string; received: string; unpaid: string; final: string } | null;
   /** T134: the order number (null: delivered directly before T134). */
   orderNumber: string | null;
+  /** T135: the day the order was collected (`date` is the invoice / delivery date). */
+  orderDate: string | null;
   /** T134: an order not yet delivered has no sales invoice to hand over (its confirmation is printed instead). */
   pending: boolean;
   /** The day it was delivered (T134 orders), else null. */
@@ -823,6 +862,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
         previousBalance: true,
         receivedAtDelivery: true,
         orderNumber: true,
+        orderDate: true,
         fulfilmentStatus: true,
         deliveredOn: true,
         allocations: { orderBy: { payment: { createdAt: "asc" } }, select: { payment: { select: { method: true, paymentDate: true } } } },
@@ -932,6 +972,7 @@ export async function getCustomerInvoice(id: string): Promise<CustomerInvoice | 
         ? null
         : deliveryPaymentSummary({ previous: delivery.previousBalance.toFixed(2), total: delivery.totalAmount.toFixed(2), received: delivery.receivedAtDelivery.toFixed(2) }),
     orderNumber: delivery.orderNumber,
+    orderDate: delivery.orderDate ? fromDbDate(delivery.orderDate) : null,
     pending,
     deliveredOn: delivery.deliveredOn ? fromDbDate(delivery.deliveredOn) : null,
     paymentMethod: delivery.receivedAtDelivery && delivery.receivedAtDelivery.greaterThan(0) ? (visitPayment?.method ?? null) : null,
